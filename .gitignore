@@ -20,3 +20,6 @@ insane_test_bed/hooks/
 # Rust-OE transient publication state
 .rust-oe-operation.lock
 .rust-oe-transaction/
+
+# Partial outputs from scripts/regenerate-generated-docs.sh
+*.partial

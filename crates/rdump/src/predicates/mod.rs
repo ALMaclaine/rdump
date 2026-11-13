@@ -93,7 +93,7 @@ pub fn validate_predicate_value(key: &PredicateKey, value: &str) -> Result<()> {
             }
             Pattern::new(value)?;
             Ok(())
-        }
+        },
         PredicateKey::Path | PredicateKey::In => {
             if value.contains('*')
                 || value.contains('?')
@@ -103,29 +103,29 @@ pub fn validate_predicate_value(key: &PredicateKey, value: &str) -> Result<()> {
                 Glob::new(value)?;
             }
             Ok(())
-        }
+        },
         PredicateKey::Matches => {
             RegexBuilder::new(value)
                 .size_limit(10 * 1024 * 1024)
                 .build()?;
             Ok(())
-        }
+        },
         PredicateKey::Size => {
             helpers::parse_and_compare_size(0, value)?;
             Ok(())
-        }
+        },
         PredicateKey::Modified => {
             helpers::parse_and_compare_time(std::time::SystemTime::now(), value)?;
             Ok(())
-        }
+        },
         _ => Ok(()),
     }
 }
 
 /// Creates a predicate registry with only the fast, metadata-based predicates.
 /// This is used for the pre-filtering pass.
-pub fn create_metadata_predicate_registry(
-) -> HashMap<PredicateKey, Box<dyn PredicateEvaluator + Send + Sync>> {
+pub fn create_metadata_predicate_registry()
+-> HashMap<PredicateKey, Box<dyn PredicateEvaluator + Send + Sync>> {
     let mut registry: HashMap<PredicateKey, Box<dyn PredicateEvaluator + Send + Sync>> =
         HashMap::new();
 
@@ -141,8 +141,8 @@ pub fn create_metadata_predicate_registry(
 }
 
 /// Creates and populates the complete predicate registry.
-pub fn create_predicate_registry(
-) -> HashMap<PredicateKey, Box<dyn PredicateEvaluator + Send + Sync>> {
+pub fn create_predicate_registry()
+-> HashMap<PredicateKey, Box<dyn PredicateEvaluator + Send + Sync>> {
     create_predicate_registry_with_settings(CodeAwareSettings::default())
 }
 
@@ -221,36 +221,46 @@ mod tests {
         // --- Granular Defs ---
         let mut ctx =
             FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
-        assert!(evaluator
-            .evaluate(&mut ctx, &PredicateKey::Struct, "AppConfig")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut ctx, &PredicateKey::Struct, "AppConfig")
+                .unwrap()
+                .is_match()
+        );
         let mut ctx =
             FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
-        assert!(evaluator
-            .evaluate(&mut ctx, &PredicateKey::Trait, "Runnable")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut ctx, &PredicateKey::Trait, "Runnable")
+                .unwrap()
+                .is_match()
+        );
         let mut ctx =
             FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
-        assert!(evaluator
-            .evaluate(&mut ctx, &PredicateKey::Type, "ConfigMap")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut ctx, &PredicateKey::Type, "ConfigMap")
+                .unwrap()
+                .is_match()
+        );
 
         // --- Functions ---
         let mut ctx =
             FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
-        assert!(evaluator
-            .evaluate(&mut ctx, &PredicateKey::Func, "run")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut ctx, &PredicateKey::Func, "run")
+                .unwrap()
+                .is_match()
+        );
         let mut ctx =
             FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
-        assert!(evaluator
-            .evaluate(&mut ctx, &PredicateKey::Func, "launch_app")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut ctx, &PredicateKey::Func, "launch_app")
+                .unwrap()
+                .is_match()
+        );
 
         // --- Calls ---
         let mut ctx =
@@ -275,16 +285,20 @@ mod tests {
         // --- Syntactic Content ---
         let mut ctx =
             FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
-        assert!(evaluator
-            .evaluate(&mut ctx, &PredicateKey::Comment, "TODO")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut ctx, &PredicateKey::Comment, "TODO")
+                .unwrap()
+                .is_match()
+        );
         let mut ctx =
             FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
-        assert!(evaluator
-            .evaluate(&mut ctx, &PredicateKey::Str, "Launching...")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut ctx, &PredicateKey::Str, "Launching...")
+                .unwrap()
+                .is_match()
+        );
     }
 
     #[test]
@@ -344,24 +358,30 @@ def process_data():
         // --- Granular Defs ---
         let mut ctx =
             FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
-        assert!(evaluator
-            .evaluate(&mut ctx, &PredicateKey::Class, "DataProcessor")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut ctx, &PredicateKey::Class, "DataProcessor")
+                .unwrap()
+                .is_match()
+        );
 
         // --- Functions ---
         let mut ctx =
             FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
-        assert!(evaluator
-            .evaluate(&mut ctx, &PredicateKey::Func, "process_data")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut ctx, &PredicateKey::Func, "process_data")
+                .unwrap()
+                .is_match()
+        );
         let mut ctx =
             FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
-        assert!(evaluator
-            .evaluate(&mut ctx, &PredicateKey::Func, "connect")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut ctx, &PredicateKey::Func, "connect")
+                .unwrap()
+                .is_match()
+        );
 
         // --- Calls ---
         let mut ctx =
@@ -395,16 +415,20 @@ def process_data():
         // --- Syntactic Content ---
         let mut ctx =
             FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
-        assert!(evaluator
-            .evaluate(&mut ctx, &PredicateKey::Comment, "FIXME")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut ctx, &PredicateKey::Comment, "FIXME")
+                .unwrap()
+                .is_match()
+        );
         let mut ctx =
             FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
-        assert!(evaluator
-            .evaluate(&mut ctx, &PredicateKey::Str, "secret_key")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut ctx, &PredicateKey::Str, "secret_key")
+                .unwrap()
+                .is_match()
+        );
     }
 
     #[test]
@@ -431,22 +455,28 @@ def process_data():
 
         let mut ctx =
             FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
-        assert!(evaluator
-            .evaluate(&mut ctx, &PredicateKey::Def, "Logger")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut ctx, &PredicateKey::Def, "Logger")
+                .unwrap()
+                .is_match()
+        );
         let mut ctx =
             FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
-        assert!(evaluator
-            .evaluate(&mut ctx, &PredicateKey::Func, "log")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut ctx, &PredicateKey::Func, "log")
+                .unwrap()
+                .is_match()
+        );
         let mut ctx =
             FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
-        assert!(evaluator
-            .evaluate(&mut ctx, &PredicateKey::Import, "fs/promises")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut ctx, &PredicateKey::Import, "fs/promises")
+                .unwrap()
+                .is_match()
+        );
         let mut ctx =
             FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
         assert!(
@@ -504,16 +534,20 @@ def process_data():
         );
         let mut ctx =
             FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
-        assert!(evaluator
-            .evaluate(&mut ctx, &PredicateKey::Func, "fetchUser")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut ctx, &PredicateKey::Func, "fetchUser")
+                .unwrap()
+                .is_match()
+        );
         let mut ctx =
             FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
-        assert!(evaluator
-            .evaluate(&mut ctx, &PredicateKey::Import, "React")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut ctx, &PredicateKey::Import, "React")
+                .unwrap()
+                .is_match()
+        );
         let mut ctx =
             FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
         assert!(
@@ -536,16 +570,20 @@ def process_data():
         // --- Syntactic Content ---
         let mut ctx =
             FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
-        assert!(evaluator
-            .evaluate(&mut ctx, &PredicateKey::Comment, "The URL")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut ctx, &PredicateKey::Comment, "The URL")
+                .unwrap()
+                .is_match()
+        );
         let mut ctx =
             FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
-        assert!(evaluator
-            .evaluate(&mut ctx, &PredicateKey::Str, "https://api.example.com")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut ctx, &PredicateKey::Str, "https://api.example.com")
+                .unwrap()
+                .is_match()
+        );
     }
 
     #[test]
@@ -579,34 +617,44 @@ def process_data():
 
         let mut ctx =
             FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
-        assert!(evaluator
-            .evaluate(&mut ctx, &PredicateKey::Struct, "User")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut ctx, &PredicateKey::Struct, "User")
+                .unwrap()
+                .is_match()
+        );
         let mut ctx =
             FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
-        assert!(evaluator
-            .evaluate(&mut ctx, &PredicateKey::Func, "Greet")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut ctx, &PredicateKey::Func, "Greet")
+                .unwrap()
+                .is_match()
+        );
         let mut ctx =
             FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
-        assert!(evaluator
-            .evaluate(&mut ctx, &PredicateKey::Call, "Println")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut ctx, &PredicateKey::Call, "Println")
+                .unwrap()
+                .is_match()
+        );
         let mut ctx =
             FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
-        assert!(evaluator
-            .evaluate(&mut ctx, &PredicateKey::Import, "fmt")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut ctx, &PredicateKey::Import, "fmt")
+                .unwrap()
+                .is_match()
+        );
         let mut ctx =
             FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
-        assert!(evaluator
-            .evaluate(&mut ctx, &PredicateKey::Comment, "represents a user")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut ctx, &PredicateKey::Comment, "represents a user")
+                .unwrap()
+                .is_match()
+        );
     }
 
     #[test]
@@ -635,39 +683,51 @@ def process_data():
 
         let mut ctx =
             FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
-        assert!(evaluator
-            .evaluate(&mut ctx, &PredicateKey::Class, "User")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut ctx, &PredicateKey::Class, "User")
+                .unwrap()
+                .is_match()
+        );
         let mut ctx =
             FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
-        assert!(evaluator
-            .evaluate(&mut ctx, &PredicateKey::Func, "greet")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut ctx, &PredicateKey::Func, "greet")
+                .unwrap()
+                .is_match()
+        );
         let mut ctx =
             FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
-        assert!(evaluator
-            .evaluate(&mut ctx, &PredicateKey::Call, "println")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut ctx, &PredicateKey::Call, "println")
+                .unwrap()
+                .is_match()
+        );
         let mut ctx =
             FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
-        assert!(evaluator
-            .evaluate(&mut ctx, &PredicateKey::Import, "java.util.List")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut ctx, &PredicateKey::Import, "java.util.List")
+                .unwrap()
+                .is_match()
+        );
         let mut ctx =
             FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
-        assert!(evaluator
-            .evaluate(&mut ctx, &PredicateKey::Comment, "Represents a user")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut ctx, &PredicateKey::Comment, "Represents a user")
+                .unwrap()
+                .is_match()
+        );
         let mut ctx =
             FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
-        assert!(evaluator
-            .evaluate(&mut ctx, &PredicateKey::Str, "User created")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut ctx, &PredicateKey::Str, "User created")
+                .unwrap()
+                .is_match()
+        );
     }
 }

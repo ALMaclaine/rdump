@@ -26,7 +26,7 @@ mod tests {
     use crate::{
         ContentState, Match, SearchReport, SearchResult, SearchResultMetadata, SearchStats,
     };
-    use anyhow::{anyhow, Result};
+    use anyhow::{Result, anyhow};
     use std::collections::BTreeMap;
     use std::io::Write;
     use std::ops::Range;

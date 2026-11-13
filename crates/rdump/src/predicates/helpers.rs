@@ -1,4 +1,4 @@
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use chrono::{Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -82,7 +82,7 @@ pub(crate) fn parse_and_compare_time(modified_time: SystemTime, query: &str) -> 
             } else {
                 Ok(modified_time == threshold_time)
             }
-        }
+        },
     }
 }
 
@@ -213,7 +213,7 @@ fn threshold_system_time(value: &ParsedTimeValue) -> Result<SystemTime> {
             .ok_or_else(|| anyhow!("Time calculation underflow"))?,
         ParsedTimeValue::Absolute { unix_millis, .. } => {
             UNIX_EPOCH + Duration::from_millis(*unix_millis as u64)
-        }
+        },
     })
 }
 
@@ -225,10 +225,12 @@ mod tests {
     fn test_parse_and_compare_size_invalid_unit() {
         let result = parse_and_compare_size(1000, "100xyz");
         assert!(result.is_err());
-        assert!(result
-            .unwrap_err()
-            .to_string()
-            .contains("Invalid size unit"));
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("Invalid size unit")
+        );
     }
 
     #[test]
@@ -307,7 +309,7 @@ mod tests {
             ParsedTimeValue::Relative { amount, unit, .. } => {
                 assert_eq!(amount, 7);
                 assert_eq!(unit, "d");
-            }
+            },
             other => panic!("expected relative time, got {other:?}"),
         }
     }
@@ -318,7 +320,7 @@ mod tests {
         match parsed.value {
             ParsedTimeValue::Absolute { granularity, .. } => {
                 assert_eq!(granularity, "date");
-            }
+            },
             other => panic!("expected absolute time, got {other:?}"),
         }
     }

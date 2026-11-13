@@ -2,7 +2,7 @@ mod common;
 
 use common::{setup_custom_project, setup_fixture};
 use rdump::contracts::SemanticMatchMode;
-use rdump::{search_with_stats, SearchOptions};
+use rdump::{SearchOptions, search_with_stats};
 
 fn total_match_count(report: &rdump::SearchReport) -> usize {
     report
@@ -33,10 +33,12 @@ fn semantic_case_insensitive_is_shared_across_rust_and_python() {
     .unwrap();
 
     assert_eq!(report.results.len(), 2);
-    assert!(report
-        .results
-        .iter()
-        .all(|result| result.match_count() == 1));
+    assert!(
+        report
+            .results
+            .iter()
+            .all(|result| result.match_count() == 1)
+    );
     assert!(report.results.iter().all(|result| {
         result
             .matches
@@ -96,10 +98,12 @@ fn exact_semantic_matches_do_not_capture_near_miss_identifiers() {
     .unwrap();
 
     assert_eq!(report.results.len(), 2);
-    assert!(report
-        .results
-        .iter()
-        .all(|result| result.match_count() == 1));
+    assert!(
+        report
+            .results
+            .iter()
+            .all(|result| result.match_count() == 1)
+    );
     assert!(report.results.iter().all(|result| {
         result
             .matches
@@ -130,12 +134,16 @@ fn language_debug_reports_profile_selection_and_unsupported_extensions() {
         .iter()
         .map(|diagnostic| diagnostic.message.as_str())
         .collect();
-    assert!(messages
-        .iter()
-        .any(|message| message.contains("Selected semantic profile `rs`")));
-    assert!(messages
-        .iter()
-        .any(|message| message.contains("No semantic profile matched extension `.txt`")));
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("Selected semantic profile `rs`"))
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("No semantic profile matched extension `.txt`"))
+    );
 }
 
 #[test]
@@ -214,9 +222,11 @@ fn helper() {}
 
     assert_eq!(report.results.len(), 1);
     assert_eq!(total_match_count(&report), 1);
-    assert!(report.results[0].matches[0]
-        .text
-        .contains("use helper::Thing"));
+    assert!(
+        report.results[0].matches[0]
+            .text
+            .contains("use helper::Thing")
+    );
 }
 
 #[test]
@@ -244,9 +254,11 @@ fn main() {
 
     assert_eq!(report.results.len(), 1);
     assert_eq!(total_match_count(&report), 1);
-    assert!(report.results[0].matches[0]
-        .text
-        .contains("// TODO: comment hit"));
+    assert!(
+        report.results[0].matches[0]
+            .text
+            .contains("// TODO: comment hit")
+    );
 }
 
 #[test]
@@ -275,7 +287,9 @@ fn main() {
 
     assert_eq!(report.results.len(), 1);
     assert_eq!(total_match_count(&report), 1);
-    assert!(report.results[0].matches[0]
-        .text
-        .contains("\"target in a string should count\""));
+    assert!(
+        report.results[0].matches[0]
+            .text
+            .contains("\"target in a string should count\"")
+    );
 }

@@ -6,10 +6,10 @@
 
 use anyhow::Result;
 use futures::{StreamExt, TryStreamExt};
-use rdump::{search_async, SearchOptions, SearchResult};
+use rdump::{SearchOptions, SearchResult, search_async};
 use std::path::PathBuf;
 use std::time::Instant;
-use tokio::time::{sleep, Duration};
+use tokio::time::{Duration, sleep};
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -112,10 +112,10 @@ async fn example_error_handling() -> Result<()> {
             if let Some(err) = stream.next().await {
                 eprintln!("Unexpected: {:?}", err);
             }
-        }
+        },
         Err(e) => {
             println!("Caught query error early: {e}");
-        }
+        },
     }
 
     println!();

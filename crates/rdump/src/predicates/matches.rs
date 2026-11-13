@@ -63,26 +63,32 @@ mod tests {
         let mut context = FileContext::new(file.path().to_path_buf(), PathBuf::from("/"));
         let evaluator = MatchesEvaluator;
         // Simple regex
-        assert!(evaluator
-            .evaluate(
-                &mut context,
-                &PredicateKey::Matches,
-                r#"version = "[0-9]+\.[0-9]+\.[0-9]+""#
-            )
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(
+                    &mut context,
+                    &PredicateKey::Matches,
+                    r#"version = "[0-9]+\.[0-9]+\.[0-9]+""#
+                )
+                .unwrap()
+                .is_match()
+        );
         // Test regex that finds a line
-        assert!(evaluator
-            .evaluate(&mut context, &PredicateKey::Matches, r#"author = "test""#)
-            .unwrap()
-            .is_match());
-        assert!(!evaluator
-            .evaluate(
-                &mut context,
-                &PredicateKey::Matches,
-                r#"^version = "1.0.0"$"#
-            )
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut context, &PredicateKey::Matches, r#"author = "test""#)
+                .unwrap()
+                .is_match()
+        );
+        assert!(
+            !evaluator
+                .evaluate(
+                    &mut context,
+                    &PredicateKey::Matches,
+                    r#"^version = "1.0.0"$"#
+                )
+                .unwrap()
+                .is_match()
+        );
     }
 }

@@ -38,18 +38,18 @@ fn normalize_paths(value: &mut JsonValue, root: &str) {
             for entry in map.values_mut() {
                 normalize_paths(entry, root);
             }
-        }
+        },
         JsonValue::Array(values) => {
             for entry in values {
                 normalize_paths(entry, root);
             }
-        }
+        },
         JsonValue::String(text) => {
             if text.starts_with('/') && text.contains(root.trim_start_matches("./")) {
                 *text = text.replace(&fixture_root().display().to_string(), "<FIXTURE_ROOT>");
             }
-        }
-        _ => {}
+        },
+        _ => {},
     }
 }
 
@@ -66,13 +66,13 @@ fn normalize_modified_times(value: &mut JsonValue) {
             for entry in map.values_mut() {
                 normalize_modified_times(entry);
             }
-        }
+        },
         JsonValue::Array(values) => {
             for entry in values {
                 normalize_modified_times(entry);
             }
-        }
-        _ => {}
+        },
+        _ => {},
     }
 }
 
@@ -88,13 +88,13 @@ fn normalize_fingerprints(value: &mut JsonValue) {
             for entry in map.values_mut() {
                 normalize_fingerprints(entry);
             }
-        }
+        },
         JsonValue::Array(values) => {
             for entry in values {
                 normalize_fingerprints(entry);
             }
-        }
-        _ => {}
+        },
+        _ => {},
     }
 }
 
@@ -110,13 +110,13 @@ fn normalize_permissions(value: &mut JsonValue) {
             for entry in map.values_mut() {
                 normalize_permissions(entry);
             }
-        }
+        },
         JsonValue::Array(values) => {
             for entry in values {
                 normalize_permissions(entry);
             }
-        }
-        _ => {}
+        },
+        _ => {},
     }
 }
 

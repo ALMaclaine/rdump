@@ -1,12 +1,12 @@
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use rdump::backend::{
     BackendFileType, BackendMetadata, BackendPathIdentity, DiscoveryReport, DiscoveryRequest,
     SearchBackend,
 };
 use rdump::contracts::{LimitValue, Limits, OutputMode, SearchItem, SearchRequest};
 use rdump::{
-    execute_search_request, execute_search_request_with_runtime, search, search_iter,
-    PathResolution, SearchOptions, SearchRuntime,
+    PathResolution, SearchOptions, SearchRuntime, execute_search_request,
+    execute_search_request_with_runtime, search, search_iter,
 };
 use std::collections::BTreeMap;
 use std::fs;
@@ -197,7 +197,7 @@ fn request_path_output_is_sorted_and_includes_metadata() {
                     metadata.permissions_display == "readonly"
                         || metadata.permissions_display == "readwrite"
                 );
-            }
+            },
             other => panic!("expected path item, got {other:?}"),
         }
     }
@@ -249,10 +249,12 @@ fn search_iter_can_disable_snapshot_drift_detection() {
     let result = iter.next().unwrap().unwrap();
     assert!(result.metadata.snapshot.is_none());
     assert!(!result.metadata.snapshot_drift);
-    assert!(!result
-        .diagnostics
-        .iter()
-        .any(|diagnostic| diagnostic.kind == rdump::content::DiagnosticKind::SnapshotDrift));
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.kind == rdump::content::DiagnosticKind::SnapshotDrift)
+    );
 }
 
 #[test]
@@ -341,7 +343,7 @@ fn request_runtime_search_uses_backend_path_metadata_without_host_filesystem() {
             assert_eq!(fingerprint, "token:src/lib.rs");
             assert_eq!(metadata.size_bytes, "fn virtual_main() {}\n".len() as u64);
             assert_eq!(metadata.permissions_display, "-rw-r--r--");
-        }
+        },
         other => panic!("expected path item, got {other:?}"),
     }
 }

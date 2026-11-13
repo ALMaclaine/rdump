@@ -1,4 +1,4 @@
-use crate::backend::{build_directory_hotspots, DiscoveryRequest, SearchBackend};
+use crate::backend::{DiscoveryRequest, SearchBackend, build_directory_hotspots};
 use crate::evaluator::{Evaluator, FileContext, MatchResult};
 use crate::parser::{self, AstNode, PredicateKey};
 use crate::planner::resolve_effective_query;
@@ -8,7 +8,7 @@ use crate::{
     FileSnapshot, PathResolution, RawSearchItem, SearchCancellationToken, SearchDiagnostic,
     SearchOptions, SearchStats,
 };
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use std::collections::HashMap;
 use std::fmt;
 use std::path::PathBuf;
@@ -251,7 +251,7 @@ impl Iterator for SearchRawIterator {
                 None => {
                     self.refresh_runtime_stats();
                     return None;
-                }
+                },
             };
 
             if let Some(err) = budget_error(self.started, self.time_budget) {
@@ -278,7 +278,7 @@ impl Iterator for SearchRawIterator {
                         candidate.identity.resolved_path.display(),
                         err
                     )));
-                }
+                },
             };
             if !prefilter_result.is_match() {
                 let diagnostics = context.take_diagnostics();
@@ -315,7 +315,7 @@ impl Iterator for SearchRawIterator {
                         self.diagnostics.extend(path_diagnostics);
                     }
                     self.refresh_runtime_stats();
-                }
+                },
                 Ok(MatchResult::Boolean(true)) => {
                     if self.options.strict_path_resolution
                         && candidate.identity.resolution == PathResolution::Fallback
@@ -345,7 +345,7 @@ impl Iterator for SearchRawIterator {
                         semantic_skip_reasons,
                         snapshot,
                     }));
-                }
+                },
                 Ok(MatchResult::Hunks(hunks)) => {
                     if hunks.is_empty() {
                         if !path_diagnostics.is_empty() {
@@ -383,7 +383,7 @@ impl Iterator for SearchRawIterator {
                         semantic_skip_reasons,
                         snapshot,
                     }));
-                }
+                },
                 Err(err) => {
                     self.refresh_runtime_stats();
                     return Some(Err(anyhow!(
@@ -391,7 +391,7 @@ impl Iterator for SearchRawIterator {
                         candidate.identity.resolved_path.display(),
                         err
                     )));
-                }
+                },
             }
         }
     }
@@ -486,14 +486,14 @@ pub(crate) fn validate_ast_predicates(
                 return Err(anyhow!("Unknown predicate: '{}'", key.as_ref()));
             }
             predicates::validate_predicate_value(key, value)?;
-        }
+        },
         AstNode::LogicalOp(_, left, right) => {
             validate_ast_predicates(left, registry)?;
             validate_ast_predicates(right, registry)?;
-        }
+        },
         AstNode::Not(child) => {
             validate_ast_predicates(child, registry)?;
-        }
+        },
     }
     Ok(())
 }

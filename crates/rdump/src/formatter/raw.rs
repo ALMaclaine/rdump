@@ -10,7 +10,7 @@ use crate::formatter::shared::{
     display_path_text, format_size, format_timestamp, get_contextual_line_ranges,
     print_content_with_style, print_markdown_fenced_content, print_plain_content,
 };
-use crate::limits::{is_probably_binary, maybe_contains_secret, MAX_FILE_SIZE};
+use crate::limits::{MAX_FILE_SIZE, is_probably_binary, maybe_contains_secret};
 use crate::{Format, TimeFormat};
 
 #[derive(Serialize, Deserialize, Debug, PartialEq)]

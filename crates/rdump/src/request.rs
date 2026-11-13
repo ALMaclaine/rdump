@@ -4,17 +4,17 @@ use rdump_contracts::{
     ExecutionProfile, FileIdentity as ContractFileIdentity, LanguageCapabilityMatrix, LimitValue,
     Limits, LineEndingMode, MatchCoordinateSemantics, MatchInfo, OutputMode, PathDisplayMode,
     PathMetadata, PredicateCatalog, PredicateDescriptor, ProgressEvent,
-    ResultKind as ContractResultKind, SearchDiagnostic as ContractDiagnostic, SearchItem,
-    SearchRequest, SearchResponse, SearchStats as ContractStats, SearchStatus,
+    ResultKind as ContractResultKind, SCHEMA_VERSION, SearchDiagnostic as ContractDiagnostic,
+    SearchItem, SearchRequest, SearchResponse, SearchStats as ContractStats, SearchStatus,
     SemanticSkipReason as ContractSemanticSkipReason, Snippet, SnippetMode, StabilityTier,
-    SurfaceStability, SCHEMA_VERSION,
+    SurfaceStability,
 };
 #[cfg(unix)]
 use std::path::PathBuf;
 
 use crate::{
-    materialize_raw_search_item, SearchCancellationToken, SearchDiagnostic, SearchOptions,
-    SearchResult, SearchRuntime,
+    SearchCancellationToken, SearchDiagnostic, SearchOptions, SearchResult, SearchRuntime,
+    materialize_raw_search_item,
 };
 
 pub const DEFAULT_MAX_RESULTS: usize = 50;
@@ -250,7 +250,7 @@ impl SearchRequestPager {
                 Some(Err(err)) => {
                     handle_error(&mut errors, &self.limits, self.request.error_mode, err)?;
                     continue;
-                }
+                },
                 None => break,
             };
 
@@ -387,12 +387,12 @@ impl SearchRequestPager {
             match self.poll_item() {
                 Some(Ok(_)) => {
                     self.current_offset += 1;
-                }
+                },
                 Some(Err(err)) => {
                     if self.request.error_mode == ErrorMode::FailFast {
                         return Err(err);
                     }
-                }
+                },
                 None => break,
             }
         }
@@ -412,7 +412,7 @@ impl SearchRequestPager {
             None => {
                 self.finished = true;
                 return None;
-            }
+            },
         };
 
         Some(self.shape_item(raw))
@@ -484,7 +484,7 @@ impl SearchRequestPager {
                     diagnostics,
                     match_count: 0,
                 })
-            }
+            },
             _ => {
                 let result = materialize_raw_search_item(raw)?;
                 let path = result.path.display().to_string();
@@ -511,7 +511,7 @@ impl SearchRequestPager {
                     diagnostics,
                     match_count,
                 })
-            }
+            },
         }
     }
 
@@ -730,7 +730,7 @@ fn handle_error(
                 ));
             }
             Ok(())
-        }
+        },
         ErrorMode::FailFast => Err(err),
     }
 }
@@ -792,7 +792,7 @@ fn build_item(
                 },
                 match_count,
             ))
-        }
+        },
         OutputMode::Snippets => {
             let snippets =
                 shape_snippets(result, context_lines, snippet_mode, limits, line_endings);
@@ -813,7 +813,7 @@ fn build_item(
                 },
                 match_count,
             ))
-        }
+        },
         OutputMode::Full => {
             let matches = shape_matches(result, limits, include_match_text);
             let match_count = matches.len();
@@ -838,7 +838,7 @@ fn build_item(
                 },
                 match_count,
             ))
-        }
+        },
         OutputMode::Paths => Ok((
             SearchItem::Path {
                 path,
@@ -1047,7 +1047,7 @@ fn summarize_results_for_stats(results: &[SearchItem]) -> (usize, usize, usize, 
             Some(state) if state == "skipped:too_large" => suppressed_too_large += 1,
             Some(state) if state == "skipped:binary" => suppressed_binary += 1,
             Some(state) if state == "skipped:secret_like" => suppressed_secret_like += 1,
-            _ => {}
+            _ => {},
         }
     }
 
@@ -1164,7 +1164,7 @@ pub(crate) fn estimate_search_item_bytes(item: &SearchItem) -> usize {
                 + string_bytes(fingerprint)
                 + path_metadata_bytes(metadata)
                 + SCALAR_BYTES * 4
-        }
+        },
         SearchItem::Summary {
             path,
             file,
@@ -1179,7 +1179,7 @@ pub(crate) fn estimate_search_item_bytes(item: &SearchItem) -> usize {
                 + option_string_bytes(content_state.as_ref())
                 + semantic_skip_reasons.len() * SCALAR_BYTES
                 + SCALAR_BYTES * 8
-        }
+        },
         SearchItem::Matches {
             path,
             file,
@@ -1196,7 +1196,7 @@ pub(crate) fn estimate_search_item_bytes(item: &SearchItem) -> usize {
                 + option_string_bytes(content_state.as_ref())
                 + semantic_skip_reasons.len() * SCALAR_BYTES
                 + SCALAR_BYTES * 8
-        }
+        },
         SearchItem::Snippets {
             path,
             file,
@@ -1213,7 +1213,7 @@ pub(crate) fn estimate_search_item_bytes(item: &SearchItem) -> usize {
                 + option_string_bytes(content_state.as_ref())
                 + semantic_skip_reasons.len() * SCALAR_BYTES
                 + SCALAR_BYTES * 8
-        }
+        },
         SearchItem::Full {
             path,
             file,
@@ -1232,7 +1232,7 @@ pub(crate) fn estimate_search_item_bytes(item: &SearchItem) -> usize {
                 + option_string_bytes(content_state.as_ref())
                 + semantic_skip_reasons.len() * SCALAR_BYTES
                 + SCALAR_BYTES * 10
-        }
+        },
     }
 }
 
@@ -1299,30 +1299,30 @@ fn map_semantic_skip_reason(reason: crate::SemanticSkipReason) -> ContractSemant
     match reason {
         crate::SemanticSkipReason::UnsupportedLanguage => {
             ContractSemanticSkipReason::UnsupportedLanguage
-        }
+        },
         crate::SemanticSkipReason::ParseFailed => ContractSemanticSkipReason::ParseFailed,
         crate::SemanticSkipReason::ContentUnavailable => {
             ContractSemanticSkipReason::ContentUnavailable
-        }
+        },
         crate::SemanticSkipReason::BudgetExhausted => ContractSemanticSkipReason::BudgetExhausted,
     }
 }
 
 fn apply_execution_profile(request: &SearchRequest, options: &mut SearchOptions) {
     match request.execution_profile {
-        Some(ExecutionProfile::Interactive) => {}
+        Some(ExecutionProfile::Interactive) => {},
         Some(ExecutionProfile::Batch) => {
             options.error_mode = ErrorMode::FailFast;
             options.execution_budget_ms.get_or_insert(60_000);
             options.semantic_budget_ms.get_or_insert(5_000);
-        }
+        },
         Some(ExecutionProfile::Agent) => {
             options.error_mode = ErrorMode::SkipErrors;
             options.execution_budget_ms.get_or_insert(15_000);
             options.semantic_budget_ms.get_or_insert(1_500);
             options.max_semantic_matches_per_file.get_or_insert(25);
-        }
-        None => {}
+        },
+        None => {},
     }
 }
 

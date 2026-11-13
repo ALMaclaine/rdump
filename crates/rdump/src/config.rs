@@ -1,4 +1,4 @@
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -416,12 +416,12 @@ fn resolve_preset(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use once_cell::sync::Lazy;
     use std::io::Write;
+    use std::sync::LazyLock;
     use std::sync::Mutex;
     use tempfile::tempdir;
 
-    static ENV_MUTEX: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
+    static ENV_MUTEX: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
     #[test]
     fn test_find_local_config_in_parent() {
@@ -490,7 +490,8 @@ mod tests {
         )
         .unwrap();
 
-        env::set_var("RDUMP_TEST_CONFIG_DIR", fake_home_dir.to_str().unwrap());
+        // FIXME: Audit that the environment access only happens in single-threaded code.
+        unsafe { env::set_var("RDUMP_TEST_CONFIG_DIR", fake_home_dir.to_str().unwrap()) };
         let report = load_config_report_for_dir(&project_dir).unwrap();
 
         assert_eq!(report.merged.presets.len(), 3);
@@ -509,7 +510,8 @@ mod tests {
         );
         assert!(report.diagnostics.is_empty());
 
-        env::remove_var("RDUMP_TEST_CONFIG_DIR");
+        // FIXME: Audit that the environment access only happens in single-threaded code.
+        unsafe { env::remove_var("RDUMP_TEST_CONFIG_DIR") };
     }
 
     #[test]
@@ -518,7 +520,8 @@ mod tests {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let temp = tempdir().unwrap();
-        env::set_var("RDUMP_TEST_CONFIG_DIR", temp.path().to_str().unwrap());
+        // FIXME: Audit that the environment access only happens in single-threaded code.
+        unsafe { env::set_var("RDUMP_TEST_CONFIG_DIR", temp.path().to_str().unwrap()) };
 
         let path = global_config_path().unwrap();
         assert!(path.ends_with("rdump/config.toml"));
@@ -534,7 +537,8 @@ mod tests {
         let saved = parse_config_file(&path).unwrap();
         assert_eq!(saved.schema_version, CONFIG_SCHEMA_VERSION);
 
-        env::remove_var("RDUMP_TEST_CONFIG_DIR");
+        // FIXME: Audit that the environment access only happens in single-threaded code.
+        unsafe { env::remove_var("RDUMP_TEST_CONFIG_DIR") };
     }
 
     #[test]

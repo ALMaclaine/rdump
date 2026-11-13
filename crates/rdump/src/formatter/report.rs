@@ -63,7 +63,7 @@ pub fn print_contract_path_items(
         match format {
             Format::Paths => {
                 writeln!(writer, "{path}")?;
-            }
+            },
             Format::Find => {
                 let size_str = format_size(metadata.size_bytes);
                 let time_str = metadata
@@ -78,7 +78,7 @@ pub fn print_contract_path_items(
                     "{:<12} {:>8} {} {}",
                     metadata.permissions_display, size_str, time_str, path
                 )?;
-            }
+            },
             other => anyhow::bail!("path-only output does not support format {:?}", other),
         }
     }
@@ -106,7 +106,7 @@ pub fn print_report_output(
                 .map(|result| result.path.clone())
                 .collect();
             print_paths_only(writer, &paths)?
-        }
+        },
         Format::Json => print_json_report(writer, report)?,
         Format::Cat => print_cat_results(
             writer,
@@ -133,7 +133,7 @@ pub fn print_report_output(
         )?,
         Format::Summary => {
             print_summary_results(writer, &report.results, show_suppressed_placeholders)?
-        }
+        },
         Format::Diagnostics => print_diagnostics_results(
             writer,
             &report.results,
@@ -610,7 +610,7 @@ fn print_report_footer(
         Format::Matches => segments.push("output is partial: match-coordinate view".to_string()),
         Format::Snippets => segments.push("output is partial: contextual snippet view".to_string()),
         Format::Hunks => segments.push("output is partial: matching-hunks view".to_string()),
-        _ => {}
+        _ => {},
     }
     if segments.is_empty() {
         return Ok(());

@@ -4,11 +4,11 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Stdio;
 
-use serde_json::{json, Value as JsonValue};
+use serde_json::{Value as JsonValue, json};
 use tempfile::tempdir;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
-use tokio::time::{timeout, Duration};
+use tokio::time::{Duration, timeout};
 use turbomcp_client::Client;
 use turbomcp_protocol::types::ResourceContent;
 use turbomcp_transport::{ChildProcessConfig, ChildProcessTransport};
@@ -216,8 +216,8 @@ async fn e2e_search_max_results_truncates() -> Result<(), Box<dyn Error>> {
 }
 
 #[tokio::test]
-async fn e2e_search_continuation_token_pages_without_rerun_from_client(
-) -> Result<(), Box<dyn Error>> {
+async fn e2e_search_continuation_token_pages_without_rerun_from_client()
+-> Result<(), Box<dyn Error>> {
     let client = initialized_client().await?;
     let dir = tempdir()?;
     fs::write(dir.path().join("one.txt"), "hello one")?;
@@ -277,10 +277,12 @@ async fn e2e_search_invalid_query_returns_error() -> Result<(), Box<dyn Error>> 
         Some("invalid_query")
     );
     assert!(structured.get("error").is_some());
-    assert!(structured
-        .get("error")
-        .and_then(|value| value.get("code"))
-        .is_some());
+    assert!(
+        structured
+            .get("error")
+            .and_then(|value| value.get("code"))
+            .is_some()
+    );
     Ok(())
 }
 
@@ -426,8 +428,8 @@ async fn e2e_search_repeated_requests_soak() -> Result<(), Box<dyn Error>> {
 }
 
 #[tokio::test]
-async fn e2e_search_emits_progress_notifications_when_progress_token_present(
-) -> Result<(), Box<dyn Error>> {
+async fn e2e_search_emits_progress_notifications_when_progress_token_present()
+-> Result<(), Box<dyn Error>> {
     let dir = tempdir()?;
     for index in 0..24 {
         fs::write(

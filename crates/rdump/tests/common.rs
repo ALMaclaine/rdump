@@ -3,8 +3,8 @@
 use predicates::prelude::*;
 use std::fs;
 use std::path::{Path, PathBuf};
-use tempfile::tempdir;
 use tempfile::TempDir;
+use tempfile::tempdir;
 
 pub struct CliSearchCase<'a> {
     pub fixture: &'a str,

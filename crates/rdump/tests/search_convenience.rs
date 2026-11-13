@@ -1,11 +1,11 @@
-use once_cell::sync::Lazy;
-use rdump::{search, search_path_iter, search_paths, search_with_stats, SearchOptions};
+use rdump::{SearchOptions, search, search_path_iter, search_paths, search_with_stats};
 use std::fs;
 use std::path::PathBuf;
+use std::sync::LazyLock;
 use std::sync::Mutex;
 use tempfile::tempdir;
 
-static ENV_MUTEX: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
+static ENV_MUTEX: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
 #[test]
 fn test_search_basic_extension() {
@@ -184,7 +184,8 @@ fn test_search_empty_query_with_preset() {
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(&file, "fn main() {}").unwrap();
 
-    std::env::set_var("RDUMP_TEST_CONFIG_DIR", config_root.to_str().unwrap());
+    // FIXME: Audit that the environment access only happens in single-threaded code.
+    unsafe { std::env::set_var("RDUMP_TEST_CONFIG_DIR", config_root.to_str().unwrap()) };
 
     let results = search(
         "",
@@ -196,7 +197,8 @@ fn test_search_empty_query_with_preset() {
     )
     .unwrap();
 
-    std::env::remove_var("RDUMP_TEST_CONFIG_DIR");
+    // FIXME: Audit that the environment access only happens in single-threaded code.
+    unsafe { std::env::remove_var("RDUMP_TEST_CONFIG_DIR") };
 
     assert_eq!(results.len(), 1);
     assert_eq!(results[0].path.file_name().unwrap(), "main.rs");

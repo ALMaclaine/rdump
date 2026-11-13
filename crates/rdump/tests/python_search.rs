@@ -1,8 +1,8 @@
 use predicates::prelude::*;
 mod common;
 use common::{
-    assert_cli_search_case, assert_public_support_matrix, setup_custom_project, setup_fixture,
-    setup_test_project, CliSearchCase,
+    CliSearchCase, assert_cli_search_case, assert_public_support_matrix, setup_custom_project,
+    setup_fixture, setup_test_project,
 };
 use rdump::support_matrix::python_shared_cases;
 

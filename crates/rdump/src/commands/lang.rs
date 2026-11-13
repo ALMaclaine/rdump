@@ -1,11 +1,11 @@
+use crate::LangAction;
+use crate::SearchOptions;
 use crate::planner::repo_language_inventory;
 use crate::predicates::code_aware::profiles::{
     find_canonical_language_profile, list_canonical_language_profiles, support_tier_for_id,
 };
 use crate::request::language_capability_matrix;
-use crate::LangAction;
-use crate::SearchOptions;
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 
 pub fn run_lang(action: LangAction) -> Result<()> {
     match action {
@@ -22,7 +22,7 @@ pub fn run_lang(action: LangAction) -> Result<()> {
                     profile.profile.extensions.join(", ")
                 );
             }
-        }
+        },
         LangAction::Describe { language } => {
             let profile = find_canonical_language_profile(&language).ok_or_else(|| {
                 anyhow!(
@@ -60,7 +60,7 @@ pub fn run_lang(action: LangAction) -> Result<()> {
 
             println!("\nALIASES");
             println!("  {}", profile.aliases.join(", "));
-        }
+        },
         LangAction::Inventory { root, json } => {
             let options = SearchOptions {
                 root,
@@ -85,7 +85,7 @@ pub fn run_lang(action: LangAction) -> Result<()> {
                     );
                 }
             }
-        }
+        },
         LangAction::Matrix { json } => {
             let matrix = language_capability_matrix();
             if json {
@@ -103,7 +103,7 @@ pub fn run_lang(action: LangAction) -> Result<()> {
                     );
                 }
             }
-        }
+        },
     }
     Ok(())
 }

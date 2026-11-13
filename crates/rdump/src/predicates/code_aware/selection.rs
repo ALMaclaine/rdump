@@ -1,8 +1,8 @@
-use super::{profiles, CodeAwareSettings, SqlDialect};
+use super::{CodeAwareSettings, SqlDialect, profiles};
 use crate::evaluator::FileContext;
 use anyhow::Result;
-use once_cell::sync::Lazy;
 use regex::Regex;
+use std::sync::LazyLock;
 
 pub(super) fn select_language_profile(
     settings: &CodeAwareSettings,
@@ -194,8 +194,9 @@ fn emit_sql_trace(settings: &CodeAwareSettings, context: &mut FileContext, messa
     }
 }
 
-static MYSQL_DELIMITER_RE: Lazy<Regex> = Lazy::new(|| Regex::new("(?i)delimiter\\s+//").unwrap());
-static SQLITE_BEGIN_ATOMIC_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new("(?i)begin\\s+atomic").unwrap());
-static POSTGRES_RETURNS_TABLE_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new("(?i)returns\\s+table").unwrap());
+static MYSQL_DELIMITER_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new("(?i)delimiter\\s+//").unwrap());
+static SQLITE_BEGIN_ATOMIC_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new("(?i)begin\\s+atomic").unwrap());
+static POSTGRES_RETURNS_TABLE_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new("(?i)returns\\s+table").unwrap());

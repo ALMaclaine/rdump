@@ -12,7 +12,7 @@ fn collect_predicates(ast: &AstNode, acc: &mut Vec<PredicateKey>) {
         AstNode::LogicalOp(_, left, right) => {
             collect_predicates(left, acc);
             collect_predicates(right, acc);
-        }
+        },
         AstNode::Not(child) => collect_predicates(child, acc),
     }
 }
@@ -49,10 +49,10 @@ fn doc_queries_parse_and_use_known_predicates() {
                         ));
                     }
                 }
-            }
+            },
             Err(err) => {
                 failures.push(format!("Failed to parse '{}': {}", query, err));
-            }
+            },
         }
     }
 

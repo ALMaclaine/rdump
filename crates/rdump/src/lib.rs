@@ -83,9 +83,9 @@ use std::sync::Arc;
 // =============================================================================
 
 pub use crate::planner::{
+    PredicatePlan, QueryExplanation, QueryPreflight, QueryStage, RepoLanguageCount, StableAstNode,
     explain_query, explain_query_with_runtime, repo_language_inventory,
-    repo_language_inventory_with_runtime, serialize_query_ast, simplify_query, PredicatePlan,
-    QueryExplanation, QueryPreflight, QueryStage, RepoLanguageCount, StableAstNode,
+    repo_language_inventory_with_runtime, serialize_query_ast, simplify_query,
 };
 /// SQL dialect used for SQL-aware searches; re-exported so callers can configure
 /// dialects without reaching into internal modules.
@@ -100,8 +100,8 @@ pub use backend::{
     RealFsSearchBackend, SearchBackend, SearchRuntime,
 };
 pub use execution::{
-    default_max_concurrent_searches, search_execution_policy, CancelOnDrop,
-    SearchCancellationToken, SearchExecutionPolicy,
+    CancelOnDrop, SearchCancellationToken, SearchExecutionPolicy, default_max_concurrent_searches,
+    search_execution_policy,
 };
 pub use request::{
     capability_metadata, classify_error as classify_contract_error, contract_error,
@@ -761,7 +761,7 @@ pub(crate) fn materialize_raw_search_item(raw: Result<RawSearchItem>) -> Result<
                 message,
             }
             .into());
-        }
+        },
     };
 
     let content = loaded.content.as_ref().to_string();
@@ -945,7 +945,7 @@ impl Iterator for SearchResultIterator {
             SearchResultIteratorInner::Buffered { inner, .. } => {
                 let len = inner.len();
                 (len, Some(len))
-            }
+            },
             SearchResultIteratorInner::Raw(iter) => iter.size_hint(),
         }
     }
@@ -1066,7 +1066,7 @@ impl Iterator for SearchPathIterator {
             SearchPathIteratorInner::Buffered { inner, .. } => {
                 let len = inner.len();
                 (len, Some(len))
-            }
+            },
             SearchPathIteratorInner::Raw(iter) => iter.size_hint(),
         }
     }
@@ -1301,7 +1301,7 @@ impl From<SemanticMatchModeFlag> for rdump_contracts::SemanticMatchMode {
             SemanticMatchModeFlag::Exact => rdump_contracts::SemanticMatchMode::Exact,
             SemanticMatchModeFlag::CaseInsensitive => {
                 rdump_contracts::SemanticMatchMode::CaseInsensitive
-            }
+            },
             SemanticMatchModeFlag::Prefix => rdump_contracts::SemanticMatchMode::Prefix,
             SemanticMatchModeFlag::Regex => rdump_contracts::SemanticMatchMode::Regex,
             SemanticMatchModeFlag::Wildcard => rdump_contracts::SemanticMatchMode::Wildcard,
@@ -1715,7 +1715,7 @@ pub fn run() -> Result<()> {
             // Default to `list` if no subcommand is given for `lang`
             let action = args.action.unwrap_or(LangAction::List);
             run_lang(action)
-        }
+        },
         Commands::Preset(args) => run_preset(args.action),
     }
 }
@@ -2385,10 +2385,12 @@ mod tests {
             }
         );
         assert!(result.content.is_empty());
-        assert!(result
-            .diagnostics
-            .iter()
-            .any(|diag| diag.message.to_lowercase().contains("binary")));
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|diag| diag.message.to_lowercase().contains("binary"))
+        );
     }
 
     #[test]
@@ -2403,10 +2405,12 @@ mod tests {
 
         assert_eq!(result.content_state, ContentState::LoadedLossy);
         assert!(result.content.contains('\u{FFFD}'));
-        assert!(result
-            .diagnostics
-            .iter()
-            .any(|diag| diag.kind == crate::content::DiagnosticKind::ContentDecodedLossy));
+        assert!(
+            result
+                .diagnostics
+                .iter()
+                .any(|diag| diag.kind == crate::content::DiagnosticKind::ContentDecodedLossy)
+        );
     }
 
     #[test]

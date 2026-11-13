@@ -1,16 +1,16 @@
 use super::profiles;
 use crate::parser::PredicateKey;
 use anyhow::{Context, Result};
-use once_cell::sync::Lazy;
 use std::collections::HashMap;
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 use tree_sitter::Query;
 
-static QUERY_CACHE: Lazy<RwLock<HashMap<(String, PredicateKey), Arc<Query>>>> =
-    Lazy::new(|| RwLock::new(HashMap::new()));
-static QUERY_CACHE_HITS: Lazy<AtomicUsize> = Lazy::new(|| AtomicUsize::new(0));
-static QUERY_CACHE_MISSES: Lazy<AtomicUsize> = Lazy::new(|| AtomicUsize::new(0));
+static QUERY_CACHE: LazyLock<RwLock<HashMap<(String, PredicateKey), Arc<Query>>>> =
+    LazyLock::new(|| RwLock::new(HashMap::new()));
+static QUERY_CACHE_HITS: LazyLock<AtomicUsize> = LazyLock::new(|| AtomicUsize::new(0));
+static QUERY_CACHE_MISSES: LazyLock<AtomicUsize> = LazyLock::new(|| AtomicUsize::new(0));
 
 pub(super) fn compiled_query(
     profile_key: &str,

@@ -1,4 +1,4 @@
-use super::{helpers, PredicateEvaluator};
+use super::{PredicateEvaluator, helpers};
 use crate::evaluator::{FileContext, MatchResult};
 use crate::parser::PredicateKey;
 use anyhow::Result;
@@ -37,31 +37,45 @@ mod tests {
         let evaluator = SizeEvaluator;
 
         // Exact match
-        assert!(evaluator
-            .evaluate(&mut context, &PredicateKey::Size, "=1kb")?
-            .is_match());
-        assert!(evaluator
-            .evaluate(&mut context, &PredicateKey::Size, "=1024")?
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut context, &PredicateKey::Size, "=1kb")?
+                .is_match()
+        );
+        assert!(
+            evaluator
+                .evaluate(&mut context, &PredicateKey::Size, "=1024")?
+                .is_match()
+        );
 
         // Greater than
-        assert!(evaluator
-            .evaluate(&mut context, &PredicateKey::Size, ">1000")?
-            .is_match());
-        assert!(evaluator
-            .evaluate(&mut context, &PredicateKey::Size, ">0.9kb")?
-            .is_match());
-        assert!(!evaluator
-            .evaluate(&mut context, &PredicateKey::Size, ">2kb")?
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut context, &PredicateKey::Size, ">1000")?
+                .is_match()
+        );
+        assert!(
+            evaluator
+                .evaluate(&mut context, &PredicateKey::Size, ">0.9kb")?
+                .is_match()
+        );
+        assert!(
+            !evaluator
+                .evaluate(&mut context, &PredicateKey::Size, ">2kb")?
+                .is_match()
+        );
 
         // Less than
-        assert!(evaluator
-            .evaluate(&mut context, &PredicateKey::Size, "<2kb")?
-            .is_match());
-        assert!(!evaluator
-            .evaluate(&mut context, &PredicateKey::Size, "<1kb")?
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut context, &PredicateKey::Size, "<2kb")?
+                .is_match()
+        );
+        assert!(
+            !evaluator
+                .evaluate(&mut context, &PredicateKey::Size, "<1kb")?
+                .is_match()
+        );
 
         Ok(())
     }
@@ -75,15 +89,21 @@ mod tests {
         let mut context = FileContext::new(file_path, PathBuf::from("/"));
         let evaluator = SizeEvaluator;
 
-        assert!(evaluator
-            .evaluate(&mut context, &PredicateKey::Size, "=0")?
-            .is_match());
-        assert!(evaluator
-            .evaluate(&mut context, &PredicateKey::Size, "<1")?
-            .is_match());
-        assert!(!evaluator
-            .evaluate(&mut context, &PredicateKey::Size, ">0")?
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut context, &PredicateKey::Size, "=0")?
+                .is_match()
+        );
+        assert!(
+            evaluator
+                .evaluate(&mut context, &PredicateKey::Size, "<1")?
+                .is_match()
+        );
+        assert!(
+            !evaluator
+                .evaluate(&mut context, &PredicateKey::Size, ">0")?
+                .is_match()
+        );
 
         Ok(())
     }
@@ -97,19 +117,25 @@ mod tests {
         let evaluator = SizeEvaluator;
 
         // Invalid number
-        assert!(evaluator
-            .evaluate(&mut context, &PredicateKey::Size, ">abc")
-            .is_err());
+        assert!(
+            evaluator
+                .evaluate(&mut context, &PredicateKey::Size, ">abc")
+                .is_err()
+        );
 
         // Invalid operator
-        assert!(evaluator
-            .evaluate(&mut context, &PredicateKey::Size, "?123")
-            .is_err());
+        assert!(
+            evaluator
+                .evaluate(&mut context, &PredicateKey::Size, "?123")
+                .is_err()
+        );
 
         // Missing value
-        assert!(evaluator
-            .evaluate(&mut context, &PredicateKey::Size, ">")
-            .is_err());
+        assert!(
+            evaluator
+                .evaluate(&mut context, &PredicateKey::Size, ">")
+                .is_err()
+        );
 
         Ok(())
     }

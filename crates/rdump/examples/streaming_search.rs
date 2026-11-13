@@ -6,7 +6,7 @@
 
 use anyhow::Result;
 use rayon::prelude::*;
-use rdump::{search_iter, SearchOptions, SearchResult};
+use rdump::{SearchOptions, SearchResult, search_iter};
 use std::path::PathBuf;
 use std::time::Instant;
 

@@ -1,6 +1,6 @@
 use crate::types::{LanguageInfo, LanguagePredicates};
 use rdump::predicates::code_aware::profiles::{
-    find_canonical_language_profile, list_canonical_language_profiles, CanonicalLanguageProfile,
+    CanonicalLanguageProfile, find_canonical_language_profile, list_canonical_language_profiles,
 };
 use turbomcp::prelude::{McpError, McpResult};
 

@@ -20,7 +20,7 @@ pub fn tool_error_result(error: &ContractError, text: String) -> McpResult<ToolR
             | crate::types::ErrorCode::QuerySyntax
             | crate::types::ErrorCode::QueryValidation => {
                 rdump::contracts::SearchStatus::InvalidQuery
-            }
+            },
             _ => rdump::contracts::SearchStatus::PartialSuccess,
         },
         error: error.clone(),

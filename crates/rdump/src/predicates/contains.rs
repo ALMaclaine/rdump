@@ -51,17 +51,23 @@ mod tests {
         let file = create_temp_file("Hello world\nThis is a test.");
         let mut context = FileContext::new(file.path().to_path_buf(), PathBuf::from("/"));
         let evaluator = ContainsEvaluator;
-        assert!(evaluator
-            .evaluate(&mut context, &PredicateKey::Contains, "world")
-            .unwrap()
-            .is_match());
-        assert!(evaluator
-            .evaluate(&mut context, &PredicateKey::Contains, "is a test")
-            .unwrap()
-            .is_match());
-        assert!(!evaluator
-            .evaluate(&mut context, &PredicateKey::Contains, "goodbye")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut context, &PredicateKey::Contains, "world")
+                .unwrap()
+                .is_match()
+        );
+        assert!(
+            evaluator
+                .evaluate(&mut context, &PredicateKey::Contains, "is a test")
+                .unwrap()
+                .is_match()
+        );
+        assert!(
+            !evaluator
+                .evaluate(&mut context, &PredicateKey::Contains, "goodbye")
+                .unwrap()
+                .is_match()
+        );
     }
 }

@@ -8,16 +8,16 @@ pub mod types;
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use tokio::sync::{mpsc::UnboundedSender, Semaphore};
-use turbomcp::prelude::*;
+use tokio::sync::{Semaphore, mpsc::UnboundedSender};
 use turbomcp::JsonRpcNotification;
+use turbomcp::prelude::*;
 
 use crate::responses::{tool_error_result, tool_result};
 use crate::search::{build_search_request, format_search_response_text};
@@ -98,14 +98,14 @@ impl RdumpServer {
                 Ok((session_id, offset)) => {
                     return self
                         .search_session_page(&session_id, offset, request_id)
-                        .await
-                }
+                        .await;
+                },
                 Err(message) => {
                     self.session_metrics
                         .invalid_tokens
                         .fetch_add(1, Ordering::Relaxed);
                     return Err(McpError::invalid_request(message));
-                }
+                },
             }
         }
 
@@ -123,7 +123,7 @@ impl RdumpServer {
                     &error,
                     format!("Invalid search request: {}", error.message),
                 );
-            }
+            },
         };
         let queue_wait_started = Instant::now();
         self.prune_expired_sessions();
@@ -200,11 +200,11 @@ impl RdumpServer {
                 }
                 let text = format_search_response_text(&response);
                 tool_result(&response, text)
-            }
+            },
             Ok(Err(err)) => {
                 let error = rdump::request::classify_error_message(&err.to_string());
                 tool_error_result(&error, format!("Search failed: {}", error.message))
-            }
+            },
             Err(error) => tool_error_result(&error, format!("Search failed: {}", error.message)),
         }
     }
@@ -393,7 +393,9 @@ impl RdumpServer {
             self.max_cached_sessions,
             self.session_metrics.created.load(Ordering::Relaxed),
             self.session_metrics.evicted_ttl.load(Ordering::Relaxed),
-            self.session_metrics.evicted_capacity.load(Ordering::Relaxed),
+            self.session_metrics
+                .evicted_capacity
+                .load(Ordering::Relaxed),
             self.session_metrics.invalid_tokens.load(Ordering::Relaxed),
         )
     }
@@ -409,7 +411,7 @@ impl RdumpServer {
             Ok(response) => {
                 let text = crate::languages::format_language_text(&response);
                 tool_result(&response, text)
-            }
+            },
             Err(err) => {
                 let error = rdump::request::contract_error(
                     crate::types::ErrorCode::UnsupportedLanguage,
@@ -421,7 +423,7 @@ impl RdumpServer {
                     ),
                 );
                 tool_error_result(&error, format!("Unknown language: {}", error.message))
-            }
+            },
         }
     }
 
@@ -457,7 +459,7 @@ impl RdumpServer {
                         .unwrap_or_default(),
                     errors: Vec::new(),
                 }
-            }
+            },
             Err(err) => ValidateQueryResponse {
                 schema_version: crate::types::SCHEMA_VERSION.to_string(),
                 valid: false,
@@ -521,11 +523,11 @@ impl RdumpServer {
                         .join(", ")
                 );
                 tool_result(&response, text)
-            }
+            },
             Err(err) => {
                 let error = rdump::request::classify_error(&err);
                 tool_error_result(&error, format!("Explain failed: {}", error.message))
-            }
+            },
         }
     }
 }
@@ -664,7 +666,7 @@ impl SearchProgressEmitter {
                         "finished (files={returned_files}, matches={returned_matches}, truncated={truncated})"
                     ),
                 })
-            }
+            },
         };
         let notification =
             JsonRpcNotification::new("notifications/progress".to_string(), Some(params));
@@ -828,7 +830,7 @@ impl McpHandler for RdumpServer {
                             ),
                         );
                         tool_error_result(&error, format!("Invalid arguments: {}", error.message))
-                    }
+                    },
                 },
                 "list_languages" => self.list_languages_tool(),
                 "validate_query" => match parse_args(args) {
@@ -842,7 +844,7 @@ impl McpHandler for RdumpServer {
                             Some("Provide a JSON object with a `query` string.".to_string()),
                         );
                         tool_error_result(&error, format!("Invalid arguments: {}", error.message))
-                    }
+                    },
                 },
                 "explain_query" => match parse_args(args) {
                     Ok(args) => self.explain_query_tool(args),
@@ -858,7 +860,7 @@ impl McpHandler for RdumpServer {
                             ),
                         );
                         tool_error_result(&error, format!("Invalid arguments: {}", error.message))
-                    }
+                    },
                 },
                 "describe_language" => match parse_args(args) {
                     Ok(args) => self.describe_language_tool(args),
@@ -871,7 +873,7 @@ impl McpHandler for RdumpServer {
                             Some("Provide a JSON object with a `language` string.".to_string()),
                         );
                         tool_error_result(&error, format!("Invalid arguments: {}", error.message))
-                    }
+                    },
                 },
                 "rql_reference" => self.rql_reference_tool(),
                 "sdk_reference" => self.sdk_reference_tool(),
@@ -926,7 +928,7 @@ impl McpHandler for RdumpServer {
                 )),
                 "rdump://docs/session-cache" => {
                     Ok(ResourceResult::text(uri, self.session_cache_text()))
-                }
+                },
                 "rdump://docs/schema-examples" => Ok(ResourceResult::text(
                     uri,
                     crate::docs::format_schema_examples_text(),
@@ -977,10 +979,10 @@ impl McpHandler for RdumpServer {
         async move {
             match name.as_str() {
                 "onboarding" => Ok(PromptResult::user(
-                    "Start with `capability_metadata`, then `list_languages`, `validate_query`, and `explain_query` before a broad search. Prefer `output=summary` or `snippets`, keep default limits unless you need more, and inspect `schema_version` plus `error_mode` in responses."
+                    "Start with `capability_metadata`, then `list_languages`, `validate_query`, and `explain_query` before a broad search. Prefer `output=summary` or `snippets`, keep default limits unless you need more, and inspect `schema_version` plus `error_mode` in responses.",
                 )),
                 "search_workflow" => Ok(PromptResult::user(
-                    "1. Validate the query.\n2. Explain it to confirm preset expansion and cost.\n3. Search with `output=summary` first.\n4. Escalate to `snippets` or `full` only when needed.\n5. Respect `schema_version`, diagnostics, and typed error codes in structured output."
+                    "1. Validate the query.\n2. Explain it to confirm preset expansion and cost.\n3. Search with `output=summary` first.\n4. Escalate to `snippets` or `full` only when needed.\n5. Respect `schema_version`, diagnostics, and typed error codes in structured output.",
                 )),
                 _ => Err(McpError::prompt_not_found(&name)),
             }
@@ -1045,7 +1047,7 @@ fn parse_args<T: DeserializeOwned>(args: Value) -> McpResult<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use anyhow::{anyhow, Result};
+    use anyhow::{Result, anyhow};
     use rdump::backend::{
         BackendFileType, BackendMetadata, BackendPathIdentity, DiscoveryReport, DiscoveryRequest,
         SearchBackend,

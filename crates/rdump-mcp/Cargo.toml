@@ -1,11 +1,12 @@
 [package]
 name = "rdump-mcp"
 version = "0.1.3"
-edition = "2021"
+edition.workspace = true
+rust-version.workspace = true
 
 description = "MCP server for rdump SDK"
-license = "MIT"
-repository = "https://github.com/almaclaine/rdump"
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 rdump = { version = "0.1.11", path = "../rdump" }
@@ -23,3 +24,6 @@ tempfile = "3.27.0"
 turbomcp-client = { version = "3.0.1", default-features = false, features = ["stdio"] }
 turbomcp-transport = { version = "3.0.1", default-features = false, features = ["stdio"] }
 turbomcp-protocol = { version = "3.0.1", default-features = false }
+
+[lints]
+workspace = true

@@ -13,6 +13,6 @@ fn main() -> ExitCode {
                 | rdump::contracts::ErrorCode::InvalidRequest => ExitCode::from(2),
                 _ => ExitCode::from(1),
             }
-        }
+        },
     }
 }

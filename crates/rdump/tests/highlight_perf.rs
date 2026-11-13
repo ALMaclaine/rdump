@@ -1,5 +1,5 @@
 use rdump::{
-    formatter, Format, Match, SearchReport, SearchResult, SearchResultMetadata, SearchStats,
+    Format, Match, SearchReport, SearchResult, SearchResultMetadata, SearchStats, formatter,
 };
 use std::io::Write;
 use std::path::PathBuf;

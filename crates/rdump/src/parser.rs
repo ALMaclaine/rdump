@@ -1,23 +1,21 @@
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
+pub use pest::Parser;
 use pest::iterators::{Pair, Pairs};
 use pest::pratt_parser::{Assoc, Op, PrattParser};
-pub use pest::Parser;
 use pest_derive::Parser;
 
 #[derive(Parser)]
 #[grammar = "rql.pest"]
 pub struct RqlParser;
 
-lazy_static::lazy_static! {
-    static ref PRATT_PARSER: PrattParser<Rule> = {
-        use Assoc::*;
-        use Rule::*;
+static PRATT_PARSER: std::sync::LazyLock<PrattParser<Rule>> = std::sync::LazyLock::new(|| {
+    use Assoc::*;
+    use Rule::*;
 
-        PrattParser::new()
-            .op(Op::infix(OR, Left))
-            .op(Op::infix(AND, Left))
-    };
-}
+    PrattParser::new()
+        .op(Op::infix(OR, Left))
+        .op(Op::infix(AND, Left))
+});
 
 #[derive(Debug, PartialEq, Eq, Hash, Clone)]
 pub enum PredicateKey {
@@ -164,7 +162,7 @@ impl AstNode {
         match self {
             AstNode::Predicate(key, value) => {
                 format!("{}:{}", key.as_ref(), quote_if_needed(value))
-            }
+            },
             AstNode::LogicalOp(op, left, right) => {
                 let symbol = match op {
                     LogicalOperator::And => "&",
@@ -175,7 +173,7 @@ impl AstNode {
                     wrap_if_needed(left, op),
                     wrap_if_needed(right, op)
                 )
-            }
+            },
             AstNode::Not(inner) => match &**inner {
                 AstNode::Predicate(_, _) => format!("!{}", inner.to_canonical_string()),
                 _ => format!("!({})", inner.to_canonical_string()),
@@ -194,7 +192,7 @@ pub fn parse_query(query: &str) -> Result<AstNode> {
             // Unpack query -> expression to get the token stream for the parser.
             let expression = pairs.next().unwrap().into_inner().next().unwrap();
             build_ast_from_expression_pairs(expression.into_inner())
-        }
+        },
         Err(e) => Err(anyhow!("Invalid query syntax:\n{e}")),
     }
 }
@@ -232,7 +230,9 @@ fn build_ast_from_expression_pairs(pairs: Pairs<Rule>) -> Result<AstNode> {
     for pair in pairs.clone() {
         let current_is_term = matches!(pair.as_rule(), Rule::term);
         if current_is_term && last_was_term {
-            return Err(anyhow!("Invalid query syntax: missing logical operator (like '&' or '|') between predicates. Implicit operators are not supported."));
+            return Err(anyhow!(
+                "Invalid query syntax: missing logical operator (like '&' or '|') between predicates. Implicit operators are not supported."
+            ));
         }
         last_was_term = current_is_term;
     }
@@ -274,11 +274,11 @@ fn build_ast_from_term(pair: Pair<Rule>) -> Result<AstNode> {
             } else {
                 Err(anyhow!("Invalid predicate: empty inner rule"))
             }
-        }
+        },
         Rule::expression => {
             // A parenthesized expression. Recurse by parsing its inner pairs.
             build_ast_from_expression_pairs(pair.into_inner())
-        }
+        },
         Rule::term => {
             let mut inner = pair.into_inner();
             let first = inner.next().unwrap();
@@ -289,7 +289,7 @@ fn build_ast_from_term(pair: Pair<Rule>) -> Result<AstNode> {
             } else {
                 build_ast_from_term(first)
             }
-        }
+        },
         Rule::factor => build_ast_from_term(pair.into_inner().next().unwrap()),
         _ => Err(anyhow!("Unknown primary rule: {:?}", pair.as_rule())),
     }
@@ -333,7 +333,7 @@ fn wrap_if_needed(node: &AstNode, parent: &LogicalOperator) -> String {
     match (parent, node) {
         (LogicalOperator::And, AstNode::LogicalOp(LogicalOperator::Or, _, _)) => {
             format!("({})", node.to_canonical_string())
-        }
+        },
         _ => node.to_canonical_string(),
     }
 }
@@ -486,9 +486,10 @@ mod tests {
     fn test_error_on_trailing_operator() {
         let result = parse_query("ext:rs &");
         let err = result.unwrap_err();
-        assert!(err
-            .to_string()
-            .contains("query cannot end with an operator"));
+        assert!(
+            err.to_string()
+                .contains("query cannot end with an operator")
+        );
     }
 
     #[test]

@@ -96,8 +96,8 @@ fn query_why_no_results_reports_engine_hints() -> Result<(), Box<dyn std::error:
 }
 
 #[test]
-fn query_why_no_results_reports_invalid_query_instead_of_bailing(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn query_why_no_results_reports_invalid_query_instead_of_bailing()
+-> Result<(), Box<dyn std::error::Error>> {
     let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
     cmd.args(["query", "why-no-results", "ext:rs func:main"]);
     cmd.assert()
@@ -139,10 +139,11 @@ fn query_why_file_outputs_diagnostics_json() -> Result<(), Box<dyn std::error::E
         json.get("metadata_result").and_then(|value| value.as_str()),
         Some("boolean:true")
     );
-    assert!(json
-        .get("full_result")
-        .and_then(|value| value.as_str())
-        .is_some());
+    assert!(
+        json.get("full_result")
+            .and_then(|value| value.as_str())
+            .is_some()
+    );
     Ok(())
 }
 

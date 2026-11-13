@@ -1,19 +1,20 @@
 use anyhow::Result;
 use chrono::{DateTime, Local, Utc};
-use once_cell::sync::Lazy;
 use std::io::Write;
 use std::ops::Range as StdRange;
 use std::path::Path;
+use std::sync::LazyLock;
 use syntect::easy::HighlightLines;
 use syntect::highlighting::{Style, ThemeSet};
 use syntect::parsing::SyntaxSet;
-use syntect::util::{as_24_bit_terminal_escaped, LinesWithEndings};
+use syntect::util::{LinesWithEndings, as_24_bit_terminal_escaped};
 use tree_sitter::Range;
 
 use crate::{ContentState, SearchResult, TimeFormat};
 
-pub(crate) static SYNTAX_SET: Lazy<SyntaxSet> = Lazy::new(SyntaxSet::load_defaults_newlines);
-pub(crate) static THEME_SET: Lazy<ThemeSet> = Lazy::new(ThemeSet::load_defaults);
+pub(crate) static SYNTAX_SET: LazyLock<SyntaxSet> =
+    LazyLock::new(SyntaxSet::load_defaults_newlines);
+pub(crate) static THEME_SET: LazyLock<ThemeSet> = LazyLock::new(ThemeSet::load_defaults);
 
 pub(crate) fn print_content_with_style(
     writer: &mut impl Write,

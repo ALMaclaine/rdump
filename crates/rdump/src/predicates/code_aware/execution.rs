@@ -1,4 +1,4 @@
-use super::{profiles, CodeAwareSettings, SqlDialect};
+use super::{CodeAwareSettings, SqlDialect, profiles};
 use crate::evaluator::{FileContext, MatchResult};
 use crate::parser::PredicateKey;
 use anyhow::Result;
@@ -47,7 +47,7 @@ pub(super) fn resolve_execution_plan(
                 profile,
                 tree: tree.clone(),
             }))
-        }
+        },
         Err(err) => fallback_execution_plan(context, &profile_key, err, profile, settings),
     }
 }
@@ -139,7 +139,7 @@ fn fallback_execution_plan(
                         profile: generic_profile,
                         tree: tree.clone(),
                     }));
-                }
+                },
                 Err(fallback_err) => {
                     if let Some(telemetry) = &settings.telemetry {
                         telemetry.record_parse_failure(profile_key);
@@ -160,7 +160,7 @@ fn fallback_execution_plan(
                         ));
                     }
                     return Ok(None);
-                }
+                },
             }
         }
 
@@ -214,10 +214,10 @@ fn is_capture_match(
     match key {
         PredicateKey::Import | PredicateKey::Comment | PredicateKey::Str => {
             match_text(captured_text, value, settings, true)
-        }
+        },
         PredicateKey::Hook | PredicateKey::CustomHook => {
             value == "." || match_text(captured_text, value, settings, false)
-        }
+        },
         PredicateKey::Call => match_text(captured_text, value, settings, true),
         _ => value == "." || match_text(captured_text, value, settings, false),
     }
@@ -236,7 +236,7 @@ fn match_text(
             } else {
                 captured_text == value
             }
-        }
+        },
         rdump_contracts::SemanticMatchMode::CaseInsensitive => {
             if default_contains {
                 captured_text
@@ -245,14 +245,14 @@ fn match_text(
             } else {
                 captured_text.eq_ignore_ascii_case(value)
             }
-        }
+        },
         rdump_contracts::SemanticMatchMode::Prefix => captured_text.starts_with(value),
         rdump_contracts::SemanticMatchMode::Regex => Regex::new(value)
             .map(|regex| regex.is_match(captured_text))
             .unwrap_or(false),
         rdump_contracts::SemanticMatchMode::Wildcard => {
             value == "." || wildcard_match(captured_text, value)
-        }
+        },
     }
 }
 

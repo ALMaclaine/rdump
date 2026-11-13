@@ -1,0 +1,21 @@
+[package]
+name = "xtask"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Build automation tasks for the rdump workspace"
+publish = false
+
+[dependencies]
+xshell = "0.2"
+serde_json = "1"
+
+# xtask is a dev tool - use relaxed lints, not the strict workspace lints
+[lints.rust]
+unsafe_code = "forbid"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = "warn"
+pedantic = "warn"

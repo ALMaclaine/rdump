@@ -1,11 +1,15 @@
 [package]
 name = "rdump-contracts"
 version = "0.1.1"
-edition = "2021"
+edition.workspace = true
+rust-version.workspace = true
 description = "Shared contracts for rdump CLI, SDK, and MCP surfaces"
-license = "MIT"
-repository = "https://github.com/almaclaine/rdump"
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 schemars = "1.2"
 serde = { version = "1.0", features = ["derive"] }
+
+[lints]
+workspace = true

@@ -1,17 +1,17 @@
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use std::collections::HashMap;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tree_sitter::{Parser, Range, Tree};
 
+use crate::SemanticSkipReason;
 use crate::backend::{BackendMetadata, RealFsSearchBackend, SearchBackend};
 use crate::content::{
-    load_search_content_with_backend, ContentState, LoadedContent, SearchDiagnostic,
+    ContentState, LoadedContent, SearchDiagnostic, load_search_content_with_backend,
 };
 use crate::parser::{AstNode, LogicalOperator, PredicateKey};
 use crate::predicates::PredicateEvaluator;
-use crate::SemanticSkipReason;
 
 /// The result of an evaluation for a single file.
 #[derive(Debug, Clone)]
@@ -239,7 +239,7 @@ impl Evaluator {
 
                 let right_res = self.evaluate_node(right, context)?;
                 Ok(left_res.combine_with(right_res, op))
-            }
+            },
             AstNode::Not(inner_node) => {
                 // If the inner predicate of a NOT is not in the registry (e.g., a content
                 // predicate during the metadata-only pass), we cannot definitively say the file
@@ -251,7 +251,7 @@ impl Evaluator {
                 }
                 let result = self.evaluate_node(inner_node, context)?;
                 Ok(MatchResult::Boolean(!result.is_match()))
-            }
+            },
         }
     }
 
@@ -301,7 +301,7 @@ impl MatchResult {
                 a.sort_by_key(|r| r.start_byte);
                 a.dedup();
                 MatchResult::Hunks(a)
-            }
+            },
             // One is a hunk, the other is a full-file match (true). Keep the hunks.
             (h @ MatchResult::Hunks(_), MatchResult::Boolean(true)) => h,
             (MatchResult::Boolean(true), h @ MatchResult::Hunks(_)) => h,
@@ -318,21 +318,21 @@ impl MatchResult {
             // If either is a full-file match, the result is a full-file match.
             (MatchResult::Boolean(true), _) | (_, MatchResult::Boolean(true)) => {
                 MatchResult::Boolean(true)
-            }
+            },
             // Both are hunks: combine them, sort, and deduplicate.
             (MatchResult::Hunks(mut a), MatchResult::Hunks(b)) => {
                 a.extend(b);
                 a.sort_by_key(|r| r.start_byte);
                 a.dedup();
                 MatchResult::Hunks(a)
-            }
+            },
             // One is a hunk, the other is a non-match. Keep the hunks.
             (h @ MatchResult::Hunks(_), MatchResult::Boolean(false)) => h,
             (MatchResult::Boolean(false), h @ MatchResult::Hunks(_)) => h,
             // Both are non-matches.
             (MatchResult::Boolean(false), MatchResult::Boolean(false)) => {
                 MatchResult::Boolean(false)
-            }
+            },
         }
     }
 }

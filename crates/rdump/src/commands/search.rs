@@ -68,7 +68,7 @@ pub fn run_search(mut args: SearchArgs) -> Result<()> {
                 args.time_format,
             )?;
             maybe_log_contract_diagnostics(&response.diagnostics);
-        }
+        },
         crate::Format::Summary => {
             let report =
                 apply_cli_output_preferences(crate::search_with_stats(query, options)?, &args);
@@ -91,7 +91,7 @@ pub fn run_search(mut args: SearchArgs) -> Result<()> {
                 )?;
             }
             maybe_log_diagnostics(&report.diagnostics);
-        }
+        },
         _ => {
             let report =
                 apply_cli_output_preferences(crate::search_with_stats(query, options)?, &args);
@@ -107,7 +107,7 @@ pub fn run_search(mut args: SearchArgs) -> Result<()> {
                 args.time_format,
             )?;
             maybe_log_diagnostics(&report.diagnostics);
-        }
+        },
     }
 
     Ok(())

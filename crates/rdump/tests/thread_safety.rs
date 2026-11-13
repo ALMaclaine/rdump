@@ -1,7 +1,7 @@
 use rayon::prelude::*;
 use rdump::{
-    search, search_iter, Match, SearchOptions, SearchResult, SearchResultIterator,
-    SearchResultMetadata,
+    Match, SearchOptions, SearchResult, SearchResultIterator, SearchResultMetadata, search,
+    search_iter,
 };
 use std::path::PathBuf;
 use std::sync::Arc;

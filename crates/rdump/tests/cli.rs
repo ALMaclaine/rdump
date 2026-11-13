@@ -359,14 +359,18 @@ fn test_find_json_exposes_path_metadata() -> Result<(), Box<dyn std::error::Erro
         Some("path")
     );
     assert!(first.get("metadata").is_some());
-    assert!(first
-        .get("metadata")
-        .and_then(|value| value.get("size_bytes"))
-        .is_some());
-    assert!(first
-        .get("metadata")
-        .and_then(|value| value.get("permissions_display"))
-        .is_some());
+    assert!(
+        first
+            .get("metadata")
+            .and_then(|value| value.get("size_bytes"))
+            .is_some()
+    );
+    assert!(
+        first
+            .get("metadata")
+            .and_then(|value| value.get("permissions_display"))
+            .is_some()
+    );
     Ok(())
 }
 

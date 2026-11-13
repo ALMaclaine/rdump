@@ -4,7 +4,7 @@
 //! Run with: `cargo run --example basic_search`
 
 use anyhow::Result;
-use rdump::{search_iter, Match, SearchOptions, SearchResult, SqlDialect};
+use rdump::{Match, SearchOptions, SearchResult, SqlDialect, search_iter};
 use std::path::PathBuf;
 
 fn main() -> Result<()> {

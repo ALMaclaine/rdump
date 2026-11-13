@@ -1,7 +1,7 @@
 use anyhow::Result;
-use filetime::{set_file_times, FileTime};
+use filetime::{FileTime, set_file_times};
 use rdump::commands::search::search_request_from_args;
-use rdump::{execute_search_request, ColorChoice, Format, SearchArgs};
+use rdump::{ColorChoice, Format, SearchArgs, execute_search_request};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -106,7 +106,7 @@ fn doc_queries_have_real_matches() -> Result<()> {
 
         let request = search_request_from_args(&build_args(&root, &query));
         match execute_search_request(&request) {
-            Ok(_) => {}
+            Ok(_) => {},
             Err(err) => failures.push(format!("Query '{}' failed: {}", query, err)),
         }
     }

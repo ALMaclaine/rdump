@@ -1,6 +1,6 @@
 use crate::parser::PredicateKey;
-use once_cell::sync::Lazy;
 use std::collections::{BTreeMap, HashMap};
+use std::sync::LazyLock;
 
 use super::SqlDialect;
 
@@ -52,8 +52,8 @@ pub fn support_tier_for_id(id: &str) -> rdump_contracts::LanguageSupportTier {
     }
 }
 
-pub(super) static LANGUAGE_PROFILES: Lazy<HashMap<&'static str, LanguageProfile>> =
-    Lazy::new(|| {
+pub(super) static LANGUAGE_PROFILES: LazyLock<HashMap<&'static str, LanguageProfile>> =
+    LazyLock::new(|| {
         let mut m = HashMap::new();
         m.insert("c", c::create_c_profile());
         m.insert("cpp", cpp::create_cpp_profile());
@@ -280,13 +280,13 @@ pub fn predicate_matching_rule(predicate: &PredicateKey) -> &'static str {
     match predicate {
         PredicateKey::Import | PredicateKey::Comment | PredicateKey::Str | PredicateKey::Call => {
             "Substring match against captured text by default. `semantic_match_mode` can tighten this to exact, prefix, regex, or wildcard semantics."
-        }
+        },
         PredicateKey::Hook | PredicateKey::CustomHook => {
             "Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode=wildcard` enables shell-style `*` matching."
-        }
+        },
         _ => {
             "Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior."
-        }
+        },
     }
 }
 

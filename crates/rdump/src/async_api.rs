@@ -5,22 +5,22 @@
 //! backpressure.
 
 use crate::{
-    search_execution_policy, CancelOnDrop, SearchCancellationToken, SearchOptions, SearchResult,
-    SearchResultIterator, SearchRuntime,
+    CancelOnDrop, SearchCancellationToken, SearchOptions, SearchResult, SearchResultIterator,
+    SearchRuntime, search_execution_policy,
 };
 use anyhow::Result;
 use futures::Stream;
-use once_cell::sync::Lazy;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::LazyLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::{Context, Poll};
 use std::time::Instant;
-use tokio::sync::mpsc;
 use tokio::sync::Semaphore;
+use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 
-static SEARCH_SEMAPHORE: Lazy<Arc<Semaphore>> = Lazy::new(|| {
+static SEARCH_SEMAPHORE: LazyLock<Arc<Semaphore>> = LazyLock::new(|| {
     Arc::new(Semaphore::new(
         search_execution_policy().max_concurrent_searches,
     ))
@@ -147,7 +147,7 @@ where
                 Err(e) => {
                     let _ = tx.blocking_send(Err(e));
                     return;
-                }
+                },
             };
         let stats = iter.stats().clone();
         progress(rdump_contracts::ProgressEvent::Phase {

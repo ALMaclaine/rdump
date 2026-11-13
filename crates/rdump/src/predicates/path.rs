@@ -73,22 +73,30 @@ mod tests {
             PathBuf::from("/"),
         );
         let evaluator = PathEvaluator;
-        assert!(evaluator
-            .evaluate(&mut context, &PredicateKey::Path, "project/src")
-            .unwrap()
-            .is_match());
-        assert!(evaluator
-            .evaluate(&mut context, &PredicateKey::Path, "/home/user")
-            .unwrap()
-            .is_match());
-        assert!(!evaluator
-            .evaluate(&mut context, &PredicateKey::Path, "project/lib")
-            .unwrap()
-            .is_match());
-        assert!(evaluator
-            .evaluate(&mut context, &PredicateKey::Path, "main.rs")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut context, &PredicateKey::Path, "project/src")
+                .unwrap()
+                .is_match()
+        );
+        assert!(
+            evaluator
+                .evaluate(&mut context, &PredicateKey::Path, "/home/user")
+                .unwrap()
+                .is_match()
+        );
+        assert!(
+            !evaluator
+                .evaluate(&mut context, &PredicateKey::Path, "project/lib")
+                .unwrap()
+                .is_match()
+        );
+        assert!(
+            evaluator
+                .evaluate(&mut context, &PredicateKey::Path, "main.rs")
+                .unwrap()
+                .is_match()
+        );
     }
 
     #[test]
@@ -100,33 +108,43 @@ mod tests {
         let evaluator = PathEvaluator;
 
         // This should match because ** crosses directory boundaries
-        assert!(evaluator
-            .evaluate(&mut context, &PredicateKey::Path, "**/main.rs")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut context, &PredicateKey::Path, "**/main.rs")
+                .unwrap()
+                .is_match()
+        );
         // This should also match
-        assert!(evaluator
-            .evaluate(
-                &mut context,
-                &PredicateKey::Path,
-                "/home/user/project/src/*.rs"
-            )
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(
+                    &mut context,
+                    &PredicateKey::Path,
+                    "/home/user/project/src/*.rs"
+                )
+                .unwrap()
+                .is_match()
+        );
         // This SHOULD match because a glob without a separator matches the file name.
-        assert!(evaluator
-            .evaluate(&mut context, &PredicateKey::Path, "*.rs")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut context, &PredicateKey::Path, "*.rs")
+                .unwrap()
+                .is_match()
+        );
         // This should match
-        assert!(evaluator
-            .evaluate(&mut context, &PredicateKey::Path, "**/*.rs")
-            .unwrap()
-            .is_match());
-        assert!(!evaluator
-            .evaluate(&mut context, &PredicateKey::Path, "**/*.ts")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut context, &PredicateKey::Path, "**/*.rs")
+                .unwrap()
+                .is_match()
+        );
+        assert!(
+            !evaluator
+                .evaluate(&mut context, &PredicateKey::Path, "**/*.ts")
+                .unwrap()
+                .is_match()
+        );
     }
 
     #[test]
@@ -138,10 +156,12 @@ mod tests {
         let evaluator = PathEvaluator;
 
         // Empty string should match everything with `contains`
-        assert!(evaluator
-            .evaluate(&mut context, &PredicateKey::Path, "")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut context, &PredicateKey::Path, "")
+                .unwrap()
+                .is_match()
+        );
     }
 
     #[test]
@@ -152,25 +172,29 @@ mod tests {
         let evaluator = PathEvaluator;
 
         // Absolute match should succeed
-        assert!(evaluator
-            .evaluate(
-                &mut context,
-                &PredicateKey::PathExact,
-                "/home/user/project/src/main.rs"
-            )
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(
+                    &mut context,
+                    &PredicateKey::PathExact,
+                    "/home/user/project/src/main.rs"
+                )
+                .unwrap()
+                .is_match()
+        );
 
         // Relative to root should also succeed
         let mut context_relative = FileContext::new(file_path, root);
-        assert!(evaluator
-            .evaluate(
-                &mut context_relative,
-                &PredicateKey::PathExact,
-                "src/main.rs"
-            )
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(
+                    &mut context_relative,
+                    &PredicateKey::PathExact,
+                    "src/main.rs"
+                )
+                .unwrap()
+                .is_match()
+        );
     }
 
     #[test]

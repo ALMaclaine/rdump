@@ -1,4 +1,4 @@
-use super::{helpers, PredicateEvaluator};
+use super::{PredicateEvaluator, helpers};
 use crate::evaluator::{FileContext, MatchResult};
 use crate::parser::PredicateKey;
 use anyhow::Result;
@@ -44,13 +44,17 @@ mod tests {
 
         let evaluator = ModifiedEvaluator;
         // File was just created
-        assert!(evaluator
-            .evaluate(&mut context, &PredicateKey::Modified, ">1m")
-            .unwrap()
-            .is_match()); // Modified more recently than 1 min ago
-        assert!(!evaluator
-            .evaluate(&mut context, &PredicateKey::Modified, "<1m")
-            .unwrap()
-            .is_match()); // Not modified longer than 1 min ago
+        assert!(
+            evaluator
+                .evaluate(&mut context, &PredicateKey::Modified, ">1m")
+                .unwrap()
+                .is_match()
+        ); // Modified more recently than 1 min ago
+        assert!(
+            !evaluator
+                .evaluate(&mut context, &PredicateKey::Modified, "<1m")
+                .unwrap()
+                .is_match()
+        ); // Not modified longer than 1 min ago
     }
 }

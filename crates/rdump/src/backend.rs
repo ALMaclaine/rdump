@@ -1,7 +1,6 @@
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use ignore::WalkBuilder;
-use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -9,16 +8,17 @@ use std::fmt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::LazyLock;
 use std::time::UNIX_EPOCH;
 
 use crate::engine;
-use crate::limits::{safe_canonicalize, DEFAULT_MAX_DEPTH};
+use crate::limits::{DEFAULT_MAX_DEPTH, safe_canonicalize};
 use crate::{
     FileIdentity, PathResolution, SearchCancellationToken, SearchDiagnostic, SearchOptions,
     SearchPathIterator, SearchReport, SearchResult, SearchResultIterator,
 };
 
-static DEFAULT_IGNORE_SET: Lazy<GlobSet> = Lazy::new(|| {
+static DEFAULT_IGNORE_SET: LazyLock<GlobSet> = LazyLock::new(|| {
     let mut builder = GlobSetBuilder::new();
     for pattern in [
         "node_modules/**",
@@ -306,22 +306,22 @@ impl SearchBackend for RealFsSearchBackend {
                                         &canonical_path,
                                     )?);
                                 }
-                            }
+                            },
                             Err(err) => {
                                 diagnostics.push(SearchDiagnostic::root_boundary(
                                     original_path,
                                     format!("Skipping path outside root ({err})"),
                                 ));
-                            }
+                            },
                         }
                     }
-                }
+                },
                 Err(err) => {
                     diagnostics.push(SearchDiagnostic::walk_warning(
                         None,
                         format!("Could not access entry: {err}"),
                     ));
-                }
+                },
             }
         }
 
@@ -470,7 +470,7 @@ pub(crate) fn collect_search_report(
             Ok(result) => {
                 result_diagnostics.extend(result.diagnostics.iter().cloned());
                 results.push(result);
-            }
+            },
             Err(err) => match error_mode {
                 rdump_contracts::ErrorMode::SkipErrors => {
                     if force_fail_fast {
@@ -480,7 +480,7 @@ pub(crate) fn collect_search_report(
                         None,
                         format!("Skipping result after per-file error: {err}"),
                     ));
-                }
+                },
                 rdump_contracts::ErrorMode::FailFast => return Err(err),
             },
         }
@@ -651,14 +651,14 @@ fn analyze_discovery_impl(
                 if safe_canonicalize(&path.to_path_buf(), &root.to_path_buf()).is_err() {
                     report.root_boundary_excluded += 1;
                 }
-            }
+            },
             Err(err) => {
                 report.unreadable_entries += 1;
                 report.diagnostics.push(SearchDiagnostic::walk_warning(
                     None,
                     format!("Could not access entry: {err}"),
                 ));
-            }
+            },
         }
     }
 

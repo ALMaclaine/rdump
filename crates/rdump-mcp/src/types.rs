@@ -2,9 +2,9 @@ pub use rdump_contracts::{
     CapabilityMetadata, ContractError, ErrorCode, ErrorEnvelope, ErrorMode, FieldDoc, FunctionDoc,
     LanguageCapabilityMatrix, LanguageInfo, LanguagePredicates, LimitValue, Limits, LineEndingMode,
     MatchInfo, OutputMode, PathDisplayMode, PredicateCatalog, ProgressEvent, RqlReference,
-    SdkReference, SearchDiagnostic, SearchItem, SearchRequest, SearchResponse, SearchStats,
-    SemanticMatchMode, Snippet, SnippetMode, SqlDialectOption, TypeDoc, ValidateQueryResponse,
-    SCHEMA_VERSION,
+    SCHEMA_VERSION, SdkReference, SearchDiagnostic, SearchItem, SearchRequest, SearchResponse,
+    SearchStats, SemanticMatchMode, Snippet, SnippetMode, SqlDialectOption, TypeDoc,
+    ValidateQueryResponse,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

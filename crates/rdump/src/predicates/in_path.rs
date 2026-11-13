@@ -95,56 +95,72 @@ mod tests {
         let mut context = FileContext::new(main_rs_path.clone(), root_path.to_path_buf());
 
         // 1. Absolute Path: Exact parent directory. Should match.
-        assert!(evaluator
-            .evaluate(&mut context, &PredicateKey::In, src_dir.to_str().unwrap())?
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut context, &PredicateKey::In, src_dir.to_str().unwrap())?
+                .is_match()
+        );
 
         // 2. Absolute Path: Grandparent directory. Should NOT match due to non-recursive logic.
-        assert!(!evaluator
-            .evaluate(
-                &mut context,
-                &PredicateKey::In,
-                project_dir.to_str().unwrap()
-            )?
-            .is_match());
+        assert!(
+            !evaluator
+                .evaluate(
+                    &mut context,
+                    &PredicateKey::In,
+                    project_dir.to_str().unwrap()
+                )?
+                .is_match()
+        );
 
         // 3. Absolute Path: Non-matching directory.
-        assert!(!evaluator
-            .evaluate(
-                &mut context,
-                &PredicateKey::In,
-                other_project_dir.to_str().unwrap()
-            )?
-            .is_match());
+        assert!(
+            !evaluator
+                .evaluate(
+                    &mut context,
+                    &PredicateKey::In,
+                    other_project_dir.to_str().unwrap()
+                )?
+                .is_match()
+        );
 
         // 4. Relative Path: from the root. Should match.
-        assert!(evaluator
-            .evaluate(&mut context, &PredicateKey::In, "project/src")?
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut context, &PredicateKey::In, "project/src")?
+                .is_match()
+        );
 
         // 5. Relative Path: with dot-slash. Should match.
-        assert!(evaluator
-            .evaluate(&mut context, &PredicateKey::In, "./project/src")?
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut context, &PredicateKey::In, "./project/src")?
+                .is_match()
+        );
 
         // 6. Relative Path: non-matching.
-        assert!(!evaluator
-            .evaluate(&mut context, &PredicateKey::In, "other_project")?
-            .is_match());
+        assert!(
+            !evaluator
+                .evaluate(&mut context, &PredicateKey::In, "other_project")?
+                .is_match()
+        );
 
         // 7. A file path is not a directory. Should not match.
-        assert!(!evaluator
-            .evaluate(
-                &mut context,
-                &PredicateKey::In,
-                main_rs_path.to_str().unwrap()
-            )?
-            .is_match());
+        assert!(
+            !evaluator
+                .evaluate(
+                    &mut context,
+                    &PredicateKey::In,
+                    main_rs_path.to_str().unwrap()
+                )?
+                .is_match()
+        );
 
         // 8. Non-existent directory should not error, just return false.
-        assert!(!evaluator
-            .evaluate(&mut context, &PredicateKey::In, "non_existent_dir")?
-            .is_match());
+        assert!(
+            !evaluator
+                .evaluate(&mut context, &PredicateKey::In, "non_existent_dir")?
+                .is_match()
+        );
 
         Ok(())
     }
@@ -178,50 +194,74 @@ mod tests {
         // --- Test Cases ---
 
         // 1. `**/src` should match files in any `src` directory
-        assert!(evaluator
-            .evaluate(&mut context_a, &PredicateKey::In, "**/src")?
-            .is_match());
-        assert!(!evaluator
-            .evaluate(&mut context_b, &PredicateKey::In, "**/src")?
-            .is_match());
-        assert!(evaluator
-            .evaluate(&mut context_c, &PredicateKey::In, "**/src")?
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut context_a, &PredicateKey::In, "**/src")?
+                .is_match()
+        );
+        assert!(
+            !evaluator
+                .evaluate(&mut context_b, &PredicateKey::In, "**/src")?
+                .is_match()
+        );
+        assert!(
+            evaluator
+                .evaluate(&mut context_c, &PredicateKey::In, "**/src")?
+                .is_match()
+        );
 
         // 2. `project_*/src` glob should match relative to the root.
-        assert!(evaluator
-            .evaluate(&mut context_a, &PredicateKey::In, "project_a/src")?
-            .is_match());
-        assert!(!evaluator
-            .evaluate(&mut context_b, &PredicateKey::In, "project_*/src")?
-            .is_match());
-        assert!(!evaluator
-            .evaluate(&mut context_c, &PredicateKey::In, "project_*/src")?
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut context_a, &PredicateKey::In, "project_a/src")?
+                .is_match()
+        );
+        assert!(
+            !evaluator
+                .evaluate(&mut context_b, &PredicateKey::In, "project_*/src")?
+                .is_match()
+        );
+        assert!(
+            !evaluator
+                .evaluate(&mut context_c, &PredicateKey::In, "project_*/src")?
+                .is_match()
+        );
 
         // 3. More specific glob `**/project_a/s?c`
-        assert!(evaluator
-            .evaluate(&mut context_a, &PredicateKey::In, "**/project_a/s?c")?
-            .is_match());
-        assert!(!evaluator
-            .evaluate(&mut context_b, &PredicateKey::In, "**/project_a/s?c")?
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut context_a, &PredicateKey::In, "**/project_a/s?c")?
+                .is_match()
+        );
+        assert!(
+            !evaluator
+                .evaluate(&mut context_b, &PredicateKey::In, "**/project_a/s?c")?
+                .is_match()
+        );
 
         // 4. Glob that should not match anything
-        assert!(!evaluator
-            .evaluate(&mut context_a, &PredicateKey::In, "**/test")?
-            .is_match());
+        assert!(
+            !evaluator
+                .evaluate(&mut context_a, &PredicateKey::In, "**/test")?
+                .is_match()
+        );
 
         // 5. Glob matching a different directory `**/so*ce`
-        assert!(!evaluator
-            .evaluate(&mut context_a, &PredicateKey::In, "**/so*ce")?
-            .is_match());
-        assert!(evaluator
-            .evaluate(&mut context_b, &PredicateKey::In, "**/so*ce")?
-            .is_match());
-        assert!(!evaluator
-            .evaluate(&mut context_c, &PredicateKey::In, "**/so*ce")?
-            .is_match());
+        assert!(
+            !evaluator
+                .evaluate(&mut context_a, &PredicateKey::In, "**/so*ce")?
+                .is_match()
+        );
+        assert!(
+            evaluator
+                .evaluate(&mut context_b, &PredicateKey::In, "**/so*ce")?
+                .is_match()
+        );
+        assert!(
+            !evaluator
+                .evaluate(&mut context_c, &PredicateKey::In, "**/so*ce")?
+                .is_match()
+        );
 
         Ok(())
     }
@@ -245,19 +285,25 @@ mod tests {
 
         // This glob is relative to the context's root.
         // It should match `.../project_a/src`
-        assert!(evaluator
-            .evaluate(&mut context_a, &PredicateKey::In, "project_a/*")?
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut context_a, &PredicateKey::In, "project_a/*")?
+                .is_match()
+        );
 
         // This glob should not match.
-        assert!(!evaluator
-            .evaluate(&mut context_a, &PredicateKey::In, "project_b/*")?
-            .is_match());
+        assert!(
+            !evaluator
+                .evaluate(&mut context_a, &PredicateKey::In, "project_b/*")?
+                .is_match()
+        );
 
         // This glob should also match.
-        assert!(evaluator
-            .evaluate(&mut context_a, &PredicateKey::In, "project_a/s?c")?
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut context_a, &PredicateKey::In, "project_a/s?c")?
+                .is_match()
+        );
 
         Ok(())
     }
@@ -297,34 +343,50 @@ mod tests {
         let mut ctx_deep = FileContext::new(file_in_lib_deep, root_path.to_path_buf());
 
         // Test single-level wildcard `in:'src/*'`
-        assert!(evaluator
-            .evaluate(&mut ctx_api, &PredicateKey::In, "src/*")?
-            .is_match());
-        assert!(evaluator
-            .evaluate(&mut ctx_db, &PredicateKey::In, "src/*")?
-            .is_match());
-        assert!(!evaluator
-            .evaluate(&mut ctx_auth, &PredicateKey::In, "src/*")?
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut ctx_api, &PredicateKey::In, "src/*")?
+                .is_match()
+        );
+        assert!(
+            evaluator
+                .evaluate(&mut ctx_db, &PredicateKey::In, "src/*")?
+                .is_match()
+        );
+        assert!(
+            !evaluator
+                .evaluate(&mut ctx_auth, &PredicateKey::In, "src/*")?
+                .is_match()
+        );
 
         // Test recursive globstar `in:'**/*'`
-        assert!(evaluator
-            .evaluate(&mut ctx_deep, &PredicateKey::In, "lib/**")?
-            .is_match());
-        assert!(evaluator
-            .evaluate(&mut ctx_deep, &PredicateKey::In, "lib/d*p/**")?
-            .is_match());
-        assert!(evaluator
-            .evaluate(&mut ctx_auth, &PredicateKey::In, "lib/**")?
-            .is_match());
-        assert!(!evaluator
-            .evaluate(&mut ctx_api, &PredicateKey::In, "lib/**")?
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut ctx_deep, &PredicateKey::In, "lib/**")?
+                .is_match()
+        );
+        assert!(
+            evaluator
+                .evaluate(&mut ctx_deep, &PredicateKey::In, "lib/d*p/**")?
+                .is_match()
+        );
+        assert!(
+            evaluator
+                .evaluate(&mut ctx_auth, &PredicateKey::In, "lib/**")?
+                .is_match()
+        );
+        assert!(
+            !evaluator
+                .evaluate(&mut ctx_api, &PredicateKey::In, "lib/**")?
+                .is_match()
+        );
 
         // Test non-matching wildcard
-        assert!(!evaluator
-            .evaluate(&mut ctx_api, &PredicateKey::In, "dist/*")?
-            .is_match());
+        assert!(
+            !evaluator
+                .evaluate(&mut ctx_api, &PredicateKey::In, "dist/*")?
+                .is_match()
+        );
 
         Ok(())
     }
@@ -356,31 +418,37 @@ mod tests {
         let mut ctx_other = FileContext::new(file_in_other, root_path.to_path_buf());
 
         // This should match the file inside dependency-tracer/src
-        assert!(evaluator
-            .evaluate(
-                &mut ctx_tracer,
-                &PredicateKey::In,
-                "libs/**/dependency-tracer/**"
-            )?
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(
+                    &mut ctx_tracer,
+                    &PredicateKey::In,
+                    "libs/**/dependency-tracer/**"
+                )?
+                .is_match()
+        );
 
         // This should also match, as the file is within a directory that matches the glob.
-        assert!(evaluator
-            .evaluate(
-                &mut ctx_tracer,
-                &PredicateKey::In,
-                "libs/**/dependency-tracer/*"
-            )?
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(
+                    &mut ctx_tracer,
+                    &PredicateKey::In,
+                    "libs/**/dependency-tracer/*"
+                )?
+                .is_match()
+        );
 
         // This should not match the other file.
-        assert!(!evaluator
-            .evaluate(
-                &mut ctx_other,
-                &PredicateKey::In,
-                "libs/**/dependency-tracer/**"
-            )?
-            .is_match());
+        assert!(
+            !evaluator
+                .evaluate(
+                    &mut ctx_other,
+                    &PredicateKey::In,
+                    "libs/**/dependency-tracer/**"
+                )?
+                .is_match()
+        );
 
         Ok(())
     }

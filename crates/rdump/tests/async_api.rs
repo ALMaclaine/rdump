@@ -1,14 +1,14 @@
 #![cfg(feature = "async")]
 
-use anyhow::{anyhow, Result};
-use futures::{future, StreamExt};
+use anyhow::{Result, anyhow};
+use futures::{StreamExt, future};
 use rdump::backend::{
     BackendFileType, BackendMetadata, BackendPathIdentity, DiscoveryReport, DiscoveryRequest,
     SearchBackend,
 };
 use rdump::{
-    search_all_async, search_all_async_with_runtime, search_async, search_async_with_runtime,
-    search_async_with_runtime_and_progress, SearchOptions, SearchRuntime,
+    SearchOptions, SearchRuntime, search_all_async, search_all_async_with_runtime, search_async,
+    search_async_with_runtime, search_async_with_runtime_and_progress,
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -425,9 +425,11 @@ async fn test_search_async_with_custom_runtime_emits_progress() {
     assert!(stream.next().await.is_none());
 
     let events = events.lock().unwrap();
-    assert!(events
-        .iter()
-        .any(|event| matches!(event, rdump::contracts::ProgressEvent::Started { .. })));
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, rdump::contracts::ProgressEvent::Started { .. }))
+    );
     assert!(events.iter().any(|event| matches!(
         event,
         rdump::contracts::ProgressEvent::Phase { name, .. } if name == "materialize"

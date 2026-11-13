@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::backend::{RealFsSearchBackend, SearchBackend};
-use crate::limits::{is_probably_binary, maybe_contains_secret, MAX_FILE_SIZE};
+use crate::limits::{MAX_FILE_SIZE, is_probably_binary, maybe_contains_secret};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -289,7 +289,7 @@ pub fn load_search_content_with_backend(
                 state: ContentState::Loaded,
                 diagnostics: Vec::new(),
             })
-        }
+        },
         Err(err) => {
             let content = String::from_utf8_lossy(err.as_bytes()).into_owned();
             if maybe_contains_secret(&content) {
@@ -322,7 +322,7 @@ pub fn load_search_content_with_backend(
                     Some(display_path.to_path_buf()),
                 )],
             })
-        }
+        },
     }
 }
 

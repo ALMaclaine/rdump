@@ -1,13 +1,13 @@
 use clap::Parser;
 use rdump::commands::search::search_request_from_args;
 use rdump::{
-    capability_metadata, execute_search_request,
+    Cli, ColorChoice, Commands, ConfigAction, ConfigArgs, Format, LangAction, LangArgs, Match,
+    PresetAction, PresetArgs, QueryAction, QueryArgs, RealFsSearchBackend, SearchArgs,
+    SearchCancellationToken, SearchOptions, SearchResult, SearchResultMetadata, SearchRuntime,
+    SqlDialect, SqlDialectFlag, capability_metadata, execute_search_request,
     execute_search_request_with_runtime_and_cancellation,
     execute_search_request_with_runtime_and_progress, repo_language_inventory_with_runtime, search,
-    search_iter, search_options_from_request, Cli, ColorChoice, Commands, ConfigAction, ConfigArgs,
-    Format, LangAction, LangArgs, Match, PresetAction, PresetArgs, QueryAction, QueryArgs,
-    RealFsSearchBackend, SearchArgs, SearchCancellationToken, SearchOptions, SearchResult,
-    SearchResultMetadata, SearchRuntime, SqlDialect, SqlDialectFlag,
+    search_iter, search_options_from_request,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -108,7 +108,7 @@ fn cli_exports_and_flags_remain_public() {
     match cli.command {
         Commands::Search(search_args) => {
             assert_eq!(search_args.query.as_deref(), Some("ext:rs"));
-        }
+        },
         _ => panic!("expected search subcommand"),
     }
 

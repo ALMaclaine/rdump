@@ -96,9 +96,11 @@ mod tests {
 
         let result = safe_canonicalize(&file, &root);
         assert!(result.is_ok());
-        assert!(result
-            .unwrap()
-            .starts_with(dunce::canonicalize(&root).unwrap()));
+        assert!(
+            result
+                .unwrap()
+                .starts_with(dunce::canonicalize(&root).unwrap())
+        );
     }
 
     #[test]

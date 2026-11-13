@@ -2,7 +2,7 @@ use anyhow::Result;
 use rdump::commands::search::search_request_from_args;
 use rdump::contracts::SearchItem;
 use rdump::{
-    commands::search::run_search, execute_search_request, ColorChoice, Format, SearchArgs,
+    ColorChoice, Format, SearchArgs, commands::search::run_search, execute_search_request,
 };
 use std::fs;
 use std::path::Path;

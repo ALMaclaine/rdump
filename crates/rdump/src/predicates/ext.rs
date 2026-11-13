@@ -33,14 +33,18 @@ mod tests {
         let mut context_dotfile = FileContext::new(PathBuf::from(".bashrc"), PathBuf::from("/"));
 
         let evaluator = ExtEvaluator;
-        assert!(evaluator
-            .evaluate(&mut context_rs, &PredicateKey::Ext, "rs")
-            .unwrap()
-            .is_match());
-        assert!(!evaluator
-            .evaluate(&mut context_rs, &PredicateKey::Ext, "toml")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut context_rs, &PredicateKey::Ext, "rs")
+                .unwrap()
+                .is_match()
+        );
+        assert!(
+            !evaluator
+                .evaluate(&mut context_rs, &PredicateKey::Ext, "toml")
+                .unwrap()
+                .is_match()
+        );
         assert!(
             evaluator
                 .evaluate(&mut context_toml, &PredicateKey::Ext, "toml")
@@ -48,10 +52,12 @@ mod tests {
                 .is_match(),
             "Should be case-insensitive"
         );
-        assert!(!evaluator
-            .evaluate(&mut context_no_ext, &PredicateKey::Ext, "rs")
-            .unwrap()
-            .is_match());
+        assert!(
+            !evaluator
+                .evaluate(&mut context_no_ext, &PredicateKey::Ext, "rs")
+                .unwrap()
+                .is_match()
+        );
         assert!(
             !evaluator
                 .evaluate(&mut context_dotfile, &PredicateKey::Ext, "bashrc")

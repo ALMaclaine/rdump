@@ -1,6 +1,6 @@
-use crate::config::{self, Config, PresetDefinition};
 use crate::PresetAction;
-use anyhow::{anyhow, Result};
+use crate::config::{self, Config, PresetDefinition};
+use anyhow::{Result, anyhow};
 use std::fs;
 
 pub fn run_preset(action: PresetAction) -> Result<()> {
@@ -33,7 +33,7 @@ pub fn run_preset(action: PresetAction) -> Result<()> {
                     }
                 }
             }
-        }
+        },
         PresetAction::Add { name, query } => {
             let path = config::global_config_path()
                 .ok_or_else(|| anyhow!("Could not determine global config path"))?;
@@ -48,7 +48,7 @@ pub fn run_preset(action: PresetAction) -> Result<()> {
             println!("Adding/updating preset '{name}'...");
             config.presets.insert(name, PresetDefinition::Query(query));
             config::save_config(&config)?;
-        }
+        },
         PresetAction::Remove { name } => {
             let path = config::global_config_path()
                 .ok_or_else(|| anyhow!("Could not determine global config path"))?;
@@ -67,7 +67,7 @@ pub fn run_preset(action: PresetAction) -> Result<()> {
             } else {
                 return Err(anyhow!("Preset '{name}' not found in global config."));
             }
-        }
+        },
     }
     Ok(())
 }

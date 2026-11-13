@@ -1,15 +1,15 @@
 use anyhow::Result;
-use once_cell::sync::Lazy;
 use rdump::search_iter;
-use rdump::{search, SearchOptions};
+use rdump::{SearchOptions, search};
 use std::env;
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::LazyLock;
 use std::sync::Mutex;
-use tempfile::{tempdir, TempDir};
+use tempfile::{TempDir, tempdir};
 
-static ENV_MUTEX: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
+static ENV_MUTEX: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
 fn lock_env() -> std::sync::MutexGuard<'static, ()> {
     ENV_MUTEX.lock().unwrap_or_else(|e| e.into_inner())
@@ -23,7 +23,8 @@ struct EnvVarGuard {
 impl EnvVarGuard {
     fn new(key: &str, value: &str) -> Self {
         let prev = env::var(key).ok();
-        env::set_var(key, value);
+        // FIXME: Audit that the environment access only happens in single-threaded code.
+        unsafe { env::set_var(key, value) };
         Self {
             key: key.to_string(),
             prev,
@@ -34,9 +35,11 @@ impl EnvVarGuard {
 impl Drop for EnvVarGuard {
     fn drop(&mut self) {
         if let Some(prev) = &self.prev {
-            env::set_var(&self.key, prev);
+            // FIXME: Audit that the environment access only happens in single-threaded code.
+            unsafe { env::set_var(&self.key, prev) };
         } else {
-            env::remove_var(&self.key);
+            // FIXME: Audit that the environment access only happens in single-threaded code.
+            unsafe { env::remove_var(&self.key) };
         }
     }
 }
@@ -826,12 +829,14 @@ fn test_unicode_in_file_path() -> Result<()> {
     )?;
 
     assert_eq!(results.len(), 1);
-    assert!(results[0]
-        .path
-        .file_name()
-        .unwrap()
-        .to_string_lossy()
-        .contains("unicod"));
+    assert!(
+        results[0]
+            .path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .contains("unicod")
+    );
     Ok(())
 }
 
@@ -930,10 +935,12 @@ fn test_binary_file_detection() -> Result<()> {
         }
     );
     assert!(result.content.is_empty());
-    assert!(result
-        .diagnostics
-        .iter()
-        .any(|diag| diag.message.to_lowercase().contains("binary")));
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|diag| diag.message.to_lowercase().contains("binary"))
+    );
     Ok(())
 }
 

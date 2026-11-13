@@ -1,7 +1,7 @@
 use anyhow::Result;
 use serde::Serialize;
 
-use crate::{config, ConfigAction};
+use crate::{ConfigAction, config};
 
 #[derive(Serialize)]
 struct ConfigValidationOutput {
@@ -36,11 +36,11 @@ pub fn run_config(action: ConfigAction) -> Result<()> {
             if let Some(path) = config::global_config_path() {
                 println!("{}", path.display());
             }
-        }
+        },
         ConfigAction::Show => {
             let config = config::load_config()?;
             println!("{}", toml::to_string_pretty(&config)?);
-        }
+        },
         ConfigAction::Validate { json } => {
             let report = config::validate_config_report()?;
             let payload = ConfigValidationOutput {
@@ -59,7 +59,7 @@ pub fn run_config(action: ConfigAction) -> Result<()> {
                     println!("warning:{} {}", diagnostic.code, diagnostic.message);
                 }
             }
-        }
+        },
         ConfigAction::Doctor { json } => {
             let report = config::load_config_report()?;
             let execution = crate::search_execution_policy();
@@ -105,7 +105,7 @@ pub fn run_config(action: ConfigAction) -> Result<()> {
                     println!("warning:{} {}", diagnostic.code, diagnostic.message);
                 }
             }
-        }
+        },
     }
 
     Ok(())

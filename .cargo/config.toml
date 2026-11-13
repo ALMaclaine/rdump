@@ -1,0 +1,10 @@
+# Cargo configuration
+# See: https://doc.rust-lang.org/cargo/reference/config.html
+
+[alias]
+# Primary interface for agents and developers: run `cargo xtask ci` before every commit/PR.
+xtask = "run --locked --package xtask --"
+ci = "xtask ci"
+lint = "xtask clippy"
+fmt-check = "fmt --all --check"
+clip = "clippy --workspace --all-targets --all-features --locked"

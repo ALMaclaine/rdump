@@ -1,4 +1,4 @@
-use rdump::{search, search_paths, SearchOptions};
+use rdump::{SearchOptions, search, search_paths};
 use std::fs;
 use std::time::Instant;
 use tempfile::tempdir;

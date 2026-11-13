@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::error::Error;
 use std::path::PathBuf;
 
-use serde_json::{json, Value as JsonValue};
+use serde_json::{Value as JsonValue, json};
 use turbomcp_client::Client;
 use turbomcp_transport::{ChildProcessConfig, ChildProcessTransport};
 

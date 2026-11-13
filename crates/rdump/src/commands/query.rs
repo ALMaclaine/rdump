@@ -1,4 +1,4 @@
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use serde::Serialize;
 use std::path::Path;
 
@@ -12,7 +12,7 @@ use crate::predicates::{
     create_predicate_registry_with_settings, metadata_predicate_keys, react_predicate_keys,
     semantic_predicate_keys,
 };
-use crate::{parser, planner, QueryAction, SearchOptions};
+use crate::{QueryAction, SearchOptions, parser, planner};
 
 #[derive(Serialize)]
 struct FileExplainReport {
@@ -99,7 +99,7 @@ pub fn run_query(action: QueryAction) -> Result<()> {
             for note in explanation.notes {
                 println!("Note: {note}");
             }
-        }
+        },
         QueryAction::Effective { query, preset } => {
             let options = SearchOptions {
                 presets: preset,
@@ -108,7 +108,7 @@ pub fn run_query(action: QueryAction) -> Result<()> {
             let query = query.unwrap_or_default();
             let explanation = crate::explain_query(&query, &options)?;
             println!("{}", explanation.effective_query);
-        }
+        },
         QueryAction::Validate {
             query,
             preset,
@@ -141,13 +141,13 @@ pub fn run_query(action: QueryAction) -> Result<()> {
             for lint in lints {
                 println!("Lint: {lint}");
             }
-        }
+        },
         QueryAction::Normalize { query } => {
             println!("{}", planner::simplify_query(&query)?);
-        }
+        },
         QueryAction::Ast { query } => {
             println!("{}", planner::serialize_query_ast(&query)?);
-        }
+        },
         QueryAction::Reference { json } => {
             if json {
                 println!(
@@ -185,7 +185,7 @@ pub fn run_query(action: QueryAction) -> Result<()> {
                     }
                 }
             }
-        }
+        },
         QueryAction::WhyNoResults {
             query,
             preset,
@@ -205,7 +205,7 @@ pub fn run_query(action: QueryAction) -> Result<()> {
                         "Hint: use explicit '&' or '|' operators between predicates, or run `rdump query explain`."
                     );
                     return Ok(());
-                }
+                },
             };
             let report = match crate::search_with_stats(&query, options) {
                 Ok(report) => report,
@@ -213,7 +213,7 @@ pub fn run_query(action: QueryAction) -> Result<()> {
                     println!("Search failed before results could be analyzed.");
                     println!("Error: {err}");
                     return Ok(());
-                }
+                },
             };
             if !report.results.is_empty() {
                 println!(
@@ -259,7 +259,7 @@ pub fn run_query(action: QueryAction) -> Result<()> {
                     );
                 }
             }
-        }
+        },
         QueryAction::WhyFile {
             query,
             path,
@@ -273,7 +273,7 @@ pub fn run_query(action: QueryAction) -> Result<()> {
             };
             let report = explain_file(&query, &path, &options)?;
             println!("{}", serde_json::to_string_pretty(&report)?);
-        }
+        },
         QueryAction::Dialect { path } => {
             let text = std::fs::read_to_string(&path)
                 .map_err(|err| anyhow!("Failed to read {}: {err}", path.display()))?;
@@ -284,7 +284,7 @@ pub fn run_query(action: QueryAction) -> Result<()> {
             println!("path={}", path.display());
             println!("detected_dialect={detected}");
             println!("reason={trace}");
-        }
+        },
     }
 
     Ok(())

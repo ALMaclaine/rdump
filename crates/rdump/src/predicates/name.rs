@@ -1,7 +1,7 @@
 use super::PredicateEvaluator;
 use crate::evaluator::{FileContext, MatchResult};
 use crate::parser::PredicateKey;
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use glob::{MatchOptions, Pattern};
 
 pub(super) struct NameEvaluator;
@@ -45,10 +45,12 @@ mod tests {
             FileContext::new(PathBuf::from("/home/user/main.rs"), PathBuf::from("/"));
 
         let evaluator = NameEvaluator;
-        assert!(evaluator
-            .evaluate(&mut context1, &PredicateKey::Name, "Cargo.toml")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut context1, &PredicateKey::Name, "Cargo.toml")
+                .unwrap()
+                .is_match()
+        );
         assert!(
             evaluator
                 .evaluate(&mut context1, &PredicateKey::Name, "C*.toml")
@@ -63,10 +65,12 @@ mod tests {
                 .is_match(),
             "Glob pattern should match"
         );
-        assert!(!evaluator
-            .evaluate(&mut context1, &PredicateKey::Name, "*.rs")
-            .unwrap()
-            .is_match());
+        assert!(
+            !evaluator
+                .evaluate(&mut context1, &PredicateKey::Name, "*.rs")
+                .unwrap()
+                .is_match()
+        );
     }
 
     #[test]
@@ -74,13 +78,17 @@ mod tests {
         let mut context =
             FileContext::new(PathBuf::from("/home/user/MyFile.txt"), PathBuf::from("/"));
         let evaluator = NameEvaluator;
-        assert!(evaluator
-            .evaluate(&mut context, &PredicateKey::Name, "myfile.txt")
-            .unwrap()
-            .is_match());
-        assert!(evaluator
-            .evaluate(&mut context, &PredicateKey::Name, "MYFILE.TXT")
-            .unwrap()
-            .is_match());
+        assert!(
+            evaluator
+                .evaluate(&mut context, &PredicateKey::Name, "myfile.txt")
+                .unwrap()
+                .is_match()
+        );
+        assert!(
+            evaluator
+                .evaluate(&mut context, &PredicateKey::Name, "MYFILE.TXT")
+                .unwrap()
+                .is_match()
+        );
     }
 }

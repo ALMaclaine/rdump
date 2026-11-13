@@ -12,24 +12,32 @@ fn rql_reference_tracks_live_predicate_registry() {
         if key.as_ref() == "path_exact" {
             continue;
         }
-        assert!(reference
-            .metadata_predicates
-            .contains(&key.as_ref().to_string()));
+        assert!(
+            reference
+                .metadata_predicates
+                .contains(&key.as_ref().to_string())
+        );
     }
     for key in content_predicate_keys() {
-        assert!(reference
-            .content_predicates
-            .contains(&key.as_ref().to_string()));
+        assert!(
+            reference
+                .content_predicates
+                .contains(&key.as_ref().to_string())
+        );
     }
     for key in semantic_predicate_keys() {
-        assert!(reference
-            .semantic_predicates
-            .contains(&key.as_ref().to_string()));
+        assert!(
+            reference
+                .semantic_predicates
+                .contains(&key.as_ref().to_string())
+        );
     }
     for key in react_predicate_keys() {
-        assert!(reference
-            .react_predicates
-            .contains(&key.as_ref().to_string()));
+        assert!(
+            reference
+                .react_predicates
+                .contains(&key.as_ref().to_string())
+        );
     }
 }
 

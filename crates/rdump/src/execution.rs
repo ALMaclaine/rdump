@@ -1,6 +1,6 @@
-use once_cell::sync::Lazy;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::LazyLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchExecutionPolicy {
@@ -66,7 +66,8 @@ impl Drop for CancelOnDrop {
     }
 }
 
-static EXECUTION_POLICY: Lazy<SearchExecutionPolicy> = Lazy::new(SearchExecutionPolicy::default);
+static EXECUTION_POLICY: LazyLock<SearchExecutionPolicy> =
+    LazyLock::new(SearchExecutionPolicy::default);
 
 pub fn search_execution_policy() -> SearchExecutionPolicy {
     EXECUTION_POLICY.clone()

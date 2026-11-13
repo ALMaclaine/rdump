@@ -1,4 +1,4 @@
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -251,7 +251,7 @@ pub fn optimize_ast(ast: AstNode) -> AstNode {
             let mut nodes: Vec<AstNode> = nodes.into_iter().map(optimize_ast).collect();
             nodes.sort_by_key(predicate_cost);
             rebuild_chain(crate::parser::LogicalOperator::And, nodes)
-        }
+        },
         AstNode::LogicalOp(op, left, right) => AstNode::LogicalOp(
             op,
             Box::new(optimize_ast(*left)),
@@ -286,7 +286,7 @@ pub fn simplify_ast(ast: AstNode) -> AstNode {
             }
 
             rebuild_chain(op, deduped)
-        }
+        },
     }
 }
 
@@ -422,7 +422,7 @@ fn collect_predicate_plans(node: &AstNode, plans: &mut Vec<PredicatePlan>) -> Re
                         unit: parsed.unit,
                         target_size_bytes: parsed.target_size_bytes,
                     }
-                }
+                },
                 PredicateKey::Modified => {
                     let parsed = parse_modified_predicate(value)?;
                     PredicateValuePlan::Modified {
@@ -430,7 +430,7 @@ fn collect_predicate_plans(node: &AstNode, plans: &mut Vec<PredicatePlan>) -> Re
                         value: serde_json::to_value(parsed.value)
                             .expect("parsed modified predicate should serialize"),
                     }
-                }
+                },
                 _ => PredicateValuePlan::Literal {
                     normalized: value.to_string(),
                 },
@@ -442,11 +442,11 @@ fn collect_predicate_plans(node: &AstNode, plans: &mut Vec<PredicatePlan>) -> Re
                 raw_value: value.clone(),
                 value_plan,
             });
-        }
+        },
         AstNode::LogicalOp(_, left, right) => {
             collect_predicate_plans(left, plans)?;
             collect_predicate_plans(right, plans)?;
-        }
+        },
         AstNode::Not(inner) => collect_predicate_plans(inner, plans)?,
     }
 
@@ -459,7 +459,7 @@ fn collect_predicates(node: &AstNode, keys: &mut Vec<PredicateKey>) {
         AstNode::LogicalOp(_, left, right) => {
             collect_predicates(left, keys);
             collect_predicates(right, keys);
-        }
+        },
         AstNode::Not(inner) => collect_predicates(inner, keys),
     }
 }
@@ -497,13 +497,13 @@ fn lint_and_groups(node: &AstNode, warnings: &mut Vec<String>) {
             let mut group = Vec::new();
             collect_and_predicates(node, &mut group);
             lint_conjunction(&group, warnings);
-        }
+        },
         AstNode::LogicalOp(_, left, right) => {
             lint_and_groups(left, warnings);
             lint_and_groups(right, warnings);
-        }
+        },
         AstNode::Not(inner) => lint_and_groups(inner, warnings),
-        AstNode::Predicate(_, _) => {}
+        AstNode::Predicate(_, _) => {},
     }
 }
 
@@ -515,9 +515,9 @@ fn collect_and_predicates<'a>(
         AstNode::LogicalOp(crate::parser::LogicalOperator::And, left, right) => {
             collect_and_predicates(left, predicates);
             collect_and_predicates(right, predicates);
-        }
+        },
         AstNode::Predicate(key, value) => predicates.push((key, value.as_str())),
-        _ => {}
+        _ => {},
     }
 }
 
@@ -528,11 +528,11 @@ fn lint_conjunction(predicates: &[(&PredicateKey, &str)], warnings: &mut Vec<Str
         match key {
             PredicateKey::Ext => {
                 exts.insert((*value).to_string());
-            }
+            },
             PredicateKey::Name => {
                 exact_path_names.insert((*value).to_string());
-            }
-            _ => {}
+            },
+            _ => {},
         }
     }
 
@@ -583,7 +583,7 @@ fn collect_same_operator(
         AstNode::LogicalOp(op, left, right) if *op == operator => {
             collect_same_operator(left, operator.clone(), nodes);
             collect_same_operator(right, operator, nodes);
-        }
+        },
         other => nodes.push(other.clone()),
     }
 }
@@ -628,12 +628,12 @@ fn stable_ast(node: &AstNode) -> StableAstNode {
             let mut children = Vec::new();
             collect_stable_children(node, crate::parser::LogicalOperator::And, &mut children);
             StableAstNode::And { children }
-        }
+        },
         AstNode::LogicalOp(crate::parser::LogicalOperator::Or, _, _) => {
             let mut children = Vec::new();
             collect_stable_children(node, crate::parser::LogicalOperator::Or, &mut children);
             StableAstNode::Or { children }
-        }
+        },
     }
 }
 
@@ -646,7 +646,7 @@ fn collect_stable_children(
         AstNode::LogicalOp(op, left, right) if *op == operator => {
             collect_stable_children(left, operator.clone(), children);
             collect_stable_children(right, operator, children);
-        }
+        },
         other => children.push(stable_ast(other)),
     }
 }
@@ -686,10 +686,10 @@ fn contains_semantic_predicates(ast: &AstNode) -> bool {
     match ast {
         AstNode::Predicate(key, _) => {
             semantic_predicate_keys().contains(key) || react_predicate_keys().contains(key)
-        }
+        },
         AstNode::LogicalOp(_, left, right) => {
             contains_semantic_predicates(left) || contains_semantic_predicates(right)
-        }
+        },
         AstNode::Not(inner) => contains_semantic_predicates(inner),
     }
 }
@@ -701,7 +701,7 @@ mod tests {
         BackendFileType, BackendMetadata, BackendPathIdentity, DiscoveryReport, DiscoveryRequest,
         SearchBackend,
     };
-    use anyhow::{anyhow, Result};
+    use anyhow::{Result, anyhow};
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
