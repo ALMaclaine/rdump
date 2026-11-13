@@ -1,47 +1,122 @@
 name: rdump-mcp
 
+# CI contract (Rust-OE CI-001..CI-007; decisions in docs/rust-oe-decisions.md):
+# - Toolchain: rust-toolchain.toml pins Rust 1.98.1, which is also the declared
+#   rust-version (MSRV), so the required lane is the MSRV lane.
+# - Lockfile: Cargo.lock is committed; required lanes run with --locked.
+# - Required lanes: test (cargo xtask ci on Linux), platforms (macOS/Windows tests), smoke.
+# - Informational lanes: semver (PR API compatibility), fresh-deps (scheduled latest
+#   dependency resolution on stable), perf-review (tags/manual), fuzz-smoke (manual).
+# - Response owner: rdump maintainer.
+# - Actions are pinned to commit SHAs (trusted build boundary, standards section 5).
+
 on:
   push:
     branches: [main]
     tags: ["v*"]
   pull_request:
     branches: [main]
+  schedule:
+    - cron: "17 6 * * 1"
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTUP_TOOLCHAIN: "1.98.1"
 
 jobs:
   test:
     name: test
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Regenerate generated docs
-        run: ./scripts/regenerate-generated-docs.sh
-      - name: Verify generated docs are committed
-        run: git diff --exit-code -- docs/generated
-      - name: Run tests
-        run: |
-          cargo test --workspace
-          cargo test -p rdump --features async
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: "1.98.1"
+          components: rustfmt, clippy
+      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        with:
+          tool: cargo-deny@0.19.8
+      - name: Full local CI contract
+        run: cargo xtask ci
+
+  platforms:
+    name: platforms (${{ matrix.os }})
+    if: github.event_name != 'schedule'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    # Release binaries ship for macOS and Windows (CI-006). Windows starts
+    # informational until a baseline run establishes its test contract.
+    continue-on-error: ${{ matrix.os == 'windows-latest' }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: "1.98.1"
+      - name: Test workspace
+        run: cargo test --workspace --all-targets --all-features --locked
 
   smoke:
     name: smoke
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     needs: test
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: "1.98.1"
       - name: Build release binaries
-        run: |
-          cargo build --release -p rdump -p rdump-mcp
+        run: cargo build --release --locked -p rdump -p rdump-mcp
       - name: Smoke-check release binaries
         run: |
           ./target/release/rdump --help
           ./target/release/rdump search --help
           ./target/release/rdump-mcp --help
+      - name: Package dry run
+        run: cargo publish --dry-run --locked -p rdump-contracts
+
+  semver:
+    name: semver (informational)
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: "1.98.1"
+      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        with:
+          tool: cargo-semver-checks@0.51.0
+      - name: Compare public libraries with the latest crates.io releases
+        run: cargo semver-checks check-release --workspace --exclude xtask --all-features
+
+  fresh-deps:
+    name: fresh-deps (informational)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    env:
+      RUSTUP_TOOLCHAIN: stable
+      # CI-004: test the newest allowed versions, not only rust-version-compatible ones.
+      CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: allow
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+      - name: Resolve latest dependencies
+        run: cargo update --verbose
+      - name: Test with fresh resolution on current stable
+        run: cargo test --workspace --all-targets --all-features
 
   perf-review:
     name: perf-review
@@ -54,16 +129,45 @@ jobs:
       RDUMP_PERF_PATH_MAX_MS: "1200"
       RDUMP_PERF_HIGHLIGHT_WARM_MAX_MS: "500"
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: "1.98.1"
       - name: Run ignored performance harnesses
         run: |
-          cargo test -p rdump --test perf_smoke -- --ignored
-          cargo test -p rdump --test highlight_perf -- --ignored
+          cargo test --locked -p rdump --test perf_smoke -- --ignored
+          cargo test --locked -p rdump --test highlight_perf -- --ignored
+
+  fuzz-smoke:
+    name: fuzz-smoke (manual)
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    env:
+      RUSTUP_TOOLCHAIN: nightly-2026-10-19
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: nightly-2026-10-19
+      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        with:
+          tool: cargo-fuzz@0.13.2
+      - name: Bounded RQL parser fuzz run
+        run: cargo fuzz run rql_parse fuzz/corpus/rql_parse -- -max_total_time=60 -timeout=5
+      - name: Retain crash artifacts
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts
+          retention-days: 7
 
   publish:
     name: publish
-    needs: [test, smoke]
+    needs: [test, platforms, smoke]
+    permissions:
+      contents: write
     if: startsWith(github.ref, 'refs/tags/v')
     strategy:
       fail-fast: false
@@ -87,9 +191,10 @@ jobs:
             bin_ext: ".exe"
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
+          toolchain: "1.98.1"
           targets: ${{ matrix.target }}
       - name: Regenerate generated docs
         if: matrix.os == 'ubuntu-latest'
@@ -99,7 +204,7 @@ jobs:
         run: git diff --exit-code -- docs/generated
       - name: Build release binaries
         run: |
-          cargo build --release --target ${{ matrix.target }} -p rdump -p rdump-mcp
+          cargo build --release --locked --target ${{ matrix.target }} -p rdump -p rdump-mcp
       - name: Package release (unix)
         if: matrix.archive_ext == 'tar.gz'
         shell: bash
@@ -168,6 +273,6 @@ jobs:
           publish_with_retry rdump "$RDUMP_VERSION"
           publish_with_retry rdump-mcp "$RDUMP_MCP_VERSION"
       - name: Upload release assets
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           files: dist/*
