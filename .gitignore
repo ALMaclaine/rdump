@@ -16,3 +16,7 @@ crates/rdump/node_modules/
 # Other compiler-generated files
 *.d
 insane_test_bed/hooks/
+
+# Rust-OE transient publication state
+.rust-oe-operation.lock
+.rust-oe-transaction/
