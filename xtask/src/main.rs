@@ -16,12 +16,14 @@
 //! - `features` - Check the advertised `rdump` feature combinations
 //! - `generated-docs` - Regenerate `docs/generated` and reject uncommitted drift
 //! - `guidance` - Verify adopted Rust-OE guidance with `rust-oe check`
+//! - `guidance-lock` - Offline check of managed guidance against `rust-oe.lock.json`
 //! - `install-tools` - Install required cargo tools
 
 use std::env;
 use std::process::ExitCode;
 use xshell::{Shell, cmd};
 
+mod guidance_lock;
 mod tooling;
 
 fn main() -> ExitCode {
@@ -53,6 +55,7 @@ fn main() -> ExitCode {
         Some("features") => features(&sh),
         Some("generated-docs") => generated_docs(&sh),
         Some("guidance") => guidance(&sh),
+        Some("guidance-lock") => guidance_lock::check(&workspace_root()),
         Some("install-tools") => tooling::install(&sh, extra),
         Some(
             name @ ("tools" | "vet" | "vet-init" | "mutants" | "miri" | "coverage" | "crap"
@@ -85,6 +88,7 @@ fn baseline_rejects_extra(task: Option<&str>, extra: &[String]) -> bool {
                     | "features"
                     | "generated-docs"
                     | "guidance"
+                    | "guidance-lock"
                     | "clippy"
                     | "test"
                     | "doctest"
@@ -124,6 +128,7 @@ COMMANDS:
     features       Check rdump default, no-default, and async feature sets (locked)
     generated-docs Regenerate docs/generated and reject uncommitted drift
     guidance       Verify adopted Rust-OE guidance (requires rust-oe on PATH)
+    guidance-lock  Offline check of managed guidance against rust-oe.lock.json
     install-tools [TOOL ...]  Install selected pinned tools (default: deny)
     tools          List pins for optional tools and nightly
     vet/vet-init   Check or explicitly initialize a project audit policy
@@ -158,6 +163,7 @@ fn ci(sh: &Shell) -> Result<(), ()> {
     deny(sh)?;
     doc(sh)?;
     generated_docs(sh)?;
+    guidance_lock::check(&workspace_root())?;
 
     eprintln!("\n=== All checks passed ===\n");
     Ok(())
@@ -335,4 +341,10 @@ fn guidance(sh: &Shell) -> Result<(), ()> {
     cmd!(sh, "rust-oe check")
         .run()
         .map_err(|err| eprintln!("rust-oe check failed (install rust-oe-cli from Kellnr): {err}"))
+}
+
+/// The workspace root (the parent of this crate's manifest directory).
+fn workspace_root() -> std::path::PathBuf {
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    manifest.parent().unwrap_or(manifest).to_path_buf()
 }

@@ -5,7 +5,9 @@ content under `.rust-oe/` is distributed by `rust-oe` and must not be edited; de
 exceptions, and gaps live here.
 
 - **Adopted revision:** Rust-OE `19e4133c0461129b0f5fdb286abd7b87511242e2`, all 12 bundles
-  (`rust-oe.toml`, `rust-oe.lock.json`). Verify with `cargo xtask guidance` (`rust-oe check`).
+  (`rust-oe.toml`, `rust-oe.lock.json`). Verify with `cargo xtask guidance` (`rust-oe check`); CI runs the offline
+  `cargo xtask guidance-lock` subset (managed-file digests, unrecorded files, `AGENTS.md` block,
+  bundle revisions) as part of `cargo xtask ci`.
 - **Adopted:** 2026-11-13. **Owner:** rdump maintainer (sole maintainer; also response owner for
   every CI lane and dependency-policy change until a team is named).
 - **Revalidate:** on a Rust-OE revision bump, toolchain/MSRV change, dependency or cargo-deny
@@ -174,6 +176,6 @@ unconditionally; fixed.
 | 292 cargo-vet exemptions are unaudited | DEPS | review/replace with audits or imports; decide when `vet` becomes required |
 | Windows test lane informational; macOS/Windows/`/dev/full` tests not run in CI yet | CI-6 | promote after the first green runs |
 | MCP root confinement is opt-in and lexical (canonical prefix), not race-free | INPUT-5 | set `RDUMP_MCP_ALLOWED_ROOTS` in deployments; OS sandboxing if stronger isolation is needed |
-| `rust-oe check` not in GitHub CI (rust-oe-cli is on the private Kellnr registry) | TOOLS | run `cargo xtask guidance` locally before release |
+| Full `rust-oe check` not in GitHub CI (rust-oe-cli is on the private Kellnr registry); CI runs the offline `guidance-lock` subset, which cannot see upstream changes or recompute the config fingerprint | TOOLS | run `cargo xtask guidance` locally before release |
 | Branch protection / required reviews not verifiable from the repo | CI, standards §10 | configure rulesets for `test`, `platforms (macos-latest)`, `smoke`, code owners |
 | Version bump to 0.2.0 not performed | CI-7 | do it in the release commit (scripts/release.sh) |

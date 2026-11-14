@@ -13,7 +13,7 @@ the rdump maintainer.
 ## Scope
 
 In scope: the `rdump` CLI and library, `rdump-contracts`, and the `rdump-mcp` server,
-including the trust boundaries documented in [docs/rust-oe-decisions.md](docs/rust-oe-decisions.md):
+including the trust boundaries documented in [docs/threat-model.md](docs/threat-model.md):
 untrusted RQL queries, searched file contents, configuration files, and MCP stdio requests.
 
 Known, documented behavior that is not a vulnerability by itself: an `rdump-mcp` server can
@@ -22,8 +22,8 @@ the least filesystem access your client needs.
 
 ## Supported versions
 
-Security fixes are released for the latest published `0.1.x` version of each crate. Older
-versions are not patched; upgrade to the latest release.
+Security fixes are released for the latest published minor version of each crate (for
+`0.y.z` crates, the latest `0.y`). Older versions are not patched; upgrade to the latest release.
 
 ## Process
 
