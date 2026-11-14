@@ -5,7 +5,7 @@ name: rdump-mcp
 #   rust-version (MSRV), so the required lane is the MSRV lane.
 # - Lockfile: Cargo.lock is committed; required lanes run with --locked.
 # - Required lanes: test (cargo xtask ci on Linux), platforms (macOS/Windows tests), smoke.
-# - Informational lanes: semver (PR API compatibility), fresh-deps (scheduled latest
+# - Informational lanes: semver (PR API compatibility), vet (audit coverage), fresh-deps (scheduled latest
 #   dependency resolution on stable), perf-review (tags/manual), fuzz-smoke (manual).
 # - Response owner: rdump maintainer.
 # - Actions are pinned to commit SHAs (trusted build boundary, standards section 5).
@@ -98,6 +98,22 @@ jobs:
           tool: cargo-semver-checks@0.51.0
       - name: Compare public libraries with the latest crates.io releases
         run: cargo semver-checks check-release --workspace --exclude xtask --all-features
+
+  vet:
+    name: vet (informational)
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: "1.98.1"
+      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        with:
+          tool: cargo-vet@0.10.2
+      - name: Check audits against the locked graph (no exemption minimization)
+        run: cargo vet --locked --no-minimize-exemptions
 
   fresh-deps:
     name: fresh-deps (informational)

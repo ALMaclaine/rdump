@@ -48,79 +48,87 @@ pub fn run_config(action: ConfigAction) -> Result<()> {
             let config = config::load_config()?;
             writeln!(out, "{}", toml::to_string_pretty(&config)?)?;
         },
-        ConfigAction::Validate { json } => {
-            let report = config::validate_config_report()?;
-            let payload = ConfigValidationOutput {
-                valid: true,
-                schema_version: report.merged.schema_version,
-                preset_count: report.merged.presets.len(),
-                diagnostics: report.diagnostics,
-            };
-            if json {
-                writeln!(out, "{}", serde_json::to_string_pretty(&payload)?)?;
-            } else {
-                writeln!(out, "Valid")?;
-                writeln!(out, "schema_version={}", payload.schema_version)?;
-                writeln!(out, "preset_count={}", payload.preset_count)?;
-                for diagnostic in payload.diagnostics {
-                    writeln!(out, "warning:{} {}", diagnostic.code, diagnostic.message)?;
-                }
-            }
-        },
-        ConfigAction::Doctor { json } => {
-            let report = config::load_config_report()?;
-            let execution = crate::search_execution_policy();
-            let payload = ConfigDoctorOutput {
-                config_path: config::global_config_path().map(|path| path.display().to_string()),
-                cwd: std::env::current_dir()
-                    .ok()
-                    .map(|path| path.display().to_string()),
-                temp_dir: std::env::temp_dir().display().to_string(),
-                schema_version: report.merged.schema_version,
-                preset_count: report.merged.presets.len(),
-                diagnostics: report.diagnostics,
-                execution_policy: DoctorExecutionPolicy {
-                    max_concurrent_searches: execution.max_concurrent_searches,
-                    async_channel_capacity: execution.async_channel_capacity,
-                    cancel_check_interval: execution.cancellation_check_interval,
-                },
-                default_limits: crate::request::default_limits(),
-            };
-            if json {
-                writeln!(out, "{}", serde_json::to_string_pretty(&payload)?)?;
-            } else {
-                writeln!(out, "rdump doctor")?;
-                writeln!(
-                    out,
-                    "config_path={}",
-                    payload.config_path.as_deref().unwrap_or("<unavailable>")
-                )?;
-                writeln!(out, "schema_version={}", payload.schema_version)?;
-                writeln!(out, "preset_count={}", payload.preset_count)?;
-                writeln!(
-                    out,
-                    "cwd={}",
-                    payload.cwd.as_deref().unwrap_or("<unavailable>")
-                )?;
-                writeln!(out, "temp_dir={}", payload.temp_dir)?;
-                writeln!(
-                    out,
-                    "execution_policy=max_concurrent_searches:{} async_channel_capacity:{} cancel_check_interval:{}",
-                    payload.execution_policy.max_concurrent_searches,
-                    payload.execution_policy.async_channel_capacity,
-                    payload.execution_policy.cancel_check_interval
-                )?;
-                writeln!(
-                    out,
-                    "default_limits={}",
-                    serde_json::to_string(&payload.default_limits)?
-                )?;
-                for diagnostic in payload.diagnostics {
-                    writeln!(out, "warning:{} {}", diagnostic.code, diagnostic.message)?;
-                }
-            }
-        },
+        ConfigAction::Validate { json } => validate(&mut out, json)?,
+        ConfigAction::Doctor { json } => doctor(&mut out, json)?,
     }
 
+    Ok(())
+}
+
+/// `rdump config validate`: merged-config validity and diagnostics (text or JSON).
+fn validate(out: &mut impl Write, json: bool) -> Result<()> {
+    let report = config::validate_config_report()?;
+    let payload = ConfigValidationOutput {
+        valid: true,
+        schema_version: report.merged.schema_version,
+        preset_count: report.merged.presets.len(),
+        diagnostics: report.diagnostics,
+    };
+    if json {
+        writeln!(out, "{}", serde_json::to_string_pretty(&payload)?)?;
+    } else {
+        writeln!(out, "Valid")?;
+        writeln!(out, "schema_version={}", payload.schema_version)?;
+        writeln!(out, "preset_count={}", payload.preset_count)?;
+        for diagnostic in payload.diagnostics {
+            writeln!(out, "warning:{} {}", diagnostic.code, diagnostic.message)?;
+        }
+    }
+    Ok(())
+}
+
+/// `rdump config doctor`: effective config, execution policy, and limits (text or JSON).
+fn doctor(out: &mut impl Write, json: bool) -> Result<()> {
+    let report = config::load_config_report()?;
+    let execution = crate::search_execution_policy();
+    let payload = ConfigDoctorOutput {
+        config_path: config::global_config_path().map(|path| path.display().to_string()),
+        cwd: std::env::current_dir()
+            .ok()
+            .map(|path| path.display().to_string()),
+        temp_dir: std::env::temp_dir().display().to_string(),
+        schema_version: report.merged.schema_version,
+        preset_count: report.merged.presets.len(),
+        diagnostics: report.diagnostics,
+        execution_policy: DoctorExecutionPolicy {
+            max_concurrent_searches: execution.max_concurrent_searches,
+            async_channel_capacity: execution.async_channel_capacity,
+            cancel_check_interval: execution.cancellation_check_interval,
+        },
+        default_limits: crate::request::default_limits(),
+    };
+    if json {
+        writeln!(out, "{}", serde_json::to_string_pretty(&payload)?)?;
+    } else {
+        writeln!(out, "rdump doctor")?;
+        writeln!(
+            out,
+            "config_path={}",
+            payload.config_path.as_deref().unwrap_or("<unavailable>")
+        )?;
+        writeln!(out, "schema_version={}", payload.schema_version)?;
+        writeln!(out, "preset_count={}", payload.preset_count)?;
+        writeln!(
+            out,
+            "cwd={}",
+            payload.cwd.as_deref().unwrap_or("<unavailable>")
+        )?;
+        writeln!(out, "temp_dir={}", payload.temp_dir)?;
+        writeln!(
+            out,
+            "execution_policy=max_concurrent_searches:{} async_channel_capacity:{} cancel_check_interval:{}",
+            payload.execution_policy.max_concurrent_searches,
+            payload.execution_policy.async_channel_capacity,
+            payload.execution_policy.cancel_check_interval
+        )?;
+        writeln!(
+            out,
+            "default_limits={}",
+            serde_json::to_string(&payload.default_limits)?
+        )?;
+        for diagnostic in payload.diagnostics {
+            writeln!(out, "warning:{} {}", diagnostic.code, diagnostic.message)?;
+        }
+    }
     Ok(())
 }

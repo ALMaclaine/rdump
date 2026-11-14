@@ -923,61 +923,29 @@ impl McpHandler for RdumpServer {
             match name.as_str() {
                 "search" => match parse_args(args) {
                     Ok(args) => self.search_tool(args, Some(ctx.request_id.as_str())).await,
-                    Err(err) => {
-                        let error = rdump::request::contract_error(
-                            types::ErrorCode::InvalidRequest,
-                            err.to_string(),
-                            None,
-                            false,
-                            Some(
-                                "Check the tool schema for supported arguments and enums."
-                                    .to_string(),
-                            ),
-                        );
-                        tool_error_result(&error, format!("Invalid arguments: {}", error.message))
-                    },
+                    Err(err) => invalid_arguments(
+                        &err,
+                        "Check the tool schema for supported arguments and enums.",
+                    ),
                 },
                 "list_languages" => self.list_languages_tool(),
                 "validate_query" => match parse_args(args) {
                     Ok(args) => self.validate_query_tool(args),
                     Err(err) => {
-                        let error = rdump::request::contract_error(
-                            types::ErrorCode::InvalidRequest,
-                            err.to_string(),
-                            None,
-                            false,
-                            Some("Provide a JSON object with a `query` string.".to_string()),
-                        );
-                        tool_error_result(&error, format!("Invalid arguments: {}", error.message))
+                        invalid_arguments(&err, "Provide a JSON object with a `query` string.")
                     },
                 },
                 "explain_query" => match parse_args(args) {
                     Ok(args) => self.explain_query_tool(args),
-                    Err(err) => {
-                        let error = rdump::request::contract_error(
-                            types::ErrorCode::InvalidRequest,
-                            err.to_string(),
-                            None,
-                            false,
-                            Some(
-                                "Provide a JSON object with `query` and optional `presets`."
-                                    .to_string(),
-                            ),
-                        );
-                        tool_error_result(&error, format!("Invalid arguments: {}", error.message))
-                    },
+                    Err(err) => invalid_arguments(
+                        &err,
+                        "Provide a JSON object with `query` and optional `presets`.",
+                    ),
                 },
                 "describe_language" => match parse_args(args) {
                     Ok(args) => self.describe_language_tool(args),
                     Err(err) => {
-                        let error = rdump::request::contract_error(
-                            types::ErrorCode::InvalidRequest,
-                            err.to_string(),
-                            None,
-                            false,
-                            Some("Provide a JSON object with a `language` string.".to_string()),
-                        );
-                        tool_error_result(&error, format!("Invalid arguments: {}", error.message))
+                        invalid_arguments(&err, "Provide a JSON object with a `language` string.")
                     },
                 },
                 "rql_reference" => self.rql_reference_tool(),
@@ -1137,6 +1105,18 @@ fn tool_schema<T: schemars::JsonSchema>() -> ToolInputSchema {
 fn json_resource_text<T: Serialize>(value: &T) -> McpResult<String> {
     serde_json::to_string_pretty(value)
         .map_err(|err| McpError::serialization(format!("Failed to render resource: {err}")))
+}
+
+/// The `InvalidRequest` tool error for arguments that do not match a tool's schema.
+fn invalid_arguments(err: &McpError, hint: &str) -> McpResult<ToolResult> {
+    let error = rdump::request::contract_error(
+        types::ErrorCode::InvalidRequest,
+        err.to_string(),
+        None,
+        false,
+        Some(hint.to_string()),
+    );
+    tool_error_result(&error, format!("Invalid arguments: {}", error.message))
 }
 
 fn parse_args<T: DeserializeOwned>(args: Value) -> McpResult<T> {
@@ -1464,5 +1444,105 @@ mod tests {
 
         assert!(terminal.results.is_empty());
         assert!(terminal.continuation_token.is_none());
+    }
+
+    /// Tools with fixed output and the tools whose arguments are schema-checked.
+    const STATIC_TOOLS: [&str; 6] = [
+        "list_languages",
+        "rql_reference",
+        "sdk_reference",
+        "capability_metadata",
+        "predicate_catalog",
+        "language_matrix",
+    ];
+    const ARGUMENT_TOOLS: [&str; 4] = [
+        "search",
+        "validate_query",
+        "explain_query",
+        "describe_language",
+    ];
+
+    #[tokio::test]
+    async fn call_tool_dispatches_every_static_tool() {
+        let server = RdumpServer::default();
+        let ctx = RequestContext::stdio();
+        for name in STATIC_TOOLS {
+            let result = server
+                .call_tool(name, Value::Null, &ctx)
+                .await
+                .unwrap_or_else(|err| panic!("{name} failed: {err}"));
+            assert_ne!(result.is_error, Some(true), "{name} succeeds");
+            assert!(
+                result.structured_content.is_some(),
+                "{name} returns structured content"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn call_tool_reports_schema_mismatches_as_invalid_arguments() {
+        let server = RdumpServer::default();
+        let ctx = RequestContext::stdio();
+        for name in ARGUMENT_TOOLS {
+            let result = server
+                .call_tool(name, serde_json::json!({ "query": 5, "language": 5 }), &ctx)
+                .await
+                .unwrap_or_else(|err| panic!("{name} failed: {err}"));
+            assert_eq!(
+                result.is_error,
+                Some(true),
+                "{name} rejects a non-string field"
+            );
+            let text = serde_json::to_string(&result.content).expect("serialize content");
+            assert!(
+                text.contains("Invalid arguments"),
+                "{name} explains the rejection: {text}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn call_tool_rejects_an_unknown_tool() {
+        let server = RdumpServer::default();
+        let result = server
+            .call_tool("no_such_tool", Value::Null, &RequestContext::stdio())
+            .await;
+        assert!(result.is_err(), "unknown tools are a protocol error");
+    }
+
+    #[tokio::test]
+    async fn read_resource_serves_every_listed_uri_and_rejects_others() {
+        let server = RdumpServer::default();
+        let ctx = RequestContext::stdio();
+        for uri in [
+            "rdump://docs/rql",
+            "rdump://docs/sdk",
+            "rdump://docs/languages",
+            "rdump://docs/examples",
+            "rdump://docs/runtime",
+            "rdump://docs/stdio",
+            "rdump://docs/session-cache",
+            "rdump://docs/schema-examples",
+            "rdump://docs/stability",
+            "rdump://docs/capabilities",
+            "rdump://docs/predicates",
+            "rdump://docs/language-matrix",
+            "rdump://config/active",
+            "rdump://config/presets",
+        ] {
+            let resource = server
+                .read_resource(uri, &ctx)
+                .await
+                .unwrap_or_else(|err| panic!("{uri} failed: {err}"));
+            let text = serde_json::to_string(&resource).expect("serialize resource");
+            assert!(text.len() > uri.len(), "{uri} returns content: {text}");
+        }
+        assert!(
+            server
+                .read_resource("rdump://docs/missing", &ctx)
+                .await
+                .is_err(),
+            "unknown resources are rejected"
+        );
     }
 }

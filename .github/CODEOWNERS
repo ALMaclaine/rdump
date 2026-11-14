@@ -1,0 +1,11 @@
+# Review routing (Rust-OE standards section 10). On GitHub this only *requests* review;
+# make it required with a branch ruleset ("Require review from Code Owners").
+*                       @almaclaine
+# High-risk paths: untrusted-input boundaries, publication, supply chain, CI.
+/crates/rdump/src/parser.rs     @almaclaine
+/crates/rdump/src/rql.pest      @almaclaine
+/crates/rdump-mcp/src/stdio.rs  @almaclaine
+/crates/rdump-mcp/src/search.rs @almaclaine
+/deny.toml              @almaclaine
+/supply-chain/          @almaclaine
+/.github/               @almaclaine
