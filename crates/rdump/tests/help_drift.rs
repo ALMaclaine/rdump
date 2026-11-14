@@ -1,3 +1,8 @@
+//! Guards `rdump --help` output against drifting from the documented query and config surfaces.
+
+#[path = "support/linked_deps.rs"]
+mod linked_deps;
+
 use predicates::prelude::*;
 use std::fs;
 use std::path::PathBuf;
@@ -5,8 +10,9 @@ use std::path::PathBuf;
 #[test]
 fn cli_help_mentions_new_query_and_config_surfaces() {
     let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    cmd.arg("--help");
-    cmd.assert()
+    let _assert = cmd
+        .arg("--help")
+        .assert()
         .success()
         .stdout(predicate::str::contains("query"))
         .stdout(predicate::str::contains("config"))
@@ -17,8 +23,9 @@ fn cli_help_mentions_new_query_and_config_surfaces() {
 #[test]
 fn search_help_mentions_error_modes_and_budgets() {
     let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    cmd.args(["search", "--help"]);
-    cmd.assert()
+    let _assert = cmd
+        .args(["search", "--help"])
+        .assert()
         .success()
         .stdout(predicate::str::contains("--skip-errors"))
         .stdout(predicate::str::contains("--fail-fast"))

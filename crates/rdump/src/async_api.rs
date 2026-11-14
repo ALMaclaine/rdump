@@ -3,12 +3,27 @@
 //! Enabled with the `async` feature. Bridges the synchronous iterator to an
 //! async stream using `tokio::task::spawn_blocking` and a bounded channel for
 //! backpressure.
+//!
+//! Concurrency and lifecycle contract (Rust-OE ACTOR/ASYNC):
+//! - **Admission:** at most [`SearchExecutionPolicy::max_concurrent_searches`] searches
+//!   run at once; further calls wait (asynchronously) for a permit before starting.
+//! - **Backpressure:** each search forwards results over a bounded channel of
+//!   [`SearchExecutionPolicy::async_channel_capacity`] items; the blocking producer
+//!   waits while the channel is full.
+//! - **Cancellation:** dropping the returned stream cancels the search token. The
+//!   blocking task observes it before the next candidate file (or on its next failed
+//!   send) and stops; a started blocking task cannot be aborted mid-file, and it keeps
+//!   its concurrency permit until it returns.
+//!
+//! [`SearchExecutionPolicy::max_concurrent_searches`]: crate::SearchExecutionPolicy::max_concurrent_searches
+//! [`SearchExecutionPolicy::async_channel_capacity`]: crate::SearchExecutionPolicy::async_channel_capacity
 
+use crate::backend::saturating_millis;
 use crate::{
     CancelOnDrop, SearchCancellationToken, SearchOptions, SearchResult, SearchResultIterator,
     SearchRuntime, search_execution_policy,
 };
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use futures::Stream;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -27,6 +42,10 @@ static SEARCH_SEMAPHORE: LazyLock<Arc<Semaphore>> = LazyLock::new(|| {
 });
 static ASYNC_SESSION_COUNTER: AtomicU64 = AtomicU64::new(1);
 
+/// Stream of search results returned by the async API.
+///
+/// Dropping the stream cancels the underlying search (see the module docs).
+#[derive(Debug)]
 pub struct SearchAsyncStream {
     inner: ReceiverStream<Result<SearchResult>>,
     _cancel_on_drop: CancelOnDrop,
@@ -44,9 +63,10 @@ impl Stream for SearchAsyncStream {
 /// Run an rdump query and stream results asynchronously. Requires the `async`
 /// feature.
 ///
-/// The underlying search still uses rayon-powered parallelism; results are
-/// forwarded over a bounded channel (capacity 100) to provide backpressure.
-/// Dropping the returned stream signals the producer to stop early.
+/// The search runs on Tokio's blocking thread pool; results are forwarded over a
+/// bounded channel (`SearchExecutionPolicy::async_channel_capacity`, default 100)
+/// to provide backpressure. Dropping the returned stream signals the producer to
+/// stop early.
 ///
 /// # Arguments
 /// - `query`: RQL query string (e.g., `ext:rs & func:main`)
@@ -84,6 +104,10 @@ pub async fn search_async(query: &str, options: SearchOptions) -> Result<SearchA
     search_async_with_runtime(SearchRuntime::real_fs(), query, options).await
 }
 
+/// [`search_async`] using a caller-supplied [`SearchRuntime`] (e.g. a virtual backend).
+///
+/// # Errors
+/// Same as [`search_async`].
 pub async fn search_async_with_runtime(
     runtime: SearchRuntime,
     query: &str,
@@ -92,6 +116,12 @@ pub async fn search_async_with_runtime(
     search_async_with_runtime_and_progress(runtime, query, options, |_| {}).await
 }
 
+/// [`search_async`] that also reports [`rdump_contracts::ProgressEvent`]s to `progress`.
+///
+/// `progress` runs on the blocking search thread; keep it cheap and non-blocking.
+///
+/// # Errors
+/// Same as [`search_async`].
 pub async fn search_async_with_progress<F>(
     query: &str,
     options: SearchOptions,
@@ -103,6 +133,13 @@ where
     search_async_with_runtime_and_progress(SearchRuntime::real_fs(), query, options, progress).await
 }
 
+/// [`search_async`] with both a caller-supplied runtime and a progress callback.
+///
+/// Query/preset/root errors are delivered as the first stream item rather than as the
+/// returned `Err`.
+///
+/// # Errors
+/// Returns an error only if the process-wide search limiter has been closed.
 pub async fn search_async_with_runtime_and_progress<F>(
     runtime: SearchRuntime,
     query: &str,
@@ -123,8 +160,8 @@ where
         .clone()
         .acquire_owned()
         .await
-        .map_err(|_| anyhow::anyhow!("search limiter is closed"))?;
-    let queue_wait_millis = queue_wait_started.elapsed().as_millis() as u64;
+        .context("search limiter is closed")?;
+    let queue_wait_millis = saturating_millis(queue_wait_started.elapsed());
     let session_id = format!(
         "async-{}",
         ASYNC_SESSION_COUNTER.fetch_add(1, Ordering::Relaxed)
@@ -145,7 +182,8 @@ where
             match runtime.search_raw_iter(&query, &options, Some(task_cancellation.clone())) {
                 Ok(iter) => SearchResultIterator::from_raw_iter(iter),
                 Err(e) => {
-                    let _ = tx.blocking_send(Err(e));
+                    // A failed send means the receiver was dropped: the caller cancelled.
+                    drop(tx.blocking_send(Err(e)));
                     return;
                 },
             };
@@ -201,11 +239,15 @@ where
         });
     });
 
-    tokio::spawn(async move {
+    // Detached watcher: surfaces a panicked/cancelled blocking task as a stream error.
+    let _join_watcher = tokio::spawn(async move {
         if let Err(err) = handle.await {
-            let _ = join_tx
-                .send(Err(anyhow::anyhow!("search task failed to join: {err}")))
-                .await;
+            // A failed send means the receiver was dropped: the caller cancelled.
+            drop(
+                join_tx
+                    .send(Err(anyhow::anyhow!("search task failed to join: {err}")))
+                    .await,
+            );
         }
     });
 
@@ -258,6 +300,10 @@ pub async fn search_all_async(query: &str, options: SearchOptions) -> Result<Vec
     search_all_async_with_runtime(SearchRuntime::real_fs(), query, options).await
 }
 
+/// [`search_all_async`] using a caller-supplied [`SearchRuntime`].
+///
+/// # Errors
+/// Same as [`search_all_async`].
 pub async fn search_all_async_with_runtime(
     runtime: SearchRuntime,
     query: &str,

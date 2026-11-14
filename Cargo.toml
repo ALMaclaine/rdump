@@ -55,6 +55,14 @@ unused_qualifications = "deny"          # serde macros trigger this
 unused_results = "deny"
 variant_size_differences = "forbid"
 
+[workspace.lints.rustdoc]
+# Standards section 2: documentation links stay resolvable.
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "deny"
+invalid_html_tags = "deny"
+bare_urls = "deny"
+redundant_explicit_links = "deny"
+
 [workspace.lints.clippy]
 # ============================================================================
 # CLIPPY LINT GROUPS

@@ -48,22 +48,44 @@
 //!   rdump = { version = "0.1", features = ["async"] }
 //!   ```
 
+// Dev-dependencies used only by integration tests (unused_crate_dependencies is forbidden).
+#[cfg(test)]
+use ::predicates as _;
+#[cfg(test)]
+use assert_cmd as _;
+#[cfg(test)]
+use filetime as _;
+#[cfg(test)]
+use futures as _;
+#[cfg(test)]
+use rayon as _;
+#[cfg(test)]
+use tokio as _;
+
 // Declare all our modules
 #[cfg(feature = "async")]
 mod async_api;
+/// Storage abstraction ([`SearchBackend`]), the real-filesystem backend, discovery, and
+/// the [`SearchRuntime`] entry points built on them.
 pub mod backend;
 pub mod commands;
 pub mod config;
+/// File-content loading policy: size/binary/secret-like suppression, decoding, and
+/// content diagnostics.
 pub mod content;
 mod engine;
 pub mod evaluator;
 mod execution;
 pub mod formatter;
+/// Resource limits and safety bounds used during discovery and content loading.
 pub mod limits;
 pub mod parser;
+/// Query planning: validation, preset expansion, explanation, and staged evaluation plans.
 pub mod planner;
 pub mod predicates;
+/// Contract-level search requests and responses shared with SDK and MCP callers.
 pub mod request;
+/// Generated language-by-predicate support and test-coverage matrices.
 pub mod support_matrix;
 
 use anyhow::Result;
@@ -74,8 +96,7 @@ use rdump_contracts::{ErrorMode, ExecutionProfile, SemanticMatchMode, SnippetMod
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
-#[cfg(unix)]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 // =============================================================================
@@ -92,8 +113,8 @@ pub use crate::planner::{
 pub use crate::predicates::code_aware::SqlDialect;
 #[cfg(feature = "async")]
 pub use async_api::{
-    search_all_async, search_all_async_with_runtime, search_async, search_async_with_progress,
-    search_async_with_runtime, search_async_with_runtime_and_progress,
+    SearchAsyncStream, search_all_async, search_all_async_with_runtime, search_async,
+    search_async_with_progress, search_async_with_runtime, search_async_with_runtime_and_progress,
 };
 pub use backend::{
     BackendFileType, BackendMetadata, BackendPathIdentity, DiscoveryReport, DiscoveryRequest,
@@ -232,12 +253,15 @@ impl Default for SearchOptions {
     }
 }
 
+/// Fluent builder for [`SearchOptions`], starting from [`SearchOptions::default`].
 #[derive(Debug, Clone, Default)]
 pub struct SearchOptionsBuilder {
     options: SearchOptions,
 }
 
 impl SearchOptions {
+    /// Returns a builder initialized with the default options.
+    #[must_use]
     pub fn builder() -> SearchOptionsBuilder {
         SearchOptionsBuilder {
             options: SearchOptions::default(),
@@ -246,56 +270,78 @@ impl SearchOptions {
 }
 
 impl SearchOptionsBuilder {
+    /// Sets [`SearchOptions::root`].
+    #[must_use]
     pub fn root(mut self, root: impl Into<PathBuf>) -> Self {
         self.options.root = root.into();
         self
     }
 
+    /// Sets [`SearchOptions::presets`].
+    #[must_use]
     pub fn presets(mut self, presets: Vec<String>) -> Self {
         self.options.presets = presets;
         self
     }
 
+    /// Sets [`SearchOptions::no_ignore`].
+    #[must_use]
     pub fn no_ignore(mut self, no_ignore: bool) -> Self {
         self.options.no_ignore = no_ignore;
         self
     }
 
+    /// Sets [`SearchOptions::hidden`].
+    #[must_use]
     pub fn hidden(mut self, hidden: bool) -> Self {
         self.options.hidden = hidden;
         self
     }
 
+    /// Sets [`SearchOptions::max_depth`].
+    #[must_use]
     pub fn max_depth(mut self, max_depth: Option<usize>) -> Self {
         self.options.max_depth = max_depth;
         self
     }
 
+    /// Sets [`SearchOptions::sql_dialect`].
+    #[must_use]
     pub fn sql_dialect(mut self, sql_dialect: Option<SqlDialect>) -> Self {
         self.options.sql_dialect = sql_dialect;
         self
     }
 
+    /// Sets [`SearchOptions::sql_strict`].
+    #[must_use]
     pub fn sql_strict(mut self, sql_strict: bool) -> Self {
         self.options.sql_strict = sql_strict;
         self
     }
 
+    /// Sets [`SearchOptions::error_mode`].
+    #[must_use]
     pub fn error_mode(mut self, error_mode: ErrorMode) -> Self {
         self.options.error_mode = error_mode;
         self
     }
 
+    /// Sets [`SearchOptions::execution_budget_ms`].
+    #[must_use]
     pub fn execution_budget_ms(mut self, execution_budget_ms: Option<u64>) -> Self {
         self.options.execution_budget_ms = execution_budget_ms;
         self
     }
 
+    /// Sets [`SearchOptions::semantic_budget_ms`].
+    #[must_use]
     pub fn semantic_budget_ms(mut self, semantic_budget_ms: Option<u64>) -> Self {
         self.options.semantic_budget_ms = semantic_budget_ms;
         self
     }
 
+    /// Sets [`SearchOptions::max_semantic_matches_per_file`].
+    #[must_use]
     pub fn max_semantic_matches_per_file(
         mut self,
         max_semantic_matches_per_file: Option<usize>,
@@ -304,102 +350,149 @@ impl SearchOptionsBuilder {
         self
     }
 
+    /// Sets [`SearchOptions::language_override`].
+    #[must_use]
     pub fn language_override(mut self, language_override: Option<String>) -> Self {
         self.options.language_override = language_override;
         self
     }
 
+    /// Sets [`SearchOptions::semantic_match_mode`].
+    #[must_use]
     pub fn semantic_match_mode(mut self, semantic_match_mode: SemanticMatchMode) -> Self {
         self.options.semantic_match_mode = semantic_match_mode;
         self
     }
 
+    /// Sets [`SearchOptions::snippet_mode`].
+    #[must_use]
     pub fn snippet_mode(mut self, snippet_mode: SnippetMode) -> Self {
         self.options.snippet_mode = snippet_mode;
         self
     }
 
+    /// Sets [`SearchOptions::semantic_strict`].
+    #[must_use]
     pub fn semantic_strict(mut self, semantic_strict: bool) -> Self {
         self.options.semantic_strict = semantic_strict;
         self
     }
 
+    /// Sets [`SearchOptions::strict_path_resolution`].
+    #[must_use]
     pub fn strict_path_resolution(mut self, strict_path_resolution: bool) -> Self {
         self.options.strict_path_resolution = strict_path_resolution;
         self
     }
 
+    /// Sets [`SearchOptions::snapshot_drift_detection`].
+    #[must_use]
     pub fn snapshot_drift_detection(mut self, snapshot_drift_detection: bool) -> Self {
         self.options.snapshot_drift_detection = snapshot_drift_detection;
         self
     }
 
+    /// Sets [`SearchOptions::execution_profile`].
+    #[must_use]
     pub fn execution_profile(mut self, execution_profile: Option<ExecutionProfile>) -> Self {
         self.options.execution_profile = execution_profile;
         self
     }
 
+    /// Sets [`SearchOptions::ignore_debug`].
+    #[must_use]
     pub fn ignore_debug(mut self, ignore_debug: bool) -> Self {
         self.options.ignore_debug = ignore_debug;
         self
     }
 
+    /// Sets [`SearchOptions::language_debug`].
+    #[must_use]
     pub fn language_debug(mut self, language_debug: bool) -> Self {
         self.options.language_debug = language_debug;
         self
     }
 
+    /// Sets [`SearchOptions::sql_trace`].
+    #[must_use]
     pub fn sql_trace(mut self, sql_trace: bool) -> Self {
         self.options.sql_trace = sql_trace;
         self
     }
 
+    /// Returns the configured [`SearchOptions`].
+    #[must_use]
     pub fn build(self) -> SearchOptions {
         self.options
     }
 }
 
+/// Whether a result matched as a whole file or with specific ranges.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum ResultKind {
+    /// Only boolean/metadata predicates matched; [`SearchResult::matches`] is empty.
     #[default]
     WholeFile,
+    /// One or more content/semantic ranges matched.
     Ranged,
 }
 
+/// How a result's resolved path was obtained.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum PathResolution {
+    /// The backend canonicalized the path successfully.
     #[default]
     Canonical,
+    /// Canonicalization failed and a non-canonical path was used instead
+    /// (an error when [`SearchOptions::strict_path_resolution`] is set).
     Fallback,
 }
 
+/// Path projections identifying one result file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct FileIdentity {
+    /// Path as presented to the caller (relative to how the root was given).
     pub display_path: PathBuf,
+    /// Backend-stable identity path (canonical on the real filesystem).
     pub resolved_path: PathBuf,
+    /// Path relative to the search root, when it can be computed.
     pub root_relative_path: Option<PathBuf>,
+    /// Whether `resolved_path` is canonical or a fallback.
     pub resolution: PathResolution,
 }
 
+/// Why semantic (tree-sitter) evaluation was skipped for a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum SemanticSkipReason {
+    /// No language profile supports the file.
     UnsupportedLanguage,
+    /// The language parser failed on the file content.
     ParseFailed,
+    /// The file content could not be loaded for parsing.
     ContentUnavailable,
+    /// The per-file semantic time budget ran out.
     BudgetExhausted,
 }
 
+/// File metadata captured at evaluation time, used for fingerprints and drift detection.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct FileSnapshot {
+    /// File size in bytes.
     pub len: u64,
+    /// Last-modified time in milliseconds since the Unix epoch, when available.
     pub modified_unix_millis: Option<i64>,
+    /// Whether the file was read-only.
     pub readonly: bool,
+    /// Human-readable permissions summary from the backend.
     pub permissions_display: String,
+    /// Optional backend-provided identity token.
     pub stable_token: Option<String>,
+    /// Device identifier (Unix `st_dev`), when available.
     pub device_id: Option<u64>,
+    /// Inode number (Unix `st_ino`), when available.
     pub inode: Option<u64>,
 }
 
@@ -408,7 +501,7 @@ impl FileSnapshot {
     ///
     /// Adapter authors should prefer this constructor so snapshot identity and
     /// drift checks stay decoupled from `std::fs::Metadata`.
-    pub fn from_backend_metadata(metadata: &crate::backend::BackendMetadata) -> Self {
+    pub fn from_backend_metadata(metadata: &BackendMetadata) -> Self {
         Self {
             len: metadata.size_bytes,
             modified_unix_millis: metadata.modified_unix_millis,
@@ -420,14 +513,18 @@ impl FileSnapshot {
         }
     }
 
+    /// Builds a snapshot from `std::fs::Metadata`.
     #[deprecated(
         since = "0.1.11",
         note = "prefer FileSnapshot::from_backend_metadata(...) so snapshot creation stays backend-neutral"
     )]
+    #[must_use]
     pub fn from_metadata(metadata: &std::fs::Metadata) -> Self {
-        Self::from_backend_metadata(&crate::backend::backend_metadata_from_std(metadata))
+        Self::from_backend_metadata(&backend::backend_metadata_from_std(metadata))
     }
 
+    /// Projects the snapshot onto the contract-level [`rdump_contracts::PathMetadata`].
+    #[must_use]
     pub fn to_path_metadata(&self) -> rdump_contracts::PathMetadata {
         rdump_contracts::PathMetadata {
             size_bytes: self.len,
@@ -438,27 +535,43 @@ impl FileSnapshot {
     }
 }
 
+/// Machine-facing metadata attached to each [`SearchResult`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct SearchResultMetadata {
+    /// Path identity of the result file.
     pub file: FileIdentity,
+    /// 16-hex-digit hash of path identity, result kind, snapshot, and skip reasons.
+    /// Intended for de-duplication within one rdump build; it is not a stable
+    /// cross-version identifier (it uses the standard library's default hasher).
     pub fingerprint: String,
+    /// Whole-file or ranged match.
     pub result_kind: ResultKind,
+    /// Reasons semantic evaluation was skipped for this file, if any.
     pub semantic_skip_reasons: Vec<SemanticSkipReason>,
+    /// Metadata captured at evaluation time when drift detection is enabled.
     pub snapshot: Option<FileSnapshot>,
+    /// True when the file's metadata changed between evaluation and content loading.
     pub snapshot_drift: bool,
 }
 
+/// Category of a [`SearchMaterializationError`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SearchMaterializationFailureKind {
+    /// Reading the matched file's content failed.
     ContentReadFailed,
 }
 
+/// Error returned when a matched file's content cannot be materialized into a result.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchMaterializationError {
+    /// Display path of the affected file.
     pub path: PathBuf,
+    /// Failure category.
     pub kind: SearchMaterializationFailureKind,
+    /// True when an evaluation-time snapshot existed, so the file may have changed.
     pub snapshot_drift: bool,
+    /// Underlying error message.
     pub message: String,
 }
 
@@ -576,14 +689,17 @@ impl SearchResult {
         self.content_state.is_loaded()
     }
 
+    /// Returns whether this is a whole-file or ranged match.
     pub fn result_kind(&self) -> ResultKind {
         self.metadata.result_kind
     }
 
+    /// Returns the path identity of the result file.
     pub fn file_identity(&self) -> &FileIdentity {
         &self.metadata.file
     }
 
+    /// Returns why semantic evaluation was skipped for this file, if it was.
     pub fn semantic_skip_reasons(&self) -> &[SemanticSkipReason] {
         &self.metadata.semantic_skip_reasons
     }
@@ -653,46 +769,81 @@ impl Match {
 /// Summary statistics produced by the core search engine.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchStats {
+    /// Materialized results with no ranged matches.
     pub whole_file_results: usize,
+    /// Materialized results with at least one ranged match.
     pub ranged_results: usize,
+    /// Files returned by discovery.
     pub candidate_files: usize,
+    /// Candidates remaining after the metadata prefilter stage.
     pub prefiltered_files: usize,
+    /// Files whose content/semantic predicates were evaluated.
     pub evaluated_files: usize,
+    /// Files that matched the query.
     pub matched_files: usize,
+    /// Total ranges matched across all files.
     pub matched_ranges: usize,
+    /// Entries skipped because they are hidden.
     pub hidden_skipped: usize,
+    /// Entries skipped by ignore rules.
     pub ignore_skipped: usize,
+    /// Entries skipped because they exceed the maximum depth.
     pub max_depth_skipped: usize,
+    /// Directory entries that could not be read during discovery.
     pub unreadable_entries: usize,
+    /// Entries excluded because they resolve outside the search root.
     pub root_boundary_excluded: usize,
+    /// Results whose content was suppressed for exceeding the size limit.
     pub suppressed_too_large: usize,
+    /// Results whose content was suppressed as binary.
     pub suppressed_binary: usize,
+    /// Results whose content was suppressed as likely secrets.
     pub suppressed_secret_like: usize,
+    /// Total diagnostics emitted.
     pub diagnostics: usize,
+    /// Discovery (directory walk) time in milliseconds.
     pub walk_millis: u64,
+    /// Metadata prefilter time in milliseconds.
     pub prefilter_millis: u64,
+    /// Predicate evaluation time in milliseconds.
     pub evaluate_millis: u64,
+    /// Content materialization time in milliseconds.
     pub materialize_millis: u64,
+    /// Files whose semantic parse failed.
     pub semantic_parse_failures: usize,
+    /// Files whose semantic time budget was exhausted.
     pub semantic_budget_exhaustions: usize,
+    /// Tree-sitter query cache hits.
     pub query_cache_hits: usize,
+    /// Tree-sitter query cache misses.
     pub query_cache_misses: usize,
+    /// Parsed syntax-tree cache hits.
     pub tree_cache_hits: usize,
+    /// Parsed syntax-tree cache misses.
     pub tree_cache_misses: usize,
+    /// Time spent waiting for a concurrent-search permit, in milliseconds.
     pub semaphore_wait_millis: u64,
+    /// Semantic parse failures keyed by language name.
     pub semantic_parse_failures_by_language: BTreeMap<String, usize>,
+    /// Top-level directories with the most candidates (at most 10, descending).
     pub directory_hotspots: Vec<rdump_contracts::DirectoryHotspot>,
 }
 
 /// Collected search results plus engine-level statistics and diagnostics.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchReport {
+    /// Materialized results.
     pub results: Vec<SearchResult>,
+    /// Engine statistics, including materialization counters.
     pub stats: SearchStats,
+    /// Engine and per-result diagnostics.
     pub diagnostics: Vec<SearchDiagnostic>,
 }
 
 impl SearchReport {
+    /// Classifies the report: `PolicySuppressed` when every result's content was
+    /// suppressed, `PartialSuccess` when any content was skipped, else `FullSuccess`.
+    #[must_use]
     pub fn status(&self) -> rdump_contracts::SearchStatus {
         if !self.results.is_empty()
             && self
@@ -705,7 +856,7 @@ impl SearchReport {
         if self
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.kind == crate::content::DiagnosticKind::ContentSkipped)
+            .any(|diagnostic| diagnostic.kind == content::DiagnosticKind::ContentSkipped)
         {
             return rdump_contracts::SearchStatus::PartialSuccess;
         }
@@ -738,7 +889,7 @@ fn ranges_to_matches(content: &str, ranges: &[TsRange]) -> Vec<Match> {
 
 pub(crate) fn materialize_raw_search_item(raw: Result<RawSearchItem>) -> Result<SearchResult> {
     let raw = raw?;
-    let loaded = match crate::content::load_search_content_with_backend(
+    let loaded = match content::load_search_content_with_backend(
         raw.backend.as_ref(),
         &raw.resolved_path,
         &raw.display_path,
@@ -774,16 +925,16 @@ pub(crate) fn materialize_raw_search_item(raw: Result<RawSearchItem>) -> Result<
     let mut diagnostics = raw.diagnostics;
     diagnostics.extend(loaded.diagnostics);
     let mut snapshot_drift = false;
-    if let Some(snapshot) = &raw.snapshot {
-        if let Ok(metadata) = raw.backend.stat(&raw.resolved_path) {
-            let current_snapshot = FileSnapshot::from_backend_metadata(&metadata);
-            if current_snapshot != *snapshot {
-                snapshot_drift = true;
-                diagnostics.push(SearchDiagnostic::snapshot_drift(
-                    raw.display_path.clone(),
-                    "File identity or metadata changed between evaluation and content materialization.",
-                ));
-            }
+    if let Some(snapshot) = &raw.snapshot
+        && let Ok(metadata) = raw.backend.stat(&raw.resolved_path)
+    {
+        let current_snapshot = FileSnapshot::from_backend_metadata(&metadata);
+        if current_snapshot != *snapshot {
+            snapshot_drift = true;
+            diagnostics.push(SearchDiagnostic::snapshot_drift(
+                raw.display_path.clone(),
+                "File identity or metadata changed between evaluation and content materialization.",
+            ));
         }
     }
 
@@ -843,18 +994,26 @@ pub struct SearchResultIterator {
 
 #[derive(Debug)]
 enum SearchResultIteratorInner {
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(
+        not(test),
+        allow(
+            dead_code,
+            reason = "buffered results are only constructed by unit tests"
+        )
+    )]
     Buffered {
         inner: std::vec::IntoIter<RawSearchItem>,
-        stats: SearchStats,
+        // Boxed so the test-only buffered variant does not inflate the streaming variant.
+        stats: Box<SearchStats>,
         diagnostics: Vec<SearchDiagnostic>,
     },
-    Raw(engine::SearchRawIterator),
+    /// Boxed: the streaming engine state is several hundred bytes.
+    Raw(Box<engine::SearchRawIterator>),
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct RawSearchItem {
-    pub backend: Arc<dyn crate::backend::SearchBackend>,
+    pub backend: Arc<dyn SearchBackend>,
     pub display_path: PathBuf,
     pub resolved_path: PathBuf,
     pub root_relative_path: Option<PathBuf>,
@@ -867,7 +1026,13 @@ pub(crate) struct RawSearchItem {
 
 impl SearchResultIterator {
     /// Create a new iterator from raw search results.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(
+        not(test),
+        allow(
+            dead_code,
+            reason = "buffered results are only constructed by unit tests"
+        )
+    )]
     pub(crate) fn new(
         results: Vec<RawSearchItem>,
         stats: SearchStats,
@@ -876,7 +1041,7 @@ impl SearchResultIterator {
         Self {
             inner: SearchResultIteratorInner::Buffered {
                 inner: results.into_iter(),
-                stats,
+                stats: Box::new(stats),
                 diagnostics,
             },
         }
@@ -884,7 +1049,7 @@ impl SearchResultIterator {
 
     pub(crate) fn from_raw_iter(iter: engine::SearchRawIterator) -> Self {
         Self {
-            inner: SearchResultIteratorInner::Raw(iter),
+            inner: SearchResultIteratorInner::Raw(Box::new(iter)),
         }
     }
 
@@ -899,7 +1064,7 @@ impl SearchResultIterator {
     /// Returns search-engine statistics gathered before result materialization.
     pub fn stats(&self) -> &SearchStats {
         match &self.inner {
-            SearchResultIteratorInner::Buffered { stats, .. } => stats,
+            SearchResultIteratorInner::Buffered { stats, .. } => stats.as_ref(),
             SearchResultIteratorInner::Raw(iter) => iter.stats(),
         }
     }
@@ -912,7 +1077,13 @@ impl SearchResultIterator {
         }
     }
 
-    #[cfg_attr(not(feature = "async"), allow(dead_code))]
+    #[cfg_attr(
+        not(feature = "async"),
+        allow(
+            dead_code,
+            reason = "cancellation status is only consumed by the async API"
+        )
+    )]
     pub(crate) fn was_cancelled(&self) -> bool {
         match &self.inner {
             SearchResultIteratorInner::Buffered { .. } => false,
@@ -952,8 +1123,8 @@ impl Iterator for SearchResultIterator {
 }
 
 fn result_fingerprint(
-    display_path: &PathBuf,
-    resolved_path: &PathBuf,
+    display_path: &Path,
+    resolved_path: &Path,
     result_kind: ResultKind,
     snapshot: Option<&FileSnapshot>,
     semantic_skip_reasons: &[SemanticSkipReason],
@@ -987,17 +1158,25 @@ pub struct SearchPathIterator {
 
 #[derive(Debug)]
 enum SearchPathIteratorInner {
-    #[allow(dead_code)]
+    #[allow(
+        dead_code,
+        reason = "buffered paths are only constructed by unit tests"
+    )]
     Buffered {
         inner: std::vec::IntoIter<PathBuf>,
-        stats: SearchStats,
+        // Boxed so the test-only buffered variant does not inflate the streaming variant.
+        stats: Box<SearchStats>,
         diagnostics: Vec<SearchDiagnostic>,
     },
-    Raw(engine::SearchRawIterator),
+    /// Boxed: the streaming engine state is several hundred bytes.
+    Raw(Box<engine::SearchRawIterator>),
 }
 
 impl SearchPathIterator {
-    #[allow(dead_code)]
+    #[allow(
+        dead_code,
+        reason = "buffered paths are only constructed by unit tests"
+    )]
     pub(crate) fn new(
         paths: Vec<PathBuf>,
         stats: SearchStats,
@@ -1006,7 +1185,7 @@ impl SearchPathIterator {
         Self {
             inner: SearchPathIteratorInner::Buffered {
                 inner: paths.into_iter(),
-                stats,
+                stats: Box::new(stats),
                 diagnostics,
             },
         }
@@ -1014,10 +1193,11 @@ impl SearchPathIterator {
 
     pub(crate) fn from_raw_iter(iter: engine::SearchRawIterator) -> Self {
         Self {
-            inner: SearchPathIteratorInner::Raw(iter),
+            inner: SearchPathIteratorInner::Raw(Box::new(iter)),
         }
     }
 
+    /// Returns an upper bound on the remaining paths without advancing the iterator.
     pub fn remaining(&self) -> usize {
         match &self.inner {
             SearchPathIteratorInner::Buffered { inner, .. } => inner.len(),
@@ -1025,13 +1205,15 @@ impl SearchPathIterator {
         }
     }
 
+    /// Returns search-engine statistics gathered so far.
     pub fn stats(&self) -> &SearchStats {
         match &self.inner {
-            SearchPathIteratorInner::Buffered { stats, .. } => stats,
+            SearchPathIteratorInner::Buffered { stats, .. } => stats.as_ref(),
             SearchPathIteratorInner::Raw(iter) => iter.stats(),
         }
     }
 
+    /// Returns engine-level diagnostics gathered so far.
     pub fn diagnostics(&self) -> &[SearchDiagnostic] {
         match &self.inner {
             SearchPathIteratorInner::Buffered { diagnostics, .. } => diagnostics,
@@ -1039,7 +1221,10 @@ impl SearchPathIterator {
         }
     }
 
-    #[allow(dead_code)]
+    #[allow(
+        dead_code,
+        reason = "path-iterator cancellation status has no consumer yet"
+    )]
     pub(crate) fn was_cancelled(&self) -> bool {
         match &self.inner {
             SearchPathIteratorInner::Buffered { .. } => false,
@@ -1195,6 +1380,10 @@ pub fn search_paths(query: &str, options: SearchOptions) -> Result<Vec<PathBuf>>
 // CLI API
 // =============================================================================
 
+#[expect(
+    missing_docs,
+    reason = "clap derives CLI help text from doc comments; documenting this item would change `rdump --help` output"
+)]
 // These structs and enums define the public API of our CLI.
 // They need to be public so the `commands` modules can use them.
 #[derive(Debug)]
@@ -1211,6 +1400,10 @@ pub struct Cli {
     pub command: Commands,
 }
 
+#[expect(
+    missing_docs,
+    reason = "clap derives CLI help text from doc comments; documenting this item would change `rdump --help` output"
+)]
 #[derive(Debug)]
 #[cfg_attr(feature = "cli", derive(Subcommand))]
 pub enum Commands {
@@ -1231,7 +1424,11 @@ pub enum Commands {
     Preset(PresetArgs),
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[expect(
+    missing_docs,
+    reason = "clap derives CLI help text from doc comments; documenting this item would change `rdump --help` output"
+)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 #[cfg_attr(feature = "cli", derive(ValueEnum))]
 pub enum ColorChoice {
     #[default]
@@ -1240,6 +1437,10 @@ pub enum ColorChoice {
     Never,
 }
 
+#[expect(
+    missing_docs,
+    reason = "clap derives CLI help text from doc comments; documenting this item would change `rdump --help` output"
+)]
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 #[cfg_attr(feature = "cli", derive(ValueEnum))]
 pub enum TimeFormat {
@@ -1250,6 +1451,10 @@ pub enum TimeFormat {
     Unix,
 }
 
+#[expect(
+    missing_docs,
+    reason = "clap derives CLI help text from doc comments; documenting this item would change `rdump --help` output"
+)]
 #[derive(Debug, Clone, Copy)]
 #[cfg_attr(feature = "cli", derive(ValueEnum))]
 pub enum SqlDialectFlag {
@@ -1259,6 +1464,10 @@ pub enum SqlDialectFlag {
     Sqlite,
 }
 
+#[expect(
+    missing_docs,
+    reason = "clap derives CLI help text from doc comments; documenting this item would change `rdump --help` output"
+)]
 #[derive(Debug, Clone, Copy, Default)]
 #[cfg_attr(feature = "cli", derive(ValueEnum))]
 pub enum SemanticMatchModeFlag {
@@ -1270,6 +1479,10 @@ pub enum SemanticMatchModeFlag {
     Wildcard,
 }
 
+#[expect(
+    missing_docs,
+    reason = "clap derives CLI help text from doc comments; documenting this item would change `rdump --help` output"
+)]
 #[derive(Debug, Clone, Copy)]
 #[cfg_attr(feature = "cli", derive(ValueEnum))]
 pub enum ExecutionProfileFlag {
@@ -1278,6 +1491,10 @@ pub enum ExecutionProfileFlag {
     Agent,
 }
 
+#[expect(
+    missing_docs,
+    reason = "clap derives CLI help text from doc comments; documenting this item would change `rdump --help` output"
+)]
 #[derive(Debug, Clone, Copy, Default)]
 #[cfg_attr(feature = "cli", derive(ValueEnum))]
 pub enum PathDisplayModeFlag {
@@ -1287,6 +1504,10 @@ pub enum PathDisplayModeFlag {
     RootRelative,
 }
 
+#[expect(
+    missing_docs,
+    reason = "clap derives CLI help text from doc comments; documenting this item would change `rdump --help` output"
+)]
 #[derive(Debug, Clone, Copy, Default)]
 #[cfg_attr(feature = "cli", derive(ValueEnum))]
 pub enum LineEndingModeFlag {
@@ -1295,26 +1516,24 @@ pub enum LineEndingModeFlag {
     Normalize,
 }
 
-impl From<SemanticMatchModeFlag> for rdump_contracts::SemanticMatchMode {
+impl From<SemanticMatchModeFlag> for SemanticMatchMode {
     fn from(value: SemanticMatchModeFlag) -> Self {
         match value {
-            SemanticMatchModeFlag::Exact => rdump_contracts::SemanticMatchMode::Exact,
-            SemanticMatchModeFlag::CaseInsensitive => {
-                rdump_contracts::SemanticMatchMode::CaseInsensitive
-            },
-            SemanticMatchModeFlag::Prefix => rdump_contracts::SemanticMatchMode::Prefix,
-            SemanticMatchModeFlag::Regex => rdump_contracts::SemanticMatchMode::Regex,
-            SemanticMatchModeFlag::Wildcard => rdump_contracts::SemanticMatchMode::Wildcard,
+            SemanticMatchModeFlag::Exact => SemanticMatchMode::Exact,
+            SemanticMatchModeFlag::CaseInsensitive => SemanticMatchMode::CaseInsensitive,
+            SemanticMatchModeFlag::Prefix => SemanticMatchMode::Prefix,
+            SemanticMatchModeFlag::Regex => SemanticMatchMode::Regex,
+            SemanticMatchModeFlag::Wildcard => SemanticMatchMode::Wildcard,
         }
     }
 }
 
-impl From<ExecutionProfileFlag> for rdump_contracts::ExecutionProfile {
+impl From<ExecutionProfileFlag> for ExecutionProfile {
     fn from(value: ExecutionProfileFlag) -> Self {
         match value {
-            ExecutionProfileFlag::Interactive => rdump_contracts::ExecutionProfile::Interactive,
-            ExecutionProfileFlag::Batch => rdump_contracts::ExecutionProfile::Batch,
-            ExecutionProfileFlag::Agent => rdump_contracts::ExecutionProfile::Agent,
+            ExecutionProfileFlag::Interactive => ExecutionProfile::Interactive,
+            ExecutionProfileFlag::Batch => ExecutionProfile::Batch,
+            ExecutionProfileFlag::Agent => ExecutionProfile::Agent,
         }
     }
 }
@@ -1371,6 +1590,10 @@ impl From<rdump_contracts::SqlDialectOption> for CodeSqlDialect {
     }
 }
 
+#[expect(
+    missing_docs,
+    reason = "clap derives CLI help text from doc comments; documenting this item would change `rdump --help` output"
+)]
 #[derive(Debug, Default)]
 #[cfg_attr(feature = "cli", derive(Parser))]
 pub struct SearchArgs {
@@ -1519,6 +1742,10 @@ pub struct SearchArgs {
     pub find: bool,
 }
 
+#[expect(
+    missing_docs,
+    reason = "clap derives CLI help text from doc comments; documenting this item would change `rdump --help` output"
+)]
 #[derive(Debug)]
 #[cfg_attr(feature = "cli", derive(Parser))]
 pub struct LangArgs {
@@ -1526,6 +1753,10 @@ pub struct LangArgs {
     pub action: Option<LangAction>,
 }
 
+#[expect(
+    missing_docs,
+    reason = "clap derives CLI help text from doc comments; documenting this item would change `rdump --help` output"
+)]
 #[derive(Debug)]
 #[cfg_attr(feature = "cli", derive(Parser))]
 pub struct QueryArgs {
@@ -1533,6 +1764,10 @@ pub struct QueryArgs {
     pub action: QueryAction,
 }
 
+#[expect(
+    missing_docs,
+    reason = "clap derives CLI help text from doc comments; documenting this item would change `rdump --help` output"
+)]
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "cli", derive(Subcommand))]
 pub enum QueryAction {
@@ -1603,14 +1838,22 @@ pub enum QueryAction {
     },
 }
 
-#[derive(Debug)]
+#[expect(
+    missing_docs,
+    reason = "clap derives CLI help text from doc comments; documenting this item would change `rdump --help` output"
+)]
+#[derive(Debug, Clone, Copy)]
 #[cfg_attr(feature = "cli", derive(Parser))]
 pub struct ConfigArgs {
     #[cfg_attr(feature = "cli", command(subcommand))]
     pub action: ConfigAction,
 }
 
-#[derive(Debug, Clone)]
+#[expect(
+    missing_docs,
+    reason = "clap derives CLI help text from doc comments; documenting this item would change `rdump --help` output"
+)]
+#[derive(Debug, Clone, Copy)]
 #[cfg_attr(feature = "cli", derive(Subcommand))]
 pub enum ConfigAction {
     /// Print the preferred global config path.
@@ -1629,6 +1872,10 @@ pub enum ConfigAction {
     },
 }
 
+#[expect(
+    missing_docs,
+    reason = "clap derives CLI help text from doc comments; documenting this item would change `rdump --help` output"
+)]
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "cli", derive(Subcommand))]
 pub enum LangAction {
@@ -1650,6 +1897,10 @@ pub enum LangAction {
     },
 }
 
+#[expect(
+    missing_docs,
+    reason = "clap derives CLI help text from doc comments; documenting this item would change `rdump --help` output"
+)]
 #[derive(Debug)]
 #[cfg_attr(feature = "cli", derive(Parser))]
 pub struct PresetArgs {
@@ -1657,6 +1908,10 @@ pub struct PresetArgs {
     pub action: PresetAction,
 }
 
+#[expect(
+    missing_docs,
+    reason = "clap derives CLI help text from doc comments; documenting this item would change `rdump --help` output"
+)]
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "cli", derive(Subcommand))]
 pub enum PresetAction {
@@ -1676,7 +1931,11 @@ pub enum PresetAction {
     },
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[expect(
+    missing_docs,
+    reason = "clap derives CLI help text from doc comments; documenting this item would change `rdump --help` output"
+)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 #[cfg_attr(feature = "cli", derive(ValueEnum))]
 pub enum Format {
     /// Show only the specific code blocks ("hunks") that match a semantic query
@@ -1702,7 +1961,13 @@ pub enum Format {
     Find,
 }
 
-// This is the function that will be called from main.rs
+/// Parses the process arguments and runs the selected `rdump` subcommand.
+///
+/// This is the entry point used by the `rdump` binary.
+///
+/// # Errors
+/// Returns the subcommand's error: invalid queries or requests, configuration problems,
+/// filesystem failures, or output write failures.
 #[cfg(feature = "cli")]
 pub fn run() -> Result<()> {
     let cli = Cli::parse();
@@ -1725,6 +1990,7 @@ mod tests {
     use super::*;
     use crate::limits::MAX_FILE_SIZE;
     use std::fs;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     use tempfile::tempdir;
 
@@ -1739,13 +2005,21 @@ mod tests {
         }
     }
 
+    /// Returns the single element of `items`, panicking with the contents otherwise.
+    fn only<T: std::fmt::Debug>(items: &[T]) -> &T {
+        match items {
+            [item] => item,
+            other => panic!("expected exactly one item, got {other:?}"),
+        }
+    }
+
     fn empty_stats() -> SearchStats {
         SearchStats::default()
     }
 
     fn raw_item(path: PathBuf, ranges: Vec<TsRange>) -> RawSearchItem {
         RawSearchItem {
-            backend: Arc::new(crate::backend::RealFsSearchBackend),
+            backend: Arc::new(RealFsSearchBackend),
             display_path: path.clone(),
             resolved_path: path,
             root_relative_path: None,
@@ -2087,7 +2361,7 @@ mod tests {
 
         let matches = ranges_to_matches(content, &ranges);
         assert_eq!(matches.len(), 1);
-        let m = &matches[0];
+        let m = only(&matches);
         assert_eq!(m.start_line, 1);
         assert_eq!(m.end_line, 1);
         assert_eq!(m.start_column, 0);
@@ -2123,9 +2397,9 @@ mod tests {
         let matches = ranges_to_matches(content, &ranges);
 
         assert_eq!(matches.len(), 1);
-        assert_eq!(matches[0].text, "你好");
-        assert_eq!(matches[0].start_line, 1);
-        assert_eq!(matches[0].end_line, 1);
+        assert_eq!(only(&matches).text, "你好");
+        assert_eq!(only(&matches).start_line, 1);
+        assert_eq!(only(&matches).end_line, 1);
     }
 
     #[test]
@@ -2164,10 +2438,10 @@ mod tests {
         let matches = ranges_to_matches(content, &ranges);
 
         assert_eq!(matches.len(), 1);
-        assert_eq!(matches[0].text, "x");
-        assert_eq!(matches[0].byte_range, 0..1);
-        assert_eq!(matches[0].start_column, 0);
-        assert_eq!(matches[0].end_column, 1);
+        assert_eq!(only(&matches).text, "x");
+        assert_eq!(only(&matches).byte_range, 0..1);
+        assert_eq!(only(&matches).start_column, 0);
+        assert_eq!(only(&matches).end_column, 1);
     }
 
     #[test]
@@ -2183,11 +2457,11 @@ mod tests {
         let matches = ranges_to_matches(content, &ranges);
 
         assert_eq!(matches.len(), 1);
-        assert_eq!(matches[0].start_line, 1);
-        assert_eq!(matches[0].end_line, 3);
-        assert_eq!(matches[0].start_column, 0);
-        assert_eq!(matches[0].end_column, 1);
-        assert_eq!(matches[0].byte_range, 0..content.len());
+        assert_eq!(only(&matches).start_line, 1);
+        assert_eq!(only(&matches).end_line, 3);
+        assert_eq!(only(&matches).start_column, 0);
+        assert_eq!(only(&matches).end_column, 1);
+        assert_eq!(only(&matches).byte_range, 0..content.len());
     }
 
     #[test]
@@ -2200,7 +2474,7 @@ mod tests {
 
         assert_eq!(iter.size_hint(), (2, Some(2)));
         assert_eq!(iter.remaining(), 2);
-        iter.next();
+        let _first = iter.next();
         assert_eq!(iter.size_hint(), (1, Some(1)));
         assert_eq!(iter.remaining(), 1);
     }
@@ -2251,7 +2525,7 @@ mod tests {
             .take(1)
             .collect();
         assert_eq!(taken.len(), 1);
-        assert!(taken[0].is_ok());
+        assert!(only(&taken).is_ok());
     }
 
     #[test]
@@ -2275,7 +2549,7 @@ mod tests {
     fn test_iterator_large_file_skips_content() {
         let dir = tempdir().unwrap();
         let file = dir.path().join("large.txt");
-        let bytes = vec![b'x'; (MAX_FILE_SIZE + 1) as usize];
+        let bytes = vec![b'x'; usize::try_from(MAX_FILE_SIZE + 1).unwrap()];
         fs::write(&file, &bytes).unwrap();
 
         let mut iter =
@@ -2326,6 +2600,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn test_iterator_permission_error() {
         let dir = tempdir().unwrap();
         let file = dir.path().join("restricted.txt");
@@ -2348,12 +2623,12 @@ mod tests {
 
     #[test]
     fn test_file_snapshot_from_backend_metadata_preserves_backend_identity_fields() {
-        let snapshot = FileSnapshot::from_backend_metadata(&crate::backend::BackendMetadata {
+        let snapshot = FileSnapshot::from_backend_metadata(&BackendMetadata {
             size_bytes: 42,
             modified_unix_millis: Some(1234),
             readonly: true,
             permissions_display: "r--r--r--".to_string(),
-            file_type: crate::backend::BackendFileType::File,
+            file_type: BackendFileType::File,
             stable_token: Some("token:abc".to_string()),
             device_id: Some(7),
             inode: Some(9),
@@ -2409,7 +2684,7 @@ mod tests {
             result
                 .diagnostics
                 .iter()
-                .any(|diag| diag.kind == crate::content::DiagnosticKind::ContentDecodedLossy)
+                .any(|diag| diag.kind == content::DiagnosticKind::ContentDecodedLossy)
         );
     }
 
@@ -2431,9 +2706,9 @@ mod tests {
         let result = iter.next().unwrap().unwrap();
 
         assert_eq!(result.matches.len(), 1);
-        assert_eq!(result.matches[0].text, "你好");
-        assert_eq!(result.matches[0].start_line, 1);
-        assert_eq!(result.matches[0].end_line, 1);
+        assert_eq!(only(&result.matches).text, "你好");
+        assert_eq!(only(&result.matches).start_line, 1);
+        assert_eq!(only(&result.matches).end_line, 1);
     }
 
     #[test]

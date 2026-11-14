@@ -1,3 +1,25 @@
+//! MCP server exposing rdump search, query tooling, and reference docs.
+//!
+//! [`RdumpServer`] implements turbomcp's [`McpHandler`]; [`run_stdio`] serves it
+//! over stdin/stdout using the bounded transport in [`stdio`].
+//!
+//! Trust boundary: MCP clients are trusted with the server process's own
+//! filesystem authority. A client-supplied `root` may name any directory the
+//! process can read; there is no allow-list or confinement beyond rdump's own
+//! root-boundary checks during the walk. Run the server with an account (or
+//! sandbox) whose readable filesystem matches what clients may search.
+
+// Dev-dependencies used only by integration tests, visible to the lib test build
+// (unused_crate_dependencies is forbidden).
+#[cfg(test)]
+use tempfile as _;
+#[cfg(test)]
+use turbomcp_client as _;
+#[cfg(test)]
+use turbomcp_protocol as _;
+#[cfg(test)]
+use turbomcp_transport as _;
+
 pub mod docs;
 pub mod languages;
 pub mod limits;
@@ -9,13 +31,13 @@ pub mod types;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use tokio::sync::{Semaphore, mpsc::UnboundedSender};
+use tokio::sync::{Semaphore, mpsc::Sender, mpsc::error::TrySendError};
 use turbomcp::JsonRpcNotification;
 use turbomcp::prelude::*;
 
@@ -46,24 +68,56 @@ struct SessionCacheMetrics {
 #[derive(Clone)]
 struct SearchProgressSink {
     progress_token: String,
-    notifications_tx: UnboundedSender<JsonRpcNotification>,
+    notifications_tx: Sender<JsonRpcNotification>,
 }
 
 #[derive(Clone)]
 struct SearchProgressEmitter {
     progress_token: String,
-    notifications_tx: UnboundedSender<JsonRpcNotification>,
+    notifications_tx: Sender<JsonRpcNotification>,
 }
 
+/// Cached continuation sessions keyed by session id.
+type SessionMap = HashMap<String, CachedSearchSession>;
+/// Shared, lock-protected session cache.
+type SharedSessions = Arc<Mutex<SessionMap>>;
+/// Progress sinks keyed by JSON-RPC request id.
+type SharedProgressSinks = Arc<Mutex<HashMap<String, SearchProgressSink>>>;
+/// Result of running the first page of a new search on the blocking pool.
+type FirstPageOutcome = McpResult<(
+    rdump::contracts::SearchResponse,
+    Option<CachedSearchSession>,
+)>;
+
+/// The rdump MCP request handler.
+///
+/// Cloning is cheap and shares the search limiter, session cache, and progress
+/// sinks. Concurrent searches are bounded by `RDUMP_MCP_MAX_CONCURRENT_SEARCHES`;
+/// continuation sessions are bounded by `RDUMP_MCP_MAX_CACHED_SESSIONS`
+/// (least-recently-used eviction) and expire after
+/// `RDUMP_MCP_SESSION_TTL_SECONDS` of inactivity.
 #[derive(Clone)]
 pub struct RdumpServer {
     search_runtime: rdump::SearchRuntime,
     search_semaphore: Arc<Semaphore>,
-    search_sessions: Arc<Mutex<HashMap<String, CachedSearchSession>>>,
-    progress_sinks: Arc<Mutex<HashMap<String, SearchProgressSink>>>,
+    search_sessions: SharedSessions,
+    progress_sinks: SharedProgressSinks,
     session_metrics: Arc<SessionCacheMetrics>,
     session_ttl: Duration,
     max_cached_sessions: usize,
+}
+
+impl std::fmt::Debug for RdumpServer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RdumpServer")
+            .field(
+                "available_search_permits",
+                &self.search_semaphore.available_permits(),
+            )
+            .field("session_ttl", &self.session_ttl)
+            .field("max_cached_sessions", &self.max_cached_sessions)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for RdumpServer {
@@ -101,7 +155,8 @@ impl RdumpServer {
                         .await;
                 },
                 Err(message) => {
-                    self.session_metrics
+                    let _previous_invalid = self
+                        .session_metrics
                         .invalid_tokens
                         .fetch_add(1, Ordering::Relaxed);
                     return Err(McpError::invalid_request(message));
@@ -113,7 +168,7 @@ impl RdumpServer {
             Ok(request) => request,
             Err(err) => {
                 let error = rdump::request::contract_error(
-                    crate::types::ErrorCode::InvalidRequest,
+                    types::ErrorCode::InvalidRequest,
                     err.to_string(),
                     None,
                     false,
@@ -127,12 +182,16 @@ impl RdumpServer {
         };
         let queue_wait_started = Instant::now();
         self.prune_expired_sessions();
-        let permit = self
-            .search_semaphore
-            .clone()
+        let permit = Arc::clone(&self.search_semaphore)
             .acquire_owned()
             .await
-            .map_err(|_| McpError::unavailable("Search limiter is closed"))?;
+            .map_err(|err| McpError::unavailable(format!("Search limiter is closed: {err}")))?;
+        // Cancellation contract: the search runs on Tokio's blocking pool, which
+        // cannot abort a started closure. If this request future is dropped
+        // (client cancellation or session teardown), `cancel_on_drop` fires the
+        // token and the search stops cooperatively at its next cancellation
+        // check; the blocking thread and its search permit are released only
+        // then. Completed searches disarm the guard below.
         let cancellation = rdump::SearchCancellationToken::new();
         let task_cancellation = cancellation.clone();
         let mut cancel_on_drop = rdump::CancelOnDrop::new(cancellation);
@@ -143,40 +202,38 @@ impl RdumpServer {
         let pager_session_id = format!("mcp-search-{session_id}");
         let search_runtime = self.search_runtime.clone();
 
-        let response = tokio::task::spawn_blocking(
-            move || -> McpResult<(rdump::contracts::SearchResponse, Option<CachedSearchSession>)> {
-                let _permit = permit;
-                let mut pager = rdump::request::SearchRequestPager::with_runtime(
-                    search_runtime,
-                    &request,
-                    pager_session_id,
-                    Some(task_cancellation),
-                )
+        let response = tokio::task::spawn_blocking(move || -> FirstPageOutcome {
+            let _permit = permit;
+            let mut pager = rdump::request::SearchRequestPager::with_runtime(
+                search_runtime,
+                &request,
+                pager_session_id,
+                Some(task_cancellation),
+            )
+            .map_err(|err| McpError::tool_execution_failed("search", err.to_string()))?;
+            let response = pager
+                .next_page(|event| {
+                    if let Some(progress) = progress.as_ref() {
+                        progress.emit(event);
+                    }
+                })
                 .map_err(|err| McpError::tool_execution_failed("search", err.to_string()))?;
-                let response = pager
-                    .next_page(|event| {
-                        if let Some(progress) = progress.as_ref() {
-                            progress.emit(event);
-                        }
-                    })
-                    .map_err(|err| McpError::tool_execution_failed("search", err.to_string()))?;
-                let session = if response.next_offset.is_some() && !pager.is_finished() {
-                    let now = Instant::now();
-                    Some(CachedSearchSession {
-                        pager,
-                        created_at: now,
-                        last_accessed: now,
-                    })
-                } else {
-                    None
-                };
-                Ok((response, session))
-            },
-        )
+            let session = if response.next_offset.is_some() && !pager.is_finished() {
+                let now = Instant::now();
+                Some(CachedSearchSession {
+                    pager,
+                    created_at: now,
+                    last_accessed: now,
+                })
+            } else {
+                None
+            };
+            Ok((response, session))
+        })
         .await
         .map_err(|err| {
             rdump::request::contract_error(
-                crate::types::ErrorCode::AsyncJoin,
+                types::ErrorCode::AsyncJoin,
                 format!("Search task failed to join: {err}"),
                 None,
                 true,
@@ -187,8 +244,7 @@ impl RdumpServer {
 
         match response {
             Ok(Ok((mut response, session))) => {
-                response.stats.semaphore_wait_millis =
-                    queue_wait_started.elapsed().as_millis() as u64;
+                response.stats.semaphore_wait_millis = elapsed_millis(queue_wait_started);
                 self.maybe_attach_queue_overload_diagnostic(&mut response);
                 if let Some(session) = session {
                     response.continuation_token = response
@@ -217,69 +273,29 @@ impl RdumpServer {
     ) -> McpResult<ToolResult> {
         let queue_wait_started = Instant::now();
         self.prune_expired_sessions();
-        let permit = self
-            .search_semaphore
-            .clone()
+        let permit = Arc::clone(&self.search_semaphore)
             .acquire_owned()
             .await
-            .map_err(|_| McpError::unavailable("Search limiter is closed"))?;
+            .map_err(|err| McpError::unavailable(format!("Search limiter is closed: {err}")))?;
         let progress = request_id.and_then(|request_id| self.progress_emitter(request_id));
 
         let response = tokio::task::spawn_blocking({
-            let search_sessions = self.search_sessions.clone();
-            let session_ttl = self.session_ttl;
-            let session_metrics = self.session_metrics.clone();
-            let session_id = session_id.to_string();
+            let cache = SessionCacheHandle {
+                sessions: Arc::clone(&self.search_sessions),
+                ttl: self.session_ttl,
+                metrics: Arc::clone(&self.session_metrics),
+            };
+            let session_id = session_id.to_owned();
             move || -> McpResult<rdump::contracts::SearchResponse> {
                 let _permit = permit;
-                let mut guard = search_sessions
-                    .lock()
-                    .expect("search session lock poisoned");
-                prune_expired_sessions_locked(&mut guard, session_ttl, &session_metrics);
-                let Some(cached) = guard.get_mut(&session_id) else {
-                    return Err(McpError::invalid_request(format!(
-                        "Unknown continuation session `{session_id}`"
-                    )));
-                };
-                if cached.last_accessed.elapsed() > session_ttl {
-                    guard.remove(&session_id);
-                    session_metrics.evicted_ttl.fetch_add(1, Ordering::Relaxed);
-                    return Err(McpError::invalid_request(format!(
-                        "Continuation session `{session_id}` expired after {}s of inactivity",
-                        session_ttl.as_secs()
-                    )));
-                }
-                if offset != cached.pager.current_offset() {
-                    return Err(McpError::invalid_request(format!(
-                        "Continuation offset `{offset}` does not match the live session cursor `{}`",
-                        cached.pager.current_offset()
-                    )));
-                }
-
-                cached.last_accessed = Instant::now();
-                let mut response = cached
-                    .pager
-                    .next_page(|event| {
-                        if let Some(progress) = progress.as_ref() {
-                            progress.emit(event);
-                        }
-                    })
-                    .map_err(|err| McpError::tool_execution_failed("search", err.to_string()))?;
-                if response.next_offset.is_none() || cached.pager.is_finished() {
-                    guard.remove(&session_id);
-                } else {
-                    response.continuation_token = response
-                        .next_offset
-                        .map(|next| format_session_token(&session_id, next));
-                }
-                Ok(response)
+                next_session_page(&cache, &session_id, offset, progress.as_ref())
             }
         })
         .await
         .map_err(|err| McpError::tool_execution_failed("search", err.to_string()))?;
 
         let mut response = response?;
-        response.stats.semaphore_wait_millis = queue_wait_started.elapsed().as_millis() as u64;
+        response.stats.semaphore_wait_millis = elapsed_millis(queue_wait_started);
         self.maybe_attach_queue_overload_diagnostic(&mut response);
         let text = format_search_response_text(&response);
         tool_result(&response, text)
@@ -289,31 +305,23 @@ impl RdumpServer {
         &self,
         request_id: String,
         progress_token: String,
-        notifications_tx: UnboundedSender<JsonRpcNotification>,
+        notifications_tx: Sender<JsonRpcNotification>,
     ) {
-        self.progress_sinks
-            .lock()
-            .expect("progress sink lock poisoned")
-            .insert(
-                request_id,
-                SearchProgressSink {
-                    progress_token,
-                    notifications_tx,
-                },
-            );
+        let _replaced = lock_recovering(&self.progress_sinks).insert(
+            request_id,
+            SearchProgressSink {
+                progress_token,
+                notifications_tx,
+            },
+        );
     }
 
     pub(crate) fn remove_progress_sink(&self, request_id: &str) {
-        self.progress_sinks
-            .lock()
-            .expect("progress sink lock poisoned")
-            .remove(request_id);
+        let _removed = lock_recovering(&self.progress_sinks).remove(request_id);
     }
 
     fn progress_emitter(&self, request_id: &str) -> Option<SearchProgressEmitter> {
-        self.progress_sinks
-            .lock()
-            .expect("progress sink lock poisoned")
+        lock_recovering(&self.progress_sinks)
             .get(request_id)
             .cloned()
             .map(|sink| SearchProgressEmitter {
@@ -323,30 +331,24 @@ impl RdumpServer {
     }
 
     fn insert_session(&self, session_id: String, session: CachedSearchSession) {
-        let mut guard = self
-            .search_sessions
-            .lock()
-            .expect("search session lock poisoned");
+        let mut guard = lock_sessions(&self.search_sessions);
         prune_expired_sessions_locked(&mut guard, self.session_ttl, &self.session_metrics);
         while guard.len() >= self.max_cached_sessions {
-            if let Some(evicted_id) = least_recently_used_session_id(&guard) {
-                guard.remove(&evicted_id);
-                self.session_metrics
-                    .evicted_capacity
-                    .fetch_add(1, Ordering::Relaxed);
-            } else {
+            let Some(evicted_id) = least_recently_used_session_id(&guard) else {
                 break;
-            }
+            };
+            drop(guard.remove(&evicted_id));
+            let _previous_evicted = self
+                .session_metrics
+                .evicted_capacity
+                .fetch_add(1, Ordering::Relaxed);
         }
-        guard.insert(session_id, session);
-        self.session_metrics.created.fetch_add(1, Ordering::Relaxed);
+        drop(guard.insert(session_id, session));
+        let _previous_created = self.session_metrics.created.fetch_add(1, Ordering::Relaxed);
     }
 
     fn prune_expired_sessions(&self) {
-        let mut guard = self
-            .search_sessions
-            .lock()
-            .expect("search session lock poisoned");
+        let mut guard = lock_sessions(&self.search_sessions);
         prune_expired_sessions_locked(&mut guard, self.session_ttl, &self.session_metrics);
     }
 
@@ -371,10 +373,7 @@ impl RdumpServer {
     }
 
     fn session_cache_text(&self) -> String {
-        let guard = self
-            .search_sessions
-            .lock()
-            .expect("search session lock poisoned");
+        let guard = lock_sessions(&self.search_sessions);
         let active_sessions = guard.len();
         let retained_bytes: usize = guard
             .values()
@@ -401,20 +400,20 @@ impl RdumpServer {
     }
 
     fn list_languages_tool(&self) -> McpResult<ToolResult> {
-        let response = crate::languages::list_languages();
-        let text = crate::languages::format_language_list_text(&response);
+        let response = languages::list_languages();
+        let text = languages::format_language_list_text(&response);
         tool_result(&response, text)
     }
 
     fn describe_language_tool(&self, args: DescribeLanguageArgs) -> McpResult<ToolResult> {
-        match crate::languages::describe_language(&args.language) {
+        match languages::describe_language(&args.language) {
             Ok(response) => {
-                let text = crate::languages::format_language_text(&response);
+                let text = languages::format_language_text(&response);
                 tool_result(&response, text)
             },
             Err(err) => {
                 let error = rdump::request::contract_error(
-                    crate::types::ErrorCode::UnsupportedLanguage,
+                    types::ErrorCode::UnsupportedLanguage,
                     err.to_string(),
                     Some("language".to_string()),
                     false,
@@ -428,14 +427,14 @@ impl RdumpServer {
     }
 
     fn rql_reference_tool(&self) -> McpResult<ToolResult> {
-        let response = crate::docs::build_rql_reference();
-        let text = crate::docs::format_rql_reference_text();
+        let response = docs::build_rql_reference();
+        let text = docs::format_rql_reference_text();
         tool_result(&response, text)
     }
 
     fn sdk_reference_tool(&self) -> McpResult<ToolResult> {
-        let response = crate::docs::build_sdk_reference();
-        let text = crate::docs::format_sdk_reference_text();
+        let response = docs::build_sdk_reference();
+        let text = docs::format_sdk_reference_text();
         tool_result(&response, text)
     }
 
@@ -449,7 +448,7 @@ impl RdumpServer {
                 )
                 .ok();
                 ValidateQueryResponse {
-                    schema_version: crate::types::SCHEMA_VERSION.to_string(),
+                    schema_version: types::SCHEMA_VERSION.to_string(),
                     valid: true,
                     normalized_query: explanation
                         .as_ref()
@@ -461,12 +460,12 @@ impl RdumpServer {
                 }
             },
             Err(err) => ValidateQueryResponse {
-                schema_version: crate::types::SCHEMA_VERSION.to_string(),
+                schema_version: types::SCHEMA_VERSION.to_string(),
                 valid: false,
                 normalized_query: None,
                 warnings: Vec::new(),
                 errors: vec![rdump::request::contract_error(
-                    crate::types::ErrorCode::QuerySyntax,
+                    types::ErrorCode::QuerySyntax,
                     err.to_string(),
                     Some("query".to_string()),
                     false,
@@ -497,10 +496,9 @@ impl RdumpServer {
             )
         };
 
-        if response.valid {
-            tool_result(&response, text)
-        } else {
-            tool_error_result(response.errors.first().unwrap(), text)
+        match response.errors.first() {
+            Some(error) if !response.valid => tool_error_result(error, text),
+            Some(_) | None => tool_result(&response, text),
         }
     }
 
@@ -532,7 +530,10 @@ impl RdumpServer {
     }
 }
 
-fn parse_session_token(token: &str) -> Result<(String, usize), String> {
+/// A decoded continuation token: session id and the page offset it resumes at.
+type SessionCursor = (String, usize);
+
+fn parse_session_token(token: &str) -> Result<SessionCursor, String> {
     let mut parts = token.splitn(5, ':');
     let prefix = parts
         .next()
@@ -558,13 +559,13 @@ fn parse_session_token(token: &str) -> Result<(String, usize), String> {
         .next()
         .ok_or_else(|| "Continuation token is missing an offset.".to_string())?
         .parse::<usize>()
-        .map_err(|_| "Continuation token offset is not a valid integer.".to_string())?;
+        .map_err(|err| format!("Continuation token offset is not a valid integer: {err}."))?;
     let checksum = parts
         .next()
         .ok_or_else(|| "Continuation token is missing an integrity checksum.".to_string())?;
     let expected = session_token_checksum(&session_id, offset);
     let parsed = u64::from_str_radix(checksum, 16)
-        .map_err(|_| "Continuation token checksum is malformed.".to_string())?;
+        .map_err(|err| format!("Continuation token checksum is malformed: {err}."))?;
     if parsed != expected {
         return Err(
             "Continuation token failed integrity validation. It may be stale, tampered, or from a different schema version."
@@ -597,13 +598,12 @@ fn prune_expired_sessions_locked(
 ) {
     let expired: Vec<_> = sessions
         .iter()
-        .filter_map(|(session_id, session)| {
-            (session.last_accessed.elapsed() > session_ttl).then(|| session_id.clone())
-        })
+        .filter(|(_, session)| session.last_accessed.elapsed() > session_ttl)
+        .map(|(session_id, _)| session_id.clone())
         .collect();
     for session_id in expired {
-        sessions.remove(&session_id);
-        metrics.evicted_ttl.fetch_add(1, Ordering::Relaxed);
+        drop(sessions.remove(&session_id));
+        let _previous_expired = metrics.evicted_ttl.fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -614,6 +614,106 @@ fn least_recently_used_session_id(
         .iter()
         .min_by_key(|(_, session)| session.last_accessed)
         .map(|(session_id, _)| session_id.clone())
+}
+
+/// What a blocking continuation-page task needs from the session cache.
+struct SessionCacheHandle {
+    sessions: SharedSessions,
+    ttl: Duration,
+    metrics: Arc<SessionCacheMetrics>,
+}
+
+/// Serves the next page of a cached continuation session.
+///
+/// The session is taken out of the cache while its page runs, so the cache
+/// lock is never held across a search (other requests are not serialized
+/// behind it). A concurrent request for the same session sees it as unknown.
+/// After the page, the session is reinserted unless it is finished; it is also
+/// reinserted after a search error, matching the previous behavior of keeping
+/// a session whose page failed.
+fn next_session_page(
+    cache: &SessionCacheHandle,
+    session_id: &str,
+    offset: usize,
+    progress: Option<&SearchProgressEmitter>,
+) -> McpResult<rdump::contracts::SearchResponse> {
+    let mut cached = {
+        let mut guard = lock_sessions(&cache.sessions);
+        prune_expired_sessions_locked(&mut guard, cache.ttl, &cache.metrics);
+        let Some(cached) = guard.remove(session_id) else {
+            return Err(McpError::invalid_request(format!(
+                "Unknown continuation session `{session_id}`"
+            )));
+        };
+        if cached.last_accessed.elapsed() > cache.ttl {
+            let _previous_expired = cache.metrics.evicted_ttl.fetch_add(1, Ordering::Relaxed);
+            return Err(McpError::invalid_request(format!(
+                "Continuation session `{session_id}` expired after {}s of inactivity",
+                cache.ttl.as_secs()
+            )));
+        }
+        let cursor = cached.pager.current_offset();
+        if offset != cursor {
+            drop(guard.insert(session_id.to_owned(), cached));
+            return Err(McpError::invalid_request(format!(
+                "Continuation offset `{offset}` does not match the live session cursor `{cursor}`"
+            )));
+        }
+        cached
+    };
+
+    cached.last_accessed = Instant::now();
+    let page = cached.pager.next_page(|event| {
+        if let Some(progress) = progress {
+            progress.emit(event);
+        }
+    });
+    let finished = match &page {
+        Ok(response) => response.next_offset.is_none() || cached.pager.is_finished(),
+        Err(_) => false,
+    };
+    if !finished {
+        drop(lock_sessions(&cache.sessions).insert(session_id.to_owned(), cached));
+    }
+    let mut response =
+        page.map_err(|err| McpError::tool_execution_failed("search", err.to_string()))?;
+    if !finished {
+        response.continuation_token = response
+            .next_offset
+            .map(|next| format_session_token(session_id, next));
+    }
+    Ok(response)
+}
+
+/// Locks the session cache. If a previous holder panicked, the cached pagers
+/// may be mid-update, so the cache is discarded (clients get "unknown session"
+/// and rerun) and the poison flag is cleared.
+fn lock_sessions(sessions: &Mutex<SessionMap>) -> MutexGuard<'_, SessionMap> {
+    match sessions.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => {
+            let mut guard = poisoned.into_inner();
+            guard.clear();
+            sessions.clear_poison();
+            guard
+        },
+    }
+}
+
+/// Locks a mutex whose data stays consistent even if a holder panicked
+/// (single insert/remove/get operations on a map).
+fn lock_recovering<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Milliseconds elapsed since `start`, saturating at `u64::MAX`.
+fn elapsed_millis(start: Instant) -> u64 {
+    u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+/// Converts a count to the JSON progress number, saturating at `u64::MAX`.
+fn progress_count(count: usize) -> u64 {
+    u64::try_from(count).unwrap_or(u64::MAX)
 }
 
 impl SearchProgressEmitter {
@@ -638,8 +738,8 @@ impl SearchProgressEmitter {
                 ..
             } => serde_json::json!({
                 "progressToken": self.progress_token,
-                "progress": (*completed_items).min(u64::MAX as usize) as u64,
-                "total": total_items.map(|value| value.min(u64::MAX as usize) as u64),
+                "progress": progress_count(*completed_items),
+                "total": total_items.map(progress_count),
                 "message": format!("phase `{name}`"),
             }),
             rdump::contracts::ProgressEvent::Result {
@@ -648,7 +748,7 @@ impl SearchProgressEmitter {
                 ..
             } => serde_json::json!({
                 "progressToken": self.progress_token,
-                "progress": (*emitted_results).min(u64::MAX as usize) as u64,
+                "progress": progress_count(*emitted_results),
                 "message": format!("emitted result for `{path}`"),
             }),
             rdump::contracts::ProgressEvent::Finished {
@@ -657,7 +757,7 @@ impl SearchProgressEmitter {
                 truncated,
                 ..
             } => {
-                let completed = (*returned_files).max(1).min(u64::MAX as usize) as u64;
+                let completed = progress_count((*returned_files).max(1));
                 serde_json::json!({
                     "progressToken": self.progress_token,
                     "progress": completed,
@@ -670,7 +770,12 @@ impl SearchProgressEmitter {
         };
         let notification =
             JsonRpcNotification::new("notifications/progress".to_string(), Some(params));
-        let _ = self.notifications_tx.send(notification);
+        // Progress is advisory: when the bounded notification queue is full
+        // (slow client) or closed (session ending), the update is dropped
+        // rather than blocking the search thread. See `stdio` module docs.
+        match self.notifications_tx.try_send(notification) {
+            Ok(()) | Err(TrySendError::Full(_) | TrySendError::Closed(_)) => {},
+        }
     }
 }
 
@@ -812,7 +917,7 @@ impl McpHandler for RdumpServer {
         name: &'a str,
         args: Value,
         ctx: &'a RequestContext,
-    ) -> impl std::future::Future<Output = McpResult<ToolResult>> + Send + 'a {
+    ) -> impl Future<Output = McpResult<ToolResult>> + Send + 'a {
         let name = name.to_string();
         async move {
             match name.as_str() {
@@ -820,7 +925,7 @@ impl McpHandler for RdumpServer {
                     Ok(args) => self.search_tool(args, Some(ctx.request_id.as_str())).await,
                     Err(err) => {
                         let error = rdump::request::contract_error(
-                            crate::types::ErrorCode::InvalidRequest,
+                            types::ErrorCode::InvalidRequest,
                             err.to_string(),
                             None,
                             false,
@@ -837,7 +942,7 @@ impl McpHandler for RdumpServer {
                     Ok(args) => self.validate_query_tool(args),
                     Err(err) => {
                         let error = rdump::request::contract_error(
-                            crate::types::ErrorCode::InvalidRequest,
+                            types::ErrorCode::InvalidRequest,
                             err.to_string(),
                             None,
                             false,
@@ -850,7 +955,7 @@ impl McpHandler for RdumpServer {
                     Ok(args) => self.explain_query_tool(args),
                     Err(err) => {
                         let error = rdump::request::contract_error(
-                            crate::types::ErrorCode::InvalidRequest,
+                            types::ErrorCode::InvalidRequest,
                             err.to_string(),
                             None,
                             false,
@@ -866,7 +971,7 @@ impl McpHandler for RdumpServer {
                     Ok(args) => self.describe_language_tool(args),
                     Err(err) => {
                         let error = rdump::request::contract_error(
-                            crate::types::ErrorCode::InvalidRequest,
+                            types::ErrorCode::InvalidRequest,
                             err.to_string(),
                             None,
                             false,
@@ -898,25 +1003,23 @@ impl McpHandler for RdumpServer {
         &'a self,
         uri: &'a str,
         _ctx: &'a RequestContext,
-    ) -> impl std::future::Future<Output = McpResult<ResourceResult>> + Send + 'a {
+    ) -> impl Future<Output = McpResult<ResourceResult>> + Send + 'a {
         let uri = uri.to_string();
         async move {
             match uri.as_str() {
-                "rdump://docs/rql" => Ok(ResourceResult::text(
-                    uri,
-                    crate::docs::format_rql_reference_text(),
-                )),
-                "rdump://docs/sdk" => Ok(ResourceResult::text(
-                    uri,
-                    crate::docs::format_sdk_reference_text(),
-                )),
+                "rdump://docs/rql" => {
+                    Ok(ResourceResult::text(uri, docs::format_rql_reference_text()))
+                },
+                "rdump://docs/sdk" => {
+                    Ok(ResourceResult::text(uri, docs::format_sdk_reference_text()))
+                },
                 "rdump://docs/languages" => Ok(ResourceResult::text(
                     uri,
-                    crate::languages::format_language_list_text(&crate::languages::list_languages()),
+                    languages::format_language_list_text(&languages::list_languages()),
                 )),
                 "rdump://docs/examples" => Ok(ResourceResult::text(
                     uri,
-                    crate::docs::build_rql_reference().examples.join("\n"),
+                    docs::build_rql_reference().examples.join("\n"),
                 )),
                 "rdump://docs/runtime" => Ok(ResourceResult::text(
                     uri,
@@ -931,7 +1034,7 @@ impl McpHandler for RdumpServer {
                 },
                 "rdump://docs/schema-examples" => Ok(ResourceResult::text(
                     uri,
-                    crate::docs::format_schema_examples_text(),
+                    docs::format_schema_examples_text(),
                 )),
                 "rdump://docs/stability" => Ok(ResourceResult::text(
                     uri,
@@ -939,30 +1042,23 @@ impl McpHandler for RdumpServer {
                 )),
                 "rdump://docs/capabilities" => Ok(ResourceResult::text(
                     uri,
-                    serde_json::to_string_pretty(&rdump::request::capability_metadata())
-                        .expect("capability metadata should serialize"),
+                    json_resource_text(&rdump::request::capability_metadata())?,
                 )),
                 "rdump://docs/predicates" => Ok(ResourceResult::text(
                     uri,
-                    serde_json::to_string_pretty(&rdump::request::predicate_catalog())
-                        .expect("predicate catalog should serialize"),
+                    json_resource_text(&rdump::request::predicate_catalog())?,
                 )),
                 "rdump://docs/language-matrix" => Ok(ResourceResult::text(
                     uri,
-                    serde_json::to_string_pretty(&rdump::request::language_capability_matrix())
-                        .expect("language matrix should serialize"),
+                    json_resource_text(&rdump::request::language_capability_matrix())?,
                 )),
                 "rdump://config/active" => Ok(ResourceResult::text(
                     uri,
-                    serde_json::to_string_pretty(&rdump::config::load_config().unwrap_or_default())
-                        .expect("config should serialize"),
+                    json_resource_text(&rdump::config::load_config().unwrap_or_default())?,
                 )),
                 "rdump://config/presets" => Ok(ResourceResult::text(
                     uri,
-                    serde_json::to_string_pretty(
-                        &rdump::config::load_config().unwrap_or_default().presets,
-                    )
-                    .expect("presets should serialize"),
+                    json_resource_text(&rdump::config::load_config().unwrap_or_default().presets)?,
                 )),
                 _ => Err(McpError::resource_not_found(&uri)),
             }
@@ -974,7 +1070,7 @@ impl McpHandler for RdumpServer {
         name: &'a str,
         _args: Option<Value>,
         _ctx: &'a RequestContext,
-    ) -> impl std::future::Future<Output = McpResult<PromptResult>> + Send + 'a {
+    ) -> impl Future<Output = McpResult<PromptResult>> + Send + 'a {
         let name = name.to_string();
         async move {
             match name.as_str() {
@@ -990,8 +1086,13 @@ impl McpHandler for RdumpServer {
     }
 }
 
+/// Serves a default [`RdumpServer`] (host filesystem) over stdin/stdout until
+/// stdin closes.
+///
+/// # Errors
+/// Returns an error if the stdio transport fails; see [`stdio::run`].
 pub async fn run_stdio() -> Result<(), Box<dyn std::error::Error>> {
-    crate::stdio::run(RdumpServer::default()).await?;
+    stdio::run(RdumpServer::default()).await?;
     Ok(())
 }
 
@@ -1029,15 +1130,23 @@ fn queue_overload_threshold_millis() -> u64 {
 }
 
 fn tool_schema<T: schemars::JsonSchema>() -> ToolInputSchema {
-    let schema = schemars::schema_for!(T);
-    let value = serde_json::to_value(schema).expect("Generated schema should be serializable");
-    ToolInputSchema::from_value(value)
+    ToolInputSchema::from_value(Value::from(schemars::schema_for!(T)))
+}
+
+/// Pretty-prints a resource payload as JSON text.
+fn json_resource_text<T: Serialize>(value: &T) -> McpResult<String> {
+    serde_json::to_string_pretty(value)
+        .map_err(|err| McpError::serialization(format!("Failed to render resource: {err}")))
 }
 
 fn parse_args<T: DeserializeOwned>(args: Value) -> McpResult<T> {
     let args = match args {
-        Value::Null => Value::Object(Default::default()),
-        other => other,
+        Value::Null => Value::Object(serde_json::Map::default()),
+        other @ (Value::Bool(_)
+        | Value::Number(_)
+        | Value::String(_)
+        | Value::Array(_)
+        | Value::Object(_)) => other,
     };
 
     serde_json::from_value(args)
@@ -1056,10 +1165,13 @@ mod tests {
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
 
+    /// Virtual file bytes and metadata keyed by root-relative path.
+    type FakeFiles = BTreeMap<PathBuf, (Vec<u8>, BackendMetadata)>;
+
     #[derive(Debug)]
     struct FakeBackend {
         root: PathBuf,
-        files: BTreeMap<PathBuf, (Vec<u8>, BackendMetadata)>,
+        files: FakeFiles,
     }
 
     impl FakeBackend {
@@ -1068,7 +1180,7 @@ mod tests {
                 .into_iter()
                 .map(|(relative, bytes)| {
                     let metadata = BackendMetadata {
-                        size_bytes: bytes.len() as u64,
+                        size_bytes: u64::try_from(bytes.len()).expect("fixture size fits u64"),
                         modified_unix_millis: Some(1_700_000_000_000),
                         readonly: false,
                         permissions_display: "-rw-r--r--".to_string(),
@@ -1185,7 +1297,7 @@ mod tests {
         let first = decode_response(
             server
                 .search_tool(
-                    crate::types::SearchArgs {
+                    SearchArgs {
                         query: Some("contains:hello".to_string()),
                         root: Some(root.display().to_string()),
                         presets: None,
@@ -1238,7 +1350,7 @@ mod tests {
             fingerprint,
             file,
             ..
-        } = &first.results[0]
+        } = first.results.first().expect("first page has a result")
         else {
             panic!("expected path item");
         };
@@ -1253,7 +1365,7 @@ mod tests {
         let second = decode_response(
             server
                 .search_tool(
-                    crate::types::SearchArgs {
+                    SearchArgs {
                         query: None,
                         root: None,
                         presets: None,
@@ -1294,13 +1406,15 @@ mod tests {
 
         assert_eq!(second.results.len(), 1);
         let SearchItem::Path {
-            path, fingerprint, ..
-        } = &second.results[0]
+            path: second_path,
+            fingerprint: second_fingerprint,
+            ..
+        } = second.results.first().expect("second page has a result")
         else {
             panic!("expected path item");
         };
-        assert_eq!(path, "b.txt");
-        assert_eq!(fingerprint, "token:b.txt");
+        assert_eq!(second_path, "b.txt");
+        assert_eq!(second_fingerprint, "token:b.txt");
         let final_token = second
             .continuation_token
             .clone()
@@ -1309,7 +1423,7 @@ mod tests {
         let terminal = decode_response(
             server
                 .search_tool(
-                    crate::types::SearchArgs {
+                    SearchArgs {
                         query: None,
                         root: None,
                         presets: None,

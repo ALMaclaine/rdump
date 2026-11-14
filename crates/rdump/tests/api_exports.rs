@@ -1,3 +1,9 @@
+//! Compile-time checks that the public library and CLI items stay exported from the crate root.
+#![cfg(test)]
+
+#[path = "support/linked_deps.rs"]
+mod linked_deps;
+
 use clap::Parser;
 use rdump::commands::search::search_request_from_args;
 use rdump::{
@@ -69,7 +75,7 @@ fn library_exports_accessible_from_crate_root() {
 
     assert!(!sample_result.is_whole_file_match());
     assert_eq!(sample_result.match_count(), 1);
-    let _ = results; // ensure collection is usable
+    drop(results); // ensure collection is usable
     let mut writer = Vec::new();
     rdump::formatter::print_output_with_backend(
         &RealFsSearchBackend,
@@ -109,7 +115,9 @@ fn cli_exports_and_flags_remain_public() {
         Commands::Search(search_args) => {
             assert_eq!(search_args.query.as_deref(), Some("ext:rs"));
         },
-        _ => panic!("expected search subcommand"),
+        Commands::Query(_) | Commands::Config(_) | Commands::Lang(_) | Commands::Preset(_) => {
+            panic!("expected search subcommand")
+        },
     }
 
     let tmp = tempdir().unwrap();
@@ -118,19 +126,21 @@ fn cli_exports_and_flags_remain_public() {
     let args =
         SearchArgs::try_parse_from(["rdump", "ext:rs", "--root", tmp.path().to_str().unwrap()])
             .expect("SearchArgs parseable");
-    let request = search_request_from_args(&args);
-    let _ = execute_search_request(&request).expect("request execution stays available");
+    let args_request = search_request_from_args(&args);
+    let _args_response =
+        execute_search_request(&args_request).expect("request execution stays available");
     let request = rdump::contracts::SearchRequest {
         query: "ext:rs".to_string(),
         root: Some(tmp.path().to_string_lossy().to_string()),
         ..Default::default()
     };
-    let _ = search_options_from_request(&request);
-    let _ = execute_search_request(&request).expect("request execution stays available");
+    let _options = search_options_from_request(&request);
+    let _response = execute_search_request(&request).expect("request execution stays available");
     let runtime = SearchRuntime::with_backend(Arc::new(RealFsSearchBackend));
-    let _ = execute_search_request_with_runtime_and_progress(runtime.clone(), &request, |_| {})
-        .expect("runtime request execution with progress stays available");
-    let _ = execute_search_request_with_runtime_and_cancellation(
+    let _progress_response =
+        execute_search_request_with_runtime_and_progress(runtime.clone(), &request, |_| {})
+            .expect("runtime request execution with progress stays available");
+    let _cancellable_response = execute_search_request_with_runtime_and_cancellation(
         runtime,
         &request,
         Some(SearchCancellationToken::new()),
@@ -138,7 +148,7 @@ fn cli_exports_and_flags_remain_public() {
         |_| {},
     )
     .expect("runtime request execution with cancellation stays available");
-    let _ = capability_metadata();
+    let _capabilities = capability_metadata();
 
     let _format = Format::Hunks;
     let _color = ColorChoice::Auto;

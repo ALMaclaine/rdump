@@ -1,16 +1,24 @@
 use crate::PresetAction;
 use crate::config::{self, Config, PresetDefinition};
 use anyhow::{Result, anyhow};
-use std::fs;
+use std::io::{self, Write};
 
+/// Runs an `rdump preset` subcommand: lists resolved presets or adds/removes a preset
+/// in the global configuration file.
+///
+/// # Errors
+/// Returns an error if the configuration path cannot be determined, the config file
+/// cannot be read, parsed, or saved, a preset to remove does not exist, or writing
+/// to stdout fails.
 pub fn run_preset(action: PresetAction) -> Result<()> {
+    let mut out = io::stdout();
     match action {
         PresetAction::List => {
             let report = config::load_config_report()?;
             if report.resolved_presets.is_empty() {
-                println!("No presets found.");
+                writeln!(out, "No presets found.")?;
             } else {
-                println!("Available presets:");
+                writeln!(out, "Available presets:")?;
                 let max_len = report
                     .resolved_presets
                     .keys()
@@ -18,18 +26,18 @@ pub fn run_preset(action: PresetAction) -> Result<()> {
                     .max()
                     .unwrap_or(0);
                 for (name, preset) in report.resolved_presets {
-                    println!("  {name:<max_len$} : {}", preset.query);
+                    writeln!(out, "  {name:<max_len$} : {}", preset.query)?;
                     if let Some(description) = preset.description {
-                        println!("    description: {description}");
+                        writeln!(out, "    description: {description}")?;
                     }
                     if !preset.tags.is_empty() {
-                        println!("    tags: {}", preset.tags.join(", "));
+                        writeln!(out, "    tags: {}", preset.tags.join(", "))?;
                     }
                     if !preset.examples.is_empty() {
-                        println!("    examples: {}", preset.examples.join(" | "));
+                        writeln!(out, "    examples: {}", preset.examples.join(" | "))?;
                     }
                     if !preset.includes.is_empty() {
-                        println!("    includes: {}", preset.includes.join(", "));
+                        writeln!(out, "    includes: {}", preset.includes.join(", "))?;
                     }
                 }
             }
@@ -38,16 +46,17 @@ pub fn run_preset(action: PresetAction) -> Result<()> {
             let path = config::global_config_path()
                 .ok_or_else(|| anyhow!("Could not determine global config path"))?;
 
+            // Rust-OE INPUT-1: config reads are byte-bounded before parsing.
             let mut config = if path.exists() {
-                let config_str = fs::read_to_string(&path)?;
-                toml::from_str(&config_str)?
+                config::load_config_file(&path)?
             } else {
                 Config::default()
             };
 
-            println!("Adding/updating preset '{name}'...");
-            config.presets.insert(name, PresetDefinition::Query(query));
-            config::save_config(&config)?;
+            writeln!(out, "Adding/updating preset '{name}'...")?;
+            let _replaced = config.presets.insert(name, PresetDefinition::Query(query));
+            let saved = config::save_config_at(&config)?;
+            writeln!(out, "Successfully saved config to {saved:?}")?;
         },
         PresetAction::Remove { name } => {
             let path = config::global_config_path()
@@ -59,11 +68,12 @@ pub fn run_preset(action: PresetAction) -> Result<()> {
                 ));
             }
 
-            let mut config: Config = toml::from_str(&fs::read_to_string(&path)?)?;
+            let mut config: Config = config::load_config_file(&path)?;
 
             if config.presets.remove(&name).is_some() {
-                println!("Removing preset '{name}'...");
-                config::save_config(&config)?;
+                writeln!(out, "Removing preset '{name}'...")?;
+                let saved = config::save_config_at(&config)?;
+                writeln!(out, "Successfully saved config to {saved:?}")?;
             } else {
                 return Err(anyhow!("Preset '{name}' not found in global config."));
             }

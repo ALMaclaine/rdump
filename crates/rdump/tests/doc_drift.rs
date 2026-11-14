@@ -1,3 +1,9 @@
+//! Checks that architecture and operational docs mention the current public surface.
+#![cfg(test)]
+
+#[path = "support/linked_deps.rs"]
+mod linked_deps;
+
 use std::fs;
 use std::path::PathBuf;
 

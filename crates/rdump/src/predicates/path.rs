@@ -1,3 +1,5 @@
+//! `path:` and `path_exact:` — relative-path substring/glob and exact matches.
+
 use super::PredicateEvaluator;
 use crate::evaluator::{FileContext, MatchResult};
 use crate::parser::PredicateKey;

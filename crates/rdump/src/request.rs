@@ -1,3 +1,9 @@
+//! Contract-level search execution shared by the SDK, CLI JSON output, and MCP server.
+//!
+//! A [`SearchRequest`](rdump_contracts::SearchRequest) is resolved into [`SearchOptions`] plus output [`Limits`](rdump_contracts::Limits), executed
+//! through a [`SearchRuntime`], and shaped into a paged [`SearchResponse`](rdump_contracts::SearchResponse). Every byte and
+//! count budget in the response is enforced here (see the `DEFAULT_*` constants).
+
 use anyhow::Result;
 use rdump_contracts::{
     CapabilityMetadata, ContractError, ErrorCode, ErrorEnvelope, ErrorMode, ErrorRemediation,
@@ -9,7 +15,6 @@ use rdump_contracts::{
     SemanticSkipReason as ContractSemanticSkipReason, Snippet, SnippetMode, StabilityTier,
     SurfaceStability,
 };
-#[cfg(unix)]
 use std::path::PathBuf;
 
 use crate::{
@@ -17,26 +22,44 @@ use crate::{
     materialize_raw_search_item,
 };
 
+/// Default maximum result files per response page.
 pub const DEFAULT_MAX_RESULTS: usize = 50;
+/// Default maximum matches reported per file.
 pub const DEFAULT_MAX_MATCHES_PER_FILE: usize = 20;
+/// Default maximum content bytes returned per file (full output).
 pub const DEFAULT_MAX_BYTES_PER_FILE: usize = 20_000;
+/// Default maximum estimated response bytes per page.
 pub const DEFAULT_MAX_TOTAL_BYTES: usize = 200_000;
+/// Default maximum bytes of match text per match.
 pub const DEFAULT_MAX_MATCH_BYTES: usize = 200;
+/// Default maximum bytes per snippet.
 pub const DEFAULT_MAX_SNIPPET_BYTES: usize = 2_000;
+/// Default maximum per-file errors reported in one response (`SkipErrors` mode).
 pub const DEFAULT_MAX_ERRORS: usize = 10;
+/// Default context lines around each snippet match.
 pub const DEFAULT_CONTEXT_LINES: usize = 2;
 
-#[derive(Debug)]
+/// Output limits after resolving `Unset` to defaults and `Unlimited` to `usize::MAX`.
+#[derive(Debug, Clone, Copy)]
 pub struct ResolvedLimits {
+    /// Maximum result files per page.
     pub max_results: usize,
+    /// Maximum matches reported per file.
     pub max_matches_per_file: usize,
+    /// Maximum content bytes per file.
     pub max_bytes_per_file: usize,
+    /// Maximum estimated bytes per page (at least one result is always returned).
     pub max_total_bytes: usize,
+    /// Maximum match-text bytes per match.
     pub max_match_bytes: usize,
+    /// Maximum bytes per snippet.
     pub max_snippet_bytes: usize,
+    /// Maximum per-file errors reported per response; further errors are dropped.
     pub max_errors: usize,
 }
 
+/// Returns the default contract [`Limits`] (the `DEFAULT_*` constants).
+#[must_use]
 pub fn default_limits() -> Limits {
     Limits {
         max_results: LimitValue::Value(DEFAULT_MAX_RESULTS),
@@ -49,6 +72,9 @@ pub fn default_limits() -> Limits {
     }
 }
 
+/// Describes supported outputs, stability tiers, default limits, coordinate semantics,
+/// and execution profiles for hosts negotiating with rdump.
+#[must_use]
 pub fn capability_metadata() -> CapabilityMetadata {
     CapabilityMetadata {
         schema_version: SCHEMA_VERSION.to_string(),
@@ -93,6 +119,9 @@ pub fn capability_metadata() -> CapabilityMetadata {
     }
 }
 
+/// Converts a contract [`SearchRequest`] into engine [`SearchOptions`], applying the
+/// request's execution profile defaults (root defaults to `.`).
+#[must_use]
 pub fn search_options_from_request(request: &SearchRequest) -> SearchOptions {
     let mut options = SearchOptions {
         root: PathBuf::from(request.root.as_deref().unwrap_or(".")),
@@ -130,6 +159,10 @@ struct PendingSearchItem {
     approx_bytes: usize,
 }
 
+/// Incremental executor that returns a [`SearchRequest`]'s results as bounded pages.
+///
+/// Each [`next_page`](Self::next_page) returns at most `max_results` items and roughly
+/// `max_total_bytes` of payload, carrying `next_offset` while more results remain.
 #[derive(Debug)]
 pub struct SearchRequestPager {
     runtime: SearchRuntime,
@@ -150,6 +183,10 @@ pub struct SearchRequestPager {
 }
 
 impl SearchRequestPager {
+    /// Starts paging `request` on the host filesystem.
+    ///
+    /// # Errors
+    /// Same as [`with_runtime`](Self::with_runtime).
     pub fn new(
         request: &SearchRequest,
         session_id: impl Into<String>,
@@ -158,6 +195,11 @@ impl SearchRequestPager {
         Self::with_runtime(SearchRuntime::real_fs(), request, session_id, cancellation)
     }
 
+    /// Starts paging `request` on `runtime`, skipping to `request.offset`.
+    ///
+    /// # Errors
+    /// Fails on invalid queries or presets, an inaccessible root, or a per-file error
+    /// while skipping to the offset under the request's error mode.
     pub fn with_runtime(
         runtime: SearchRuntime,
         request: &SearchRequest,
@@ -165,7 +207,7 @@ impl SearchRequestPager {
         cancellation: Option<SearchCancellationToken>,
     ) -> Result<Self> {
         let output = request.output.unwrap_or(OutputMode::Snippets);
-        let limits = resolve_limits(request.limits.clone());
+        let limits = resolve_limits(request.limits);
         let context_lines = request.context_lines.unwrap_or(DEFAULT_CONTEXT_LINES);
         let root = request.root.clone().unwrap_or_else(|| ".".to_string());
         let options = search_options_from_request(request);
@@ -193,14 +235,20 @@ impl SearchRequestPager {
         Ok(pager)
     }
 
+    /// Number of results returned (or skipped via `offset`) so far.
+    #[must_use]
     pub fn current_offset(&self) -> usize {
         self.current_offset
     }
 
+    /// Returns `true` once the underlying search is exhausted and nothing is buffered.
+    #[must_use]
     pub fn is_finished(&self) -> bool {
         self.finished && self.pending.is_none()
     }
 
+    /// Approximate memory held by this pager, for host-side cache budgeting.
+    #[must_use]
     pub fn estimated_state_bytes(&self) -> usize {
         self.raw_iter.estimated_state_bytes()
             + self
@@ -215,6 +263,11 @@ impl SearchRequestPager {
             + 256
     }
 
+    /// Produces the next page, reporting progress events to `progress`.
+    ///
+    /// # Errors
+    /// Fails on the first per-file error under `FailFast`. Under `SkipErrors`, per-file
+    /// errors are reported in the response (at most `max_errors`; later ones are dropped).
     pub fn next_page<F>(&mut self, mut progress: F) -> Result<SearchResponse>
     where
         F: FnMut(&ProgressEvent),
@@ -278,19 +331,19 @@ impl SearchRequestPager {
         if self.raw_iter.was_cancelled() {
             self.finished = true;
             truncated = true;
-            truncation_reason.get_or_insert_with(|| "cancelled".to_string());
+            let _reason = truncation_reason.get_or_insert_with(|| "cancelled".to_string());
         }
 
         let mut diagnostics = self.take_engine_diagnostics();
         diagnostics.append(&mut page_diagnostics);
 
-        let (
+        let ResultCounts {
             whole_file_results,
             ranged_results,
             suppressed_too_large,
             suppressed_binary,
             suppressed_secret_like,
-        ) = summarize_results_for_stats(&results);
+        } = summarize_results_for_stats(&results);
 
         let engine_stats = self.raw_iter.stats().clone();
         let next_offset = if truncated && (!self.is_finished() || !results.is_empty()) {
@@ -485,7 +538,7 @@ impl SearchRequestPager {
                     match_count: 0,
                 })
             },
-            _ => {
+            OutputMode::Summary | OutputMode::Matches | OutputMode::Snippets | OutputMode::Full => {
                 let result = materialize_raw_search_item(raw)?;
                 let path = result.path.display().to_string();
                 let diagnostics = result
@@ -497,12 +550,14 @@ impl SearchRequestPager {
                     self.runtime.backend().as_ref(),
                     self.output,
                     &result,
-                    self.context_lines,
-                    self.request.snippet_mode,
-                    &self.limits,
-                    self.request.path_display,
-                    self.line_endings,
-                    self.request.include_match_text,
+                    &ItemShaping {
+                        context_lines: self.context_lines,
+                        snippet_mode: self.request.snippet_mode,
+                        limits: self.limits,
+                        path_display: self.request.path_display,
+                        line_endings: self.line_endings,
+                        include_match_text: self.request.include_match_text,
+                    },
                 )?;
                 Ok(PendingSearchItem {
                     approx_bytes: estimate_search_item_bytes(&item),
@@ -517,7 +572,9 @@ impl SearchRequestPager {
 
     fn take_engine_diagnostics(&mut self) -> Vec<ContractDiagnostic> {
         let diagnostics = self.raw_iter.diagnostics();
-        let new_diagnostics = diagnostics[self.reported_engine_diagnostics..]
+        let new_diagnostics = diagnostics
+            .get(self.reported_engine_diagnostics..)
+            .unwrap_or_default()
             .iter()
             .map(map_diagnostic)
             .collect();
@@ -526,10 +583,18 @@ impl SearchRequestPager {
     }
 }
 
+/// Executes `request` on the host filesystem and returns its first page.
+///
+/// # Errors
+/// Same as [`SearchRequestPager::with_runtime`] and [`SearchRequestPager::next_page`].
 pub fn execute_search_request(request: &SearchRequest) -> Result<SearchResponse> {
     execute_search_request_with_progress(request, |_| {})
 }
 
+/// [`execute_search_request`] on a caller-supplied runtime.
+///
+/// # Errors
+/// Same as [`execute_search_request`].
 pub fn execute_search_request_with_runtime(
     runtime: SearchRuntime,
     request: &SearchRequest,
@@ -537,6 +602,10 @@ pub fn execute_search_request_with_runtime(
     execute_search_request_with_runtime_and_progress(runtime, request, |_| {})
 }
 
+/// [`execute_search_request`] reporting progress events to `progress`.
+///
+/// # Errors
+/// Same as [`execute_search_request`].
 pub fn execute_search_request_with_progress<F>(
     request: &SearchRequest,
     mut progress: F,
@@ -551,6 +620,10 @@ where
     )
 }
 
+/// [`execute_search_request`] on a caller-supplied runtime with progress reporting.
+///
+/// # Errors
+/// Same as [`execute_search_request`].
 pub fn execute_search_request_with_runtime_and_progress<F>(
     runtime: SearchRuntime,
     request: &SearchRequest,
@@ -568,6 +641,10 @@ where
     )
 }
 
+/// [`execute_search_request`] with progress, cancellation, and a session id for events.
+///
+/// # Errors
+/// Same as [`execute_search_request`]; cancellation yields a truncated response.
 pub fn execute_search_request_with_progress_and_cancellation<F>(
     request: &SearchRequest,
     cancellation: Option<SearchCancellationToken>,
@@ -586,6 +663,10 @@ where
     )
 }
 
+/// Fully parameterized single-page execution: runtime, cancellation, session id, progress.
+///
+/// # Errors
+/// Same as [`execute_search_request`]; cancellation yields a truncated response.
 pub fn execute_search_request_with_runtime_and_cancellation<F>(
     runtime: SearchRuntime,
     request: &SearchRequest,
@@ -601,6 +682,8 @@ where
     pager.next_page(&mut progress)
 }
 
+/// Renders a human-readable text summary of a [`SearchResponse`].
+#[must_use]
 pub fn format_search_text(response: &SearchResponse) -> String {
     let mut lines = vec![
         format!("Query: {}", response.query),
@@ -735,17 +818,32 @@ fn handle_error(
     }
 }
 
+/// Per-request settings that shape how one result becomes a [`SearchItem`].
+#[derive(Debug, Clone, Copy)]
+struct ItemShaping {
+    context_lines: usize,
+    snippet_mode: SnippetMode,
+    limits: ResolvedLimits,
+    path_display: Option<PathDisplayMode>,
+    line_endings: LineEndingMode,
+    include_match_text: bool,
+}
+
 fn build_item(
     backend: &dyn crate::backend::SearchBackend,
     output: OutputMode,
     result: &SearchResult,
-    context_lines: usize,
-    snippet_mode: SnippetMode,
-    limits: &ResolvedLimits,
-    path_display: Option<PathDisplayMode>,
-    line_endings: LineEndingMode,
-    include_match_text: bool,
+    shaping: &ItemShaping,
 ) -> Result<(SearchItem, usize)> {
+    let ItemShaping {
+        context_lines,
+        snippet_mode,
+        limits,
+        path_display,
+        line_endings,
+        include_match_text,
+    } = *shaping;
+    let limits = &limits;
     let file = map_file_identity(result.file_identity());
     let path = render_contract_path(result.file_identity(), path_display);
     let fingerprint = result.metadata.fingerprint.clone();
@@ -903,7 +1001,10 @@ fn shape_snippets(
         .take(limits.max_matches_per_file)
         .map(|matched| {
             let range = snippet_range(matched, lines.len(), context_lines);
-            let text = lines[range.clone()].concat();
+            let text = lines
+                .get(range.clone())
+                .map(<[String]>::concat)
+                .unwrap_or_default();
             let line_ending = detect_line_ending(&text);
             let text_truncated = text.len() > limits.max_snippet_bytes;
             let text = if result.content.is_empty() {
@@ -943,28 +1044,9 @@ fn snippet_range(
     context_start..context_end + 1
 }
 
+/// Splits `content` into lines that keep their `\n` terminators (the last line may lack one).
 fn split_lines_with_endings(content: &str) -> Vec<String> {
-    if content.is_empty() {
-        return Vec::new();
-    }
-
-    let mut lines = Vec::new();
-    let mut start = 0;
-    let bytes = content.as_bytes();
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'\n' {
-            lines.push(content[start..=index].to_string());
-            index += 1;
-            start = index;
-            continue;
-        }
-        index += 1;
-    }
-    if start < content.len() {
-        lines.push(content[start..].to_string());
-    }
-    lines
+    content.split_inclusive('\n').map(str::to_string).collect()
 }
 
 fn detect_line_ending(text: &str) -> String {
@@ -1002,7 +1084,16 @@ fn apply_line_endings(text: &str, mode: LineEndingMode) -> String {
     }
 }
 
-fn summarize_results_for_stats(results: &[SearchItem]) -> (usize, usize, usize, usize, usize) {
+/// Per-page result counters used to fill [`ContractStats`].
+struct ResultCounts {
+    whole_file_results: usize,
+    ranged_results: usize,
+    suppressed_too_large: usize,
+    suppressed_binary: usize,
+    suppressed_secret_like: usize,
+}
+
+fn summarize_results_for_stats(results: &[SearchItem]) -> ResultCounts {
     let mut whole_file_results = 0usize;
     let mut ranged_results = 0usize;
     let mut suppressed_too_large = 0usize;
@@ -1044,20 +1135,20 @@ fn summarize_results_for_stats(results: &[SearchItem]) -> (usize, usize, usize, 
         }
 
         match content_state {
-            Some(state) if state == "skipped:too_large" => suppressed_too_large += 1,
-            Some(state) if state == "skipped:binary" => suppressed_binary += 1,
-            Some(state) if state == "skipped:secret_like" => suppressed_secret_like += 1,
+            Some("skipped:too_large") => suppressed_too_large += 1,
+            Some("skipped:binary") => suppressed_binary += 1,
+            Some("skipped:secret_like") => suppressed_secret_like += 1,
             _ => {},
         }
     }
 
-    (
+    ResultCounts {
         whole_file_results,
         ranged_results,
         suppressed_too_large,
         suppressed_binary,
         suppressed_secret_like,
-    )
+    }
 }
 
 fn content_state_label(state: &crate::ContentState) -> String {
@@ -1101,7 +1192,7 @@ fn truncate_string(text: &str, max_bytes: usize) -> String {
     while !text.is_char_boundary(boundary) && boundary > 0 {
         boundary -= 1;
     }
-    text[..boundary].to_string()
+    text.get(..boundary).unwrap_or_default().to_string()
 }
 
 fn map_diagnostic(diagnostic: &SearchDiagnostic) -> ContractDiagnostic {
@@ -1236,6 +1327,8 @@ pub(crate) fn estimate_search_item_bytes(item: &SearchItem) -> usize {
     }
 }
 
+/// Describes the coordinate conventions used in match payloads.
+#[must_use]
 pub fn coordinate_semantics() -> MatchCoordinateSemantics {
     MatchCoordinateSemantics {
         line_numbers: "1-indexed lines".to_string(),
@@ -1313,19 +1406,21 @@ fn apply_execution_profile(request: &SearchRequest, options: &mut SearchOptions)
         Some(ExecutionProfile::Interactive) => {},
         Some(ExecutionProfile::Batch) => {
             options.error_mode = ErrorMode::FailFast;
-            options.execution_budget_ms.get_or_insert(60_000);
-            options.semantic_budget_ms.get_or_insert(5_000);
+            let _execution_budget = options.execution_budget_ms.get_or_insert(60_000);
+            let _semantic_budget = options.semantic_budget_ms.get_or_insert(5_000);
         },
         Some(ExecutionProfile::Agent) => {
             options.error_mode = ErrorMode::SkipErrors;
-            options.execution_budget_ms.get_or_insert(15_000);
-            options.semantic_budget_ms.get_or_insert(1_500);
-            options.max_semantic_matches_per_file.get_or_insert(25);
+            let _execution_budget = options.execution_budget_ms.get_or_insert(15_000);
+            let _semantic_budget = options.semantic_budget_ms.get_or_insert(1_500);
+            let _max_matches = options.max_semantic_matches_per_file.get_or_insert(25);
         },
         None => {},
     }
 }
 
+/// Returns the machine-readable catalog of predicates, categories, and aliases.
+#[must_use]
 pub fn predicate_catalog() -> PredicateCatalog {
     let mut predicates = vec![
         PredicateDescriptor {
@@ -1418,6 +1513,8 @@ fn backend_path_fingerprint(
     })
 }
 
+/// Returns the machine-readable language-by-predicate capability matrix.
+#[must_use]
 pub fn language_capability_matrix() -> LanguageCapabilityMatrix {
     LanguageCapabilityMatrix {
         schema_version: SCHEMA_VERSION.to_string(),
@@ -1495,6 +1592,8 @@ fn item_path(item: &SearchItem) -> &str {
     }
 }
 
+/// Builds a [`ContractError`] with remediation hints pointing at the runtime docs.
+#[must_use]
 pub fn contract_error(
     code: ErrorCode,
     message: impl Into<String>,
@@ -1514,6 +1613,8 @@ pub fn contract_error(
     }
 }
 
+/// Wraps `error` in a versioned [`ErrorEnvelope`] with `status`.
+#[must_use]
 pub fn error_envelope(error: ContractError, status: SearchStatus) -> ErrorEnvelope {
     ErrorEnvelope {
         schema_version: SCHEMA_VERSION.to_string(),
@@ -1522,6 +1623,13 @@ pub fn error_envelope(error: ContractError, status: SearchStatus) -> ErrorEnvelo
     }
 }
 
+/// Classifies an error message into a [`ContractError`] code by keyword heuristics:
+/// mentions of "query"/"predicate"/"syntax" → `QueryValidation`, "time budget" →
+/// `SearchBudgetExceeded`, "cancel" → `SearchCancelled`, else `SearchExecution`.
+///
+/// This is substring matching on the message text, so unrelated text containing those
+/// words (for example a path) can be misclassified.
+#[must_use]
 pub fn classify_error_message(message: &str) -> ContractError {
     let lower = message.to_ascii_lowercase();
     if lower.contains("query") || lower.contains("predicate") || lower.contains("syntax") {
@@ -1563,6 +1671,8 @@ pub fn classify_error_message(message: &str) -> ContractError {
     )
 }
 
+/// [`classify_error_message`] applied to the error's top-level message.
+#[must_use]
 pub fn classify_error(err: &anyhow::Error) -> ContractError {
     classify_error_message(&err.to_string())
 }

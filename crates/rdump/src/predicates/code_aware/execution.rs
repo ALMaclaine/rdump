@@ -1,3 +1,5 @@
+//! Running tree-sitter queries against a file and collecting matching ranges.
+
 use super::{CodeAwareSettings, SqlDialect, profiles};
 use crate::evaluator::{FileContext, MatchResult};
 use crate::parser::PredicateKey;
@@ -7,12 +9,27 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tree_sitter::{Query, QueryCursor, StreamingIterator, Tree};
 
+/// The profile and parsed tree a semantic predicate will run against.
 pub(super) struct ExecutionPlan {
-    pub profile_key: String,
-    pub profile: &'static profiles::LanguageProfile,
-    pub tree: Tree,
+    /// Key of the profile actually used (may differ from the selected one after SQL fallback).
+    pub(super) profile_key: String,
+    /// Profile whose queries are executed.
+    pub(super) profile: &'static profiles::LanguageProfile,
+    /// Syntax tree parsed with that profile's grammar.
+    pub(super) tree: Tree,
 }
 
+/// The predicate being evaluated: its key and user-supplied value.
+#[derive(Clone, Copy)]
+pub(super) struct CaptureTarget<'a> {
+    /// Predicate key, which selects the capture-matching rule.
+    pub(super) key: &'a PredicateKey,
+    /// Predicate value compared against captured text.
+    pub(super) value: &'a str,
+}
+
+/// Parse the file for `profile_key`, falling back to generic SQL when a dialect-specific
+/// SQL parse fails or reports syntax errors.
 pub(super) fn resolve_execution_plan(
     context: &mut FileContext,
     profile_key: String,
@@ -52,18 +69,22 @@ pub(super) fn resolve_execution_plan(
     }
 }
 
+/// Run `query` over `tree` and collect the `@match` captures accepted for `target`.
+///
+/// Stops early when the semantic time budget is exhausted; the per-file match limit is
+/// passed to tree-sitter, saturating at `u32::MAX`.
 pub(super) fn execute_captures(
     tree: &Tree,
     content: &Arc<str>,
     query: &Query,
-    key: &PredicateKey,
-    value: &str,
+    target: CaptureTarget<'_>,
     settings: &CodeAwareSettings,
 ) -> Result<MatchResult> {
+    let CaptureTarget { key, value } = target;
     let mut cursor = QueryCursor::new();
     if let Some(limit) = settings.max_semantic_matches_per_file {
-        let limit = limit.max(1).min(u32::MAX as usize) as u32;
-        cursor.set_match_limit(limit);
+        // tree-sitter takes a u32 limit; larger configured values saturate.
+        cursor.set_match_limit(u32::try_from(limit.max(1)).unwrap_or(u32::MAX));
     }
     let mut ranges = Vec::new();
     let source = content.as_bytes();
@@ -79,8 +100,10 @@ pub(super) fn execute_captures(
             break;
         }
         for capture in matched.captures {
-            let capture_name = &query.capture_names()[capture.index as usize];
-            if *capture_name != "match" {
+            let capture_name = usize::try_from(capture.index)
+                .ok()
+                .and_then(|index| query.capture_names().get(index));
+            if capture_name.is_none_or(|name| *name != "match") {
                 continue;
             }
 
@@ -219,7 +242,34 @@ fn is_capture_match(
             value == "." || match_text(captured_text, value, settings, false)
         },
         PredicateKey::Call => match_text(captured_text, value, settings, true),
-        _ => value == "." || match_text(captured_text, value, settings, false),
+        PredicateKey::Ext
+        | PredicateKey::Name
+        | PredicateKey::Path
+        | PredicateKey::PathExact
+        | PredicateKey::Contains
+        | PredicateKey::Matches
+        | PredicateKey::Size
+        | PredicateKey::Modified
+        | PredicateKey::In
+        | PredicateKey::Def
+        | PredicateKey::Func
+        | PredicateKey::Class
+        | PredicateKey::Struct
+        | PredicateKey::Enum
+        | PredicateKey::Interface
+        | PredicateKey::Trait
+        | PredicateKey::Type
+        | PredicateKey::Impl
+        | PredicateKey::Macro
+        | PredicateKey::Module
+        | PredicateKey::Object
+        | PredicateKey::Protocol
+        | PredicateKey::Component
+        | PredicateKey::Element
+        | PredicateKey::Prop
+        | PredicateKey::Other(_) => {
+            value == "." || match_text(captured_text, value, settings, false)
+        },
     }
 }
 

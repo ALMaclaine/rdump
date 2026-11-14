@@ -1,3 +1,19 @@
+//! MCP reference docs and guides stay in sync with the live predicate registry and resources.
+
+// Dependencies used by other targets of this package (unused_crate_dependencies is forbidden).
+use anyhow as _;
+use rdump_contracts as _;
+use schemars as _;
+use serde as _;
+use serde_json as _;
+use tempfile as _;
+use tokio as _;
+use turbomcp as _;
+use turbomcp_client as _;
+use turbomcp_protocol as _;
+use turbomcp_server as _;
+use turbomcp_transport as _;
+
 use rdump::predicates::{
     content_predicate_keys, metadata_predicate_keys, react_predicate_keys, semantic_predicate_keys,
 };

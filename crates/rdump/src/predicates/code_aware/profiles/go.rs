@@ -1,4 +1,6 @@
-use super::LanguageProfile;
+//! Tree-sitter language profile for `go` files.
+
+use super::{LanguageProfile, set_query};
 use crate::parser::PredicateKey;
 use std::collections::HashMap;
 
@@ -16,22 +18,36 @@ pub(super) fn create_go_profile() -> LanguageProfile {
     let interface_query =
         "(type_declaration (type_spec name: (type_identifier) @match type: (interface_type)))";
 
-    queries.insert(PredicateKey::Def, [type_query, func_query].join("\n"));
-    queries.insert(PredicateKey::Struct, struct_query.to_string());
-    queries.insert(PredicateKey::Interface, interface_query.to_string());
-    queries.insert(PredicateKey::Type, type_query.to_string());
+    set_query(
+        &mut queries,
+        PredicateKey::Def,
+        [type_query, func_query].join("\n"),
+    );
+    set_query(&mut queries, PredicateKey::Struct, struct_query.to_string());
+    set_query(
+        &mut queries,
+        PredicateKey::Interface,
+        interface_query.to_string(),
+    );
+    set_query(&mut queries, PredicateKey::Type, type_query.to_string());
 
     // --- Functions & Calls ---
-    queries.insert(PredicateKey::Func, func_query.to_string());
-    queries.insert(PredicateKey::Call, "(call_expression function: [ (identifier) @match (selector_expression field: (field_identifier) @match) ])".to_string());
+    set_query(&mut queries, PredicateKey::Func, func_query.to_string());
+    set_query(&mut queries, PredicateKey::Call, "(call_expression function: [ (identifier) @match (selector_expression field: (field_identifier) @match) ])".to_string());
 
     // --- Other ---
-    queries.insert(
+    set_query(
+        &mut queries,
         PredicateKey::Import,
         "(import_declaration) @match".to_string(),
     );
-    queries.insert(PredicateKey::Comment, "(comment) @match".to_string());
-    queries.insert(
+    set_query(
+        &mut queries,
+        PredicateKey::Comment,
+        "(comment) @match".to_string(),
+    );
+    set_query(
+        &mut queries,
         PredicateKey::Str,
         "[ (interpreted_string_literal) @match (raw_string_literal) @match ]".to_string(),
     );

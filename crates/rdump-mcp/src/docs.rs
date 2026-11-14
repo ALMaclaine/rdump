@@ -1,3 +1,6 @@
+//! Reference documentation served by the MCP `rql_reference`, `sdk_reference`,
+//! and `rdump://docs/*` resources.
+
 use crate::types::{
     ErrorMode, FieldDoc, FunctionDoc, Limits, OutputMode, RqlReference, SdkReference,
     SearchRequest, SearchResponse, TypeDoc,
@@ -7,6 +10,7 @@ use rdump::predicates::{
 };
 use rdump_contracts::{LimitValue, SearchStatus};
 
+/// Builds the structured RQL reference from the live predicate registry.
 pub fn build_rql_reference() -> RqlReference {
     let metadata_predicates = metadata_predicate_keys()
         .into_iter()
@@ -68,6 +72,7 @@ pub fn build_rql_reference() -> RqlReference {
     }
 }
 
+/// Builds the structured reference of the rdump SDK entry points and types.
 pub fn build_sdk_reference() -> SdkReference {
     let functions = vec![
         FunctionDoc {
@@ -499,6 +504,7 @@ pub fn build_sdk_reference() -> SdkReference {
     }
 }
 
+/// Renders [`build_rql_reference`] as plain text for the `rdump://docs/rql` resource.
 pub fn format_rql_reference_text() -> String {
     let reference = build_rql_reference();
     let mut lines = Vec::new();
@@ -539,6 +545,7 @@ pub fn format_rql_reference_text() -> String {
     lines.join("\n")
 }
 
+/// Renders [`build_sdk_reference`] as plain text for the `rdump://docs/sdk` resource.
 pub fn format_sdk_reference_text() -> String {
     let reference = build_sdk_reference();
     let mut lines = Vec::new();
@@ -574,6 +581,8 @@ pub fn format_sdk_reference_text() -> String {
     lines.join("\n")
 }
 
+/// Renders sample request, tool-call, progress, and response payloads for the
+/// `rdump://docs/schema-examples` resource.
 pub fn format_schema_examples_text() -> String {
     let request = SearchRequest {
         query: "ext:rs & func:main".to_string(),
@@ -640,11 +649,18 @@ pub fn format_schema_examples_text() -> String {
 
     format!(
         "Sample SearchRequest:\n{}\n\nSample MCP tools/call:\n{}\n\nSample progress notification:\n{}\n\nSample SearchResponse:\n{}",
-        serde_json::to_string_pretty(&request).expect("request example should serialize"),
-        serde_json::to_string_pretty(&tool_call).expect("tool call example should serialize"),
-        serde_json::to_string_pretty(&progress).expect("progress example should serialize"),
-        serde_json::to_string_pretty(&response).expect("response example should serialize"),
+        pretty_example(&request),
+        pretty_example(&tool_call),
+        pretty_example(&progress),
+        pretty_example(&response),
     )
+}
+
+/// Pretty-prints an example payload; a serialization failure is rendered
+/// inline rather than panicking the resource handler.
+fn pretty_example<T: serde::Serialize>(value: &T) -> String {
+    serde_json::to_string_pretty(value)
+        .unwrap_or_else(|err| format!("<example failed to serialize: {err}>"))
 }
 
 #[cfg(test)]

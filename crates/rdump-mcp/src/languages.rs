@@ -1,9 +1,12 @@
+//! Language capability lookups for the `list_languages` and `describe_language` tools.
+
 use crate::types::{LanguageInfo, LanguagePredicates};
 use rdump::predicates::code_aware::profiles::{
     CanonicalLanguageProfile, find_canonical_language_profile, list_canonical_language_profiles,
 };
 use turbomcp::prelude::{McpError, McpResult};
 
+/// Lists every supported language with its extensions, aliases, and predicates.
 pub fn list_languages() -> Vec<LanguageInfo> {
     list_canonical_language_profiles()
         .into_iter()
@@ -11,6 +14,10 @@ pub fn list_languages() -> Vec<LanguageInfo> {
         .collect()
 }
 
+/// Describes one language looked up by name, alias, or extension.
+///
+/// # Errors
+/// Returns `invalid_params` when no language profile matches `language`.
 pub fn describe_language(language: &str) -> McpResult<LanguageInfo> {
     let profile = find_canonical_language_profile(language)
         .ok_or_else(|| McpError::invalid_params(format!("Language '{language}' not supported.")))?;
@@ -18,6 +25,7 @@ pub fn describe_language(language: &str) -> McpResult<LanguageInfo> {
     Ok(language_info_from_profile(profile))
 }
 
+/// Renders a language list as text, showing at most the first 20 entries.
 pub fn format_language_list_text(languages: &[LanguageInfo]) -> String {
     let mut lines = Vec::new();
     lines.push(format!("Supported languages: {}", languages.len()));
@@ -43,6 +51,7 @@ pub fn format_language_list_text(languages: &[LanguageInfo]) -> String {
     lines.join("\n")
 }
 
+/// Renders one language description as text.
 pub fn format_language_text(info: &LanguageInfo) -> String {
     let mut lines = Vec::new();
     lines.push(format!("Id: {}", info.id));
@@ -126,7 +135,7 @@ mod tests {
     fn list_languages_returns_entries() {
         let languages = list_languages();
         assert!(!languages.is_empty());
-        let first = &languages[0];
+        let first = languages.first().expect("at least one language");
         assert!(!first.name.is_empty());
     }
 
@@ -149,7 +158,11 @@ mod tests {
         let languages = list_languages();
         let text = format_language_list_text(&languages);
         assert!(!text.is_empty());
-        assert!(text.contains(&languages[0].name));
+        let first = languages.first().expect("at least one language");
+        assert!(
+            text.contains(&first.name),
+            "list text should name the first language"
+        );
     }
 
     #[test]

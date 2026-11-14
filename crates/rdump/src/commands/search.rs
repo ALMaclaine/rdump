@@ -1,17 +1,32 @@
 use crate::{ColorChoice, SearchArgs, SearchOptions, SearchReport, SearchRuntime, SearchStats};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use rdump_contracts::{ErrorMode, LimitValue, Limits, OutputMode, SearchRequest};
-use std::fs::File;
-use std::io::{self, IsTerminal, Write};
-use std::path::PathBuf;
+use std::fs::{self, File};
+use std::io::{self, BufWriter, IsTerminal, Write};
+use std::path::{Path, PathBuf};
 use tree_sitter::Range;
 
-use crate::formatter;
+use crate::formatter::{self, report_stderr_note};
+
+/// A legacy `(display path, matched ranges)` pair returned by [`perform_search`].
+type LegacyMatch = (PathBuf, Vec<Range>);
 
 /// The main entry point for the `search` command.
+///
+/// Output goes to stdout, or to `--output PATH`. A regular-file destination is
+/// published atomically by name: results are written to `PATH.partial`, flushed,
+/// and renamed over `PATH` only after rendering succeeds, so a failed run leaves
+/// the incomplete `.partial` file and preserves any previous complete `PATH`
+/// (Rust-OE CLI-4). Non-regular destinations (FIFOs, devices) are written directly.
+///
+/// # Errors
+/// Returns an error for an invalid query or request, a search failure, or a failed
+/// write, flush, or rename of the output (Rust-OE CLI-1).
 pub fn run_search(mut args: SearchArgs) -> Result<()> {
     if args.no_headers && args.find {
-        eprintln!("Warning: --no-headers has no effect with --find.");
+        report_stderr_note(format_args!(
+            "Warning: --no-headers has no effect with --find."
+        ));
     }
     if args.no_headers {
         args.format = crate::Format::Cat;
@@ -20,14 +35,10 @@ pub fn run_search(mut args: SearchArgs) -> Result<()> {
         args.format = crate::Format::Find;
     }
     if matches!(args.format, crate::Format::Paths | crate::Format::Find) && args.no_headers {
-        eprintln!(
+        report_stderr_note(format_args!(
             "Warning: --no-headers only affects content-oriented formats and is ignored here."
-        );
+        ));
     }
-
-    let request = search_request_from_args(&args);
-    let options = crate::request::search_options_from_request(&request);
-    let query = args.query.as_deref().unwrap_or("");
 
     let use_color = if args.output.is_some() {
         args.color == ColorChoice::Always
@@ -39,20 +50,32 @@ pub fn run_search(mut args: SearchArgs) -> Result<()> {
         }
     };
 
-    let mut writer: Box<dyn Write> = if let Some(output_path) = &args.output {
-        Box::new(File::create(output_path)?)
-    } else {
-        Box::new(io::stdout())
-    };
+    match args.output.clone() {
+        Some(output_path) => write_to_file(&output_path, |writer| {
+            render_search(&args, use_color, writer)
+        }),
+        None => {
+            let mut stdout = io::stdout();
+            render_search(&args, use_color, &mut stdout)?;
+            stdout.flush().context("failed to flush stdout")
+        },
+    }
+}
+
+/// Runs the search described by `args` and renders it to `writer`.
+fn render_search(args: &SearchArgs, use_color: bool, mut writer: &mut dyn Write) -> Result<()> {
+    let request = search_request_from_args(args);
+    let options = crate::request::search_options_from_request(&request);
+    let query = args.query.as_deref().unwrap_or("");
 
     if matches!(args.format, crate::Format::Json) {
-        let mut request = search_request_from_args(&args);
-        request.output = Some(if args.find {
+        let mut json_request = request;
+        json_request.output = Some(if args.find {
             OutputMode::Paths
         } else {
             OutputMode::Full
         });
-        let response = crate::request::execute_search_request(&request)?;
+        let response = crate::request::execute_search_request(&json_request)?;
         serde_json::to_writer_pretty(&mut writer, &response)?;
         writer.write_all(b"\n")?;
         return Ok(());
@@ -71,7 +94,7 @@ pub fn run_search(mut args: SearchArgs) -> Result<()> {
         },
         crate::Format::Summary => {
             let report =
-                apply_cli_output_preferences(crate::search_with_stats(query, options)?, &args);
+                apply_cli_output_preferences(crate::search_with_stats(query, options)?, args);
             for result in &report.results {
                 let single = SearchReport {
                     results: vec![result.clone()],
@@ -92,9 +115,15 @@ pub fn run_search(mut args: SearchArgs) -> Result<()> {
             }
             maybe_log_diagnostics(&report.diagnostics);
         },
-        _ => {
+        crate::Format::Json
+        | crate::Format::Cat
+        | crate::Format::Markdown
+        | crate::Format::Hunks
+        | crate::Format::Diagnostics
+        | crate::Format::Matches
+        | crate::Format::Snippets => {
             let report =
-                apply_cli_output_preferences(crate::search_with_stats(query, options)?, &args);
+                apply_cli_output_preferences(crate::search_with_stats(query, options)?, args);
             formatter::print_report_output(
                 &mut writer,
                 &report,
@@ -111,6 +140,52 @@ pub fn run_search(mut args: SearchArgs) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// Publishes `render`'s output at `destination` (Rust-OE CLI-4).
+///
+/// Regular-file (or absent) destinations are written to a sibling `.partial` file,
+/// flushed, and renamed into place only on success; on failure the `.partial` file
+/// is left as the unmistakably incomplete artifact and an existing `destination`
+/// is untouched. Same-filesystem rename is a naming step, not a durability
+/// guarantee. Existing non-regular destinations (FIFOs, character devices such as
+/// `/dev/stdout`) cannot be renamed over and are written directly.
+fn write_to_file(
+    destination: &Path,
+    render: impl FnOnce(&mut dyn Write) -> Result<()>,
+) -> Result<()> {
+    let direct = fs::metadata(destination).is_ok_and(|metadata| !metadata.is_file());
+    if direct {
+        let file = File::create(destination)
+            .with_context(|| format!("failed to open output {}", destination.display()))?;
+        let mut writer = BufWriter::new(file);
+        render(&mut writer)?;
+        return writer
+            .flush()
+            .with_context(|| format!("failed to write output {}", destination.display()));
+    }
+
+    let mut partial_name = destination.as_os_str().to_os_string();
+    partial_name.push(".partial");
+    let partial = PathBuf::from(partial_name);
+    let file = File::create(&partial)
+        .with_context(|| format!("failed to create partial output {}", partial.display()))?;
+    let mut writer = BufWriter::new(file);
+    // A render failure leaves the `.partial` file in place as the incomplete marker;
+    // the error is returned unchanged so `main` classifies it as before.
+    render(&mut writer)?;
+    let flushed_file = writer
+        .into_inner()
+        .map_err(io::IntoInnerError::into_error)
+        .with_context(|| format!("failed to write partial output {}", partial.display()))?;
+    drop(flushed_file);
+    fs::rename(&partial, destination).with_context(|| {
+        format!(
+            "failed to publish {} as {}",
+            partial.display(),
+            destination.display()
+        )
+    })
 }
 
 fn apply_cli_output_preferences(mut report: SearchReport, args: &SearchArgs) -> SearchReport {
@@ -154,20 +229,20 @@ fn maybe_log_diagnostics(diagnostics: &[crate::SearchDiagnostic]) {
 
     for diagnostic in diagnostics {
         if let Some(path) = &diagnostic.path {
-            eprintln!(
+            report_stderr_note(format_args!(
                 "[{}:{}] {} ({})",
                 format!("{:?}", diagnostic.level).to_lowercase(),
                 format!("{:?}", diagnostic.kind).to_lowercase(),
                 diagnostic.message,
                 path.display()
-            );
+            ));
         } else {
-            eprintln!(
+            report_stderr_note(format_args!(
                 "[{}:{}] {}",
                 format!("{:?}", diagnostic.level).to_lowercase(),
                 format!("{:?}", diagnostic.kind).to_lowercase(),
                 diagnostic.message
-            );
+            ));
         }
     }
 }
@@ -182,15 +257,15 @@ fn maybe_log_contract_diagnostics(diagnostics: &[rdump_contracts::SearchDiagnost
 
     for diagnostic in diagnostics {
         if let Some(path) = &diagnostic.path {
-            eprintln!(
+            report_stderr_note(format_args!(
                 "[{}:{}] {} ({})",
                 diagnostic.level, diagnostic.kind, diagnostic.message, path
-            );
+            ));
         } else {
-            eprintln!(
+            report_stderr_note(format_args!(
                 "[{}:{}] {}",
                 diagnostic.level, diagnostic.kind, diagnostic.message
-            );
+            ));
         }
     }
 }
@@ -209,7 +284,7 @@ pub(crate) fn perform_search_internal(
 #[deprecated(
     note = "legacy CLI-compat export; prefer request::execute_search_request or search/search_iter"
 )]
-pub fn perform_search(args: &SearchArgs) -> Result<Vec<(PathBuf, Vec<Range>)>> {
+pub fn perform_search(args: &SearchArgs) -> Result<Vec<LegacyMatch>> {
     let options = crate::request::search_options_from_request(&search_request_from_args(args));
 
     Ok(
@@ -221,6 +296,9 @@ pub fn perform_search(args: &SearchArgs) -> Result<Vec<(PathBuf, Vec<Range>)>> {
     )
 }
 
+/// Translates parsed `rdump search` arguments into a contract [`SearchRequest`].
+///
+/// CLI searches are unbounded: every [`Limits`] field is [`LimitValue::Unlimited`].
 pub fn search_request_from_args(args: &SearchArgs) -> SearchRequest {
     let output = if args.find || matches!(args.format, crate::Format::Paths | crate::Format::Find) {
         Some(OutputMode::Paths)

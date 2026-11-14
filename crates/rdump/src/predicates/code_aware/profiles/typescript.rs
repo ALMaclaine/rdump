@@ -1,4 +1,6 @@
-use super::LanguageProfile;
+//! Tree-sitter language profile for `typescript` files.
+
+use super::{LanguageProfile, set_query};
 use crate::parser::PredicateKey;
 use std::collections::HashMap;
 
@@ -13,25 +15,36 @@ pub(super) fn create_typescript_profile() -> LanguageProfile {
     let enum_query = "(enum_declaration name: (identifier) @match)";
 
     let def_query = [class_query, interface_query, type_query, enum_query].join("\n");
-    queries.insert(PredicateKey::Def, def_query);
+    set_query(&mut queries, PredicateKey::Def, def_query);
 
-    queries.insert(PredicateKey::Class, class_query.to_string());
-    queries.insert(PredicateKey::Interface, interface_query.to_string());
-    queries.insert(PredicateKey::Type, type_query.to_string());
-    queries.insert(PredicateKey::Enum, enum_query.to_string());
+    set_query(&mut queries, PredicateKey::Class, class_query.to_string());
+    set_query(
+        &mut queries,
+        PredicateKey::Interface,
+        interface_query.to_string(),
+    );
+    set_query(&mut queries, PredicateKey::Type, type_query.to_string());
+    set_query(&mut queries, PredicateKey::Enum, enum_query.to_string());
 
-    queries.insert(PredicateKey::Func, "[ (function_declaration name: (identifier) @match) (method_definition name: (property_identifier) @match) ]".to_string());
-    queries.insert(
+    set_query(&mut queries, PredicateKey::Func, "[ (function_declaration name: (identifier) @match) (method_definition name: (property_identifier) @match) ]".to_string());
+    set_query(
+        &mut queries,
         PredicateKey::Import,
         "(import_statement) @match".to_string(),
     );
-    queries.insert(
+    set_query(
+        &mut queries,
        PredicateKey::Call,
        "[ (call_expression function: [ (identifier) @match (member_expression property: (property_identifier) @match) ]) (new_expression constructor: [ (identifier) @match (type_identifier) @match ]) ]".to_string()
    );
 
-    queries.insert(PredicateKey::Comment, "(comment) @match".to_string());
-    queries.insert(
+    set_query(
+        &mut queries,
+        PredicateKey::Comment,
+        "(comment) @match".to_string(),
+    );
+    set_query(
+        &mut queries,
         PredicateKey::Str,
         "[(string) @match (template_string) @match]".to_string(),
     );
@@ -63,8 +76,12 @@ pub(super) fn create_typescript_profile() -> LanguageProfile {
 ]
 (#match? @match "^use[A-Z]")
 "#;
-    queries.insert(PredicateKey::Hook, hook_query.to_string());
-    queries.insert(PredicateKey::CustomHook, custom_hook_query.to_string());
+    set_query(&mut queries, PredicateKey::Hook, hook_query.to_string());
+    set_query(
+        &mut queries,
+        PredicateKey::CustomHook,
+        custom_hook_query.to_string(),
+    );
 
     LanguageProfile {
         name: "TypeScript",

@@ -21,7 +21,6 @@ rdump-contracts = { version = "0.1.1", path = "../rdump-contracts" }
 clap = { version = "4.5.60", features = ["derive"], optional = true }
 anyhow = "1.0.102"
 ignore = "0.4.25"
-rayon = "1.11.0"
 regex = "1.12.3"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.149"
@@ -64,6 +63,7 @@ tokio-stream = { version = "0.1.18", optional = true }
 futures = { version = "0.3.32", optional = true }
 
 [dev-dependencies]
+rayon = "1.11.0"
 assert_cmd = "2.2.0"
 predicates = "3.1.4"
 tree-sitter-rust = "0.24.0"
@@ -71,6 +71,14 @@ filetime = "0.2"
 tempfile = "3.27"
 tokio = { version = "1.50.0", features = ["full"] }
 futures = "0.3.32"
+
+[[test]]
+name = "async_api"
+required-features = ["async"]
+
+[[test]]
+name = "api_exports"
+required-features = ["cli"]
 
 [[example]]
 name = "async_search"

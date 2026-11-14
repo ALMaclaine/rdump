@@ -1,14 +1,21 @@
+//! Choosing the language profile (including SQL dialect) for a file.
+
 use super::{CodeAwareSettings, SqlDialect, profiles};
 use crate::evaluator::FileContext;
 use anyhow::Result;
 use regex::Regex;
 use std::sync::LazyLock;
 
+/// A selected language profile and the key it was registered under.
+pub(super) type SelectedProfile = (String, &'static profiles::LanguageProfile);
+
+/// Pick the language profile for a file: explicit override, SQL dialect detection,
+/// extension, then shebang for extensionless files.
 pub(super) fn select_language_profile(
     settings: &CodeAwareSettings,
     extension: &str,
     context: &mut FileContext,
-) -> Result<Option<(String, &'static profiles::LanguageProfile)>> {
+) -> Result<Option<SelectedProfile>> {
     if let Some(override_key) = settings.language_override.as_deref() {
         let override_key = override_key.to_ascii_lowercase();
         if let Some(profile) = profiles::get_profile(&override_key) {
@@ -61,15 +68,15 @@ pub(super) fn select_language_profile(
     }
 
     if key.is_empty() {
-        if let Some(key) = detect_shebang_profile(context)? {
-            if let Some(profile) = profiles::get_profile(&key) {
-                emit_language_debug(
-                    settings,
-                    context,
-                    format!("Selected semantic profile `{key}` from shebang detection."),
-                );
-                return Ok(Some((key, profile)));
-            }
+        if let Some(shebang_key) = detect_shebang_profile(context)?
+            && let Some(profile) = profiles::get_profile(&shebang_key)
+        {
+            emit_language_debug(
+                settings,
+                context,
+                format!("Selected semantic profile `{shebang_key}` from shebang detection."),
+            );
+            return Ok(Some((shebang_key, profile)));
         }
         emit_language_debug(
             settings,
@@ -194,9 +201,21 @@ fn emit_sql_trace(settings: &CodeAwareSettings, context: &mut FileContext, messa
     }
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "literal pattern; compiled by the SQL dialect detection tests"
+)]
 static MYSQL_DELIMITER_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("(?i)delimiter\\s+//").unwrap());
+#[expect(
+    clippy::unwrap_used,
+    reason = "literal pattern; compiled by the SQL dialect detection tests"
+)]
 static SQLITE_BEGIN_ATOMIC_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("(?i)begin\\s+atomic").unwrap());
+#[expect(
+    clippy::unwrap_used,
+    reason = "literal pattern; compiled by the SQL dialect detection tests"
+)]
 static POSTGRES_RETURNS_TABLE_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("(?i)returns\\s+table").unwrap());

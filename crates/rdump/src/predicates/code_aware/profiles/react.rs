@@ -1,4 +1,6 @@
-use super::LanguageProfile;
+//! Tree-sitter language profile for `react` files.
+
+use super::{LanguageProfile, set_query};
 use crate::parser::PredicateKey;
 use std::collections::HashMap;
 
@@ -50,8 +52,16 @@ pub(super) fn create_react_profile() -> LanguageProfile {
             (jsx_self_closing_element name: (_) @match)
         ]
     ";
-    queries.insert(PredicateKey::Component, component_query.to_string());
-    queries.insert(PredicateKey::Element, element_query.to_string());
+    set_query(
+        &mut queries,
+        PredicateKey::Component,
+        component_query.to_string(),
+    );
+    set_query(
+        &mut queries,
+        PredicateKey::Element,
+        element_query.to_string(),
+    );
 
     // --- Hook Queries ---
     let hook_query = "
@@ -82,20 +92,30 @@ pub(super) fn create_react_profile() -> LanguageProfile {
     (#match? @match "^use[A-Z]"))
 ]
 "#;
-    queries.insert(PredicateKey::Hook, hook_query.to_string());
-    queries.insert(PredicateKey::CustomHook, custom_hook_query.to_string());
+    set_query(&mut queries, PredicateKey::Hook, hook_query.to_string());
+    set_query(
+        &mut queries,
+        PredicateKey::CustomHook,
+        custom_hook_query.to_string(),
+    );
 
     // --- Prop Query ---
     let prop_query = "(jsx_attribute (property_identifier) @match)";
-    queries.insert(PredicateKey::Prop, prop_query.to_string());
+    set_query(&mut queries, PredicateKey::Prop, prop_query.to_string());
 
     // --- Generic Queries (reusing from TS) ---
-    queries.insert(
+    set_query(
+        &mut queries,
         PredicateKey::Import,
         "(import_statement) @match".to_string(),
     );
-    queries.insert(PredicateKey::Comment, "(comment) @match".to_string());
-    queries.insert(
+    set_query(
+        &mut queries,
+        PredicateKey::Comment,
+        "(comment) @match".to_string(),
+    );
+    set_query(
+        &mut queries,
         PredicateKey::Str,
         "[(string) @match (template_string) @match]".to_string(),
     );

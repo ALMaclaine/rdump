@@ -1,4 +1,6 @@
-use super::LanguageProfile;
+//! Tree-sitter language profile for `sql` files.
+
+use super::{LanguageProfile, set_query};
 use crate::parser::PredicateKey;
 use crate::predicates::code_aware::SqlDialect;
 use std::collections::HashMap;
@@ -11,23 +13,34 @@ fn base_sql_queries() -> HashMap<PredicateKey, String> {
     let mat_view_query = "(create_materialized_view (object_reference name: (identifier) @match))";
     let function_query = "(create_function (object_reference name: (identifier) @match))";
 
-    queries.insert(
+    set_query(
+        &mut queries,
         PredicateKey::Def,
         [table_query, view_query, mat_view_query, function_query].join("\n"),
     );
-    queries.insert(PredicateKey::Func, function_query.to_string());
+    set_query(&mut queries, PredicateKey::Func, function_query.to_string());
 
-    queries.insert(
+    set_query(
+        &mut queries,
         PredicateKey::Import,
         "(object_reference name: (identifier) @match)".to_string(),
     );
 
-    queries.insert(
+    set_query(
+        &mut queries,
         PredicateKey::Call,
         "(invocation (object_reference name: (identifier) @match))".to_string(),
     );
-    queries.insert(PredicateKey::Comment, "(comment) @match".to_string());
-    queries.insert(PredicateKey::Str, "(literal) @match".to_string());
+    set_query(
+        &mut queries,
+        PredicateKey::Comment,
+        "(comment) @match".to_string(),
+    );
+    set_query(
+        &mut queries,
+        PredicateKey::Str,
+        "(literal) @match".to_string(),
+    );
 
     queries
 }

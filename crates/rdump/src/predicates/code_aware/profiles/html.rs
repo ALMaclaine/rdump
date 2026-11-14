@@ -1,4 +1,6 @@
-use super::LanguageProfile;
+//! Tree-sitter language profile for `html` files.
+
+use super::{LanguageProfile, set_query};
 use crate::parser::PredicateKey;
 use std::collections::HashMap;
 
@@ -9,7 +11,7 @@ pub(super) fn create_html_profile() -> LanguageProfile {
 
     // --- Elements as definitions ---
     let element_query = "(start_tag (tag_name) @match)";
-    queries.insert(PredicateKey::Def, element_query.to_string());
+    set_query(&mut queries, PredicateKey::Def, element_query.to_string());
 
     // Import-like tags (scripts/stylesheets)
     let import_query = "
@@ -17,14 +19,18 @@ pub(super) fn create_html_profile() -> LanguageProfile {
       (start_tag (tag_name) @match (#match? @match \"^(script|link)$\"))
     ]
     ";
-    queries.insert(PredicateKey::Import, import_query.to_string());
+    set_query(&mut queries, PredicateKey::Import, import_query.to_string());
 
     // Calls: not applicable; leave empty so predicate returns false
-    queries.insert(PredicateKey::Call, "".to_string());
+    set_query(&mut queries, PredicateKey::Call, "".to_string());
 
     // Comments / Strings
-    queries.insert(PredicateKey::Comment, "(comment) @match".to_string());
-    queries.insert(PredicateKey::Str, "(text) @match".to_string());
+    set_query(
+        &mut queries,
+        PredicateKey::Comment,
+        "(comment) @match".to_string(),
+    );
+    set_query(&mut queries, PredicateKey::Str, "(text) @match".to_string());
 
     LanguageProfile {
         name: "HTML",

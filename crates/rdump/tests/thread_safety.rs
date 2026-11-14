@@ -1,3 +1,8 @@
+//! Compile-time and runtime checks that public rdump types are `Send`/`Sync` and usable concurrently.
+
+#[path = "support/linked_deps.rs"]
+mod linked_deps;
+
 use rayon::prelude::*;
 use rdump::{
     Match, SearchOptions, SearchResult, SearchResultIterator, SearchResultMetadata, search,
@@ -74,7 +79,11 @@ fn search_result_moves_between_threads() {
 
     let handle = thread::spawn(move || {
         assert_eq!(result.matches.len(), 1);
-        assert_eq!(result.matches[0].start_line, 1);
+        assert_eq!(
+            result.matches.first().map(|first| first.start_line),
+            Some(1),
+            "the only match starts on line 1"
+        );
         result
     });
 

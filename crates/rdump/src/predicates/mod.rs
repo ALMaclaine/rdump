@@ -1,3 +1,5 @@
+//! Predicate evaluators and the registries that map [`PredicateKey`]s to them.
+
 pub mod code_aware;
 pub mod contains;
 pub mod ext;
@@ -26,9 +28,23 @@ use regex::RegexBuilder;
 use std::collections::HashMap;
 
 use self::code_aware::{CodeAwareEvaluator, CodeAwareSettings};
-// The core trait that all predicate evaluators must implement.
+
+/// Maps each predicate key to the evaluator that handles it.
+///
+/// Keys absent from a registry evaluate as matches, which lets the metadata-only
+/// prefilter pass defer content and semantic predicates to the full pass.
+pub type PredicateRegistry = HashMap<PredicateKey, Box<dyn PredicateEvaluator + Send + Sync>>;
+
+/// The core trait that all predicate evaluators implement.
 pub trait PredicateEvaluator {
-    // The key is now passed to allow one evaluator to handle multiple predicate types.
+    /// Evaluate the predicate `key:value` against one file.
+    ///
+    /// The key is passed so one evaluator can serve several predicate kinds.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the value is invalid for the predicate or the file's
+    /// metadata/content cannot be read.
     fn evaluate(
         &self,
         context: &mut FileContext,
@@ -37,6 +53,7 @@ pub trait PredicateEvaluator {
     ) -> Result<MatchResult>;
 }
 
+/// Predicates answered from path and filesystem metadata alone.
 pub fn metadata_predicate_keys() -> Vec<PredicateKey> {
     vec![
         PredicateKey::Ext,
@@ -49,10 +66,12 @@ pub fn metadata_predicate_keys() -> Vec<PredicateKey> {
     ]
 }
 
+/// Predicates that read file content as text.
 pub fn content_predicate_keys() -> Vec<PredicateKey> {
     vec![PredicateKey::Contains, PredicateKey::Matches]
 }
 
+/// Language-aware predicates evaluated with tree-sitter queries.
 pub fn semantic_predicate_keys() -> Vec<PredicateKey> {
     vec![
         PredicateKey::Def,
@@ -75,6 +94,7 @@ pub fn semantic_predicate_keys() -> Vec<PredicateKey> {
     ]
 }
 
+/// React/JSX-specific semantic predicates.
 pub fn react_predicate_keys() -> Vec<PredicateKey> {
     vec![
         PredicateKey::Component,
@@ -85,13 +105,21 @@ pub fn react_predicate_keys() -> Vec<PredicateKey> {
     ]
 }
 
+/// Check that `value` is well-formed for `key` before any file is evaluated.
+///
+/// Validates globs (`name:`, glob-shaped `path:`/`in:`), regexes (`matches:`, compiled
+/// with a 10 MiB size limit), and size/time comparisons. Other keys accept any value.
+///
+/// # Errors
+///
+/// Returns the parse error for an invalid glob, regex, size, or time value.
 pub fn validate_predicate_value(key: &PredicateKey, value: &str) -> Result<()> {
     match key {
         PredicateKey::Name => {
             if value.is_empty() {
                 anyhow::bail!("Invalid glob pattern: cannot be empty.");
             }
-            Pattern::new(value)?;
+            let _pattern = Pattern::new(value)?;
             Ok(())
         },
         PredicateKey::Path | PredicateKey::In => {
@@ -100,88 +128,150 @@ pub fn validate_predicate_value(key: &PredicateKey, value: &str) -> Result<()> {
                 || value.contains('[')
                 || value.contains('{')
             {
-                Glob::new(value)?;
+                let _glob = Glob::new(value)?;
             }
             Ok(())
         },
         PredicateKey::Matches => {
-            RegexBuilder::new(value)
+            let _regex = RegexBuilder::new(value)
                 .size_limit(10 * 1024 * 1024)
                 .build()?;
             Ok(())
         },
         PredicateKey::Size => {
-            helpers::parse_and_compare_size(0, value)?;
+            let _matches = helpers::parse_and_compare_size(0, value)?;
             Ok(())
         },
         PredicateKey::Modified => {
-            helpers::parse_and_compare_time(std::time::SystemTime::now(), value)?;
+            let _matches = helpers::parse_and_compare_time(std::time::SystemTime::now(), value)?;
             Ok(())
         },
-        _ => Ok(()),
+        PredicateKey::Ext
+        | PredicateKey::PathExact
+        | PredicateKey::Contains
+        | PredicateKey::Def
+        | PredicateKey::Func
+        | PredicateKey::Import
+        | PredicateKey::Class
+        | PredicateKey::Struct
+        | PredicateKey::Enum
+        | PredicateKey::Interface
+        | PredicateKey::Trait
+        | PredicateKey::Type
+        | PredicateKey::Impl
+        | PredicateKey::Macro
+        | PredicateKey::Module
+        | PredicateKey::Object
+        | PredicateKey::Protocol
+        | PredicateKey::Comment
+        | PredicateKey::Str
+        | PredicateKey::Call
+        | PredicateKey::Component
+        | PredicateKey::Element
+        | PredicateKey::Hook
+        | PredicateKey::CustomHook
+        | PredicateKey::Prop
+        | PredicateKey::Other(_) => Ok(()),
     }
+}
+
+/// Insert `evaluator` for `key`; registries are built once, so a replaced entry is a bug.
+fn register(
+    registry: &mut PredicateRegistry,
+    key: PredicateKey,
+    evaluator: Box<dyn PredicateEvaluator + Send + Sync>,
+) {
+    let previous = registry.insert(key, evaluator);
+    debug_assert!(previous.is_none(), "predicate key registered twice");
 }
 
 /// Creates a predicate registry with only the fast, metadata-based predicates.
 /// This is used for the pre-filtering pass.
-pub fn create_metadata_predicate_registry()
--> HashMap<PredicateKey, Box<dyn PredicateEvaluator + Send + Sync>> {
-    let mut registry: HashMap<PredicateKey, Box<dyn PredicateEvaluator + Send + Sync>> =
-        HashMap::new();
+pub fn create_metadata_predicate_registry() -> PredicateRegistry {
+    let mut registry: PredicateRegistry = HashMap::new();
 
-    registry.insert(PredicateKey::Ext, Box::new(ExtEvaluator));
-    registry.insert(PredicateKey::Name, Box::new(NameEvaluator));
-    registry.insert(PredicateKey::Path, Box::new(PathEvaluator));
-    registry.insert(PredicateKey::PathExact, Box::new(PathEvaluator));
-    registry.insert(PredicateKey::In, Box::new(InPathEvaluator));
-    registry.insert(PredicateKey::Size, Box::new(SizeEvaluator));
-    registry.insert(PredicateKey::Modified, Box::new(ModifiedEvaluator));
+    register(&mut registry, PredicateKey::Ext, Box::new(ExtEvaluator));
+    register(&mut registry, PredicateKey::Name, Box::new(NameEvaluator));
+    register(&mut registry, PredicateKey::Path, Box::new(PathEvaluator));
+    register(
+        &mut registry,
+        PredicateKey::PathExact,
+        Box::new(PathEvaluator),
+    );
+    register(&mut registry, PredicateKey::In, Box::new(InPathEvaluator));
+    register(&mut registry, PredicateKey::Size, Box::new(SizeEvaluator));
+    register(
+        &mut registry,
+        PredicateKey::Modified,
+        Box::new(ModifiedEvaluator),
+    );
 
     registry
 }
 
 /// Creates and populates the complete predicate registry.
-pub fn create_predicate_registry()
--> HashMap<PredicateKey, Box<dyn PredicateEvaluator + Send + Sync>> {
+pub fn create_predicate_registry() -> PredicateRegistry {
     create_predicate_registry_with_settings(CodeAwareSettings::default())
 }
 
 /// Creates and populates the complete predicate registry with custom settings.
-pub fn create_predicate_registry_with_settings(
-    settings: CodeAwareSettings,
-) -> HashMap<PredicateKey, Box<dyn PredicateEvaluator + Send + Sync>> {
+pub fn create_predicate_registry_with_settings(settings: CodeAwareSettings) -> PredicateRegistry {
     // Start with the metadata predicates
     let mut registry = create_metadata_predicate_registry();
 
     // Add content-based predicates
-    registry.insert(PredicateKey::Contains, Box::new(ContainsEvaluator));
-    registry.insert(PredicateKey::Matches, Box::new(MatchesEvaluator));
+    register(
+        &mut registry,
+        PredicateKey::Contains,
+        Box::new(ContainsEvaluator),
+    );
+    register(
+        &mut registry,
+        PredicateKey::Matches,
+        Box::new(MatchesEvaluator),
+    );
 
     // Register the single CodeAwareEvaluator for all semantic predicate keys.
     let code_evaluator = Box::new(CodeAwareEvaluator::new(settings));
-    registry.insert(PredicateKey::Def, code_evaluator.clone());
-    registry.insert(PredicateKey::Func, code_evaluator.clone());
-    registry.insert(PredicateKey::Import, code_evaluator.clone());
-    registry.insert(PredicateKey::Class, code_evaluator.clone());
-    registry.insert(PredicateKey::Struct, code_evaluator.clone());
-    registry.insert(PredicateKey::Enum, code_evaluator.clone());
-    registry.insert(PredicateKey::Interface, code_evaluator.clone());
-    registry.insert(PredicateKey::Trait, code_evaluator.clone());
-    registry.insert(PredicateKey::Type, code_evaluator.clone());
-    registry.insert(PredicateKey::Impl, code_evaluator.clone());
-    registry.insert(PredicateKey::Macro, code_evaluator.clone());
-    registry.insert(PredicateKey::Module, code_evaluator.clone());
-    registry.insert(PredicateKey::Object, code_evaluator.clone());
-    registry.insert(PredicateKey::Protocol, code_evaluator.clone());
-    registry.insert(PredicateKey::Comment, code_evaluator.clone());
-    registry.insert(PredicateKey::Str, code_evaluator.clone());
-    registry.insert(PredicateKey::Call, code_evaluator.clone());
+    register(&mut registry, PredicateKey::Def, code_evaluator.clone());
+    register(&mut registry, PredicateKey::Func, code_evaluator.clone());
+    register(&mut registry, PredicateKey::Import, code_evaluator.clone());
+    register(&mut registry, PredicateKey::Class, code_evaluator.clone());
+    register(&mut registry, PredicateKey::Struct, code_evaluator.clone());
+    register(&mut registry, PredicateKey::Enum, code_evaluator.clone());
+    register(
+        &mut registry,
+        PredicateKey::Interface,
+        code_evaluator.clone(),
+    );
+    register(&mut registry, PredicateKey::Trait, code_evaluator.clone());
+    register(&mut registry, PredicateKey::Type, code_evaluator.clone());
+    register(&mut registry, PredicateKey::Impl, code_evaluator.clone());
+    register(&mut registry, PredicateKey::Macro, code_evaluator.clone());
+    register(&mut registry, PredicateKey::Module, code_evaluator.clone());
+    register(&mut registry, PredicateKey::Object, code_evaluator.clone());
+    register(
+        &mut registry,
+        PredicateKey::Protocol,
+        code_evaluator.clone(),
+    );
+    register(&mut registry, PredicateKey::Comment, code_evaluator.clone());
+    register(&mut registry, PredicateKey::Str, code_evaluator.clone());
+    register(&mut registry, PredicateKey::Call, code_evaluator.clone());
     // Add React predicates
-    registry.insert(PredicateKey::Component, code_evaluator.clone());
-    registry.insert(PredicateKey::Element, code_evaluator.clone());
-    registry.insert(PredicateKey::Hook, code_evaluator.clone());
-    registry.insert(PredicateKey::CustomHook, code_evaluator.clone());
-    registry.insert(PredicateKey::Prop, code_evaluator);
+    register(
+        &mut registry,
+        PredicateKey::Component,
+        code_evaluator.clone(),
+    );
+    register(&mut registry, PredicateKey::Element, code_evaluator.clone());
+    register(&mut registry, PredicateKey::Hook, code_evaluator.clone());
+    register(
+        &mut registry,
+        PredicateKey::CustomHook,
+        code_evaluator.clone(),
+    );
+    register(&mut registry, PredicateKey::Prop, code_evaluator);
 
     registry
 }
@@ -227,16 +317,14 @@ mod tests {
                 .unwrap()
                 .is_match()
         );
-        let mut ctx =
-            FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
+        ctx = FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
         assert!(
             evaluator
                 .evaluate(&mut ctx, &PredicateKey::Trait, "Runnable")
                 .unwrap()
                 .is_match()
         );
-        let mut ctx =
-            FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
+        ctx = FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
         assert!(
             evaluator
                 .evaluate(&mut ctx, &PredicateKey::Type, "ConfigMap")
@@ -245,16 +333,14 @@ mod tests {
         );
 
         // --- Functions ---
-        let mut ctx =
-            FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
+        ctx = FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
         assert!(
             evaluator
                 .evaluate(&mut ctx, &PredicateKey::Func, "run")
                 .unwrap()
                 .is_match()
         );
-        let mut ctx =
-            FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
+        ctx = FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
         assert!(
             evaluator
                 .evaluate(&mut ctx, &PredicateKey::Func, "launch_app")
@@ -263,8 +349,7 @@ mod tests {
         );
 
         // --- Calls ---
-        let mut ctx =
-            FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
+        ctx = FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
         assert!(
             evaluator
                 .evaluate(&mut ctx, &PredicateKey::Call, "println")
@@ -272,8 +357,7 @@ mod tests {
                 .is_match(),
             "Should find function call"
         );
-        let mut ctx =
-            FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
+        ctx = FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
         assert!(
             !evaluator
                 .evaluate(&mut ctx, &PredicateKey::Call, "launch_app")
@@ -283,16 +367,14 @@ mod tests {
         );
 
         // --- Syntactic Content ---
-        let mut ctx =
-            FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
+        ctx = FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
         assert!(
             evaluator
                 .evaluate(&mut ctx, &PredicateKey::Comment, "TODO")
                 .unwrap()
                 .is_match()
         );
-        let mut ctx =
-            FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
+        ctx = FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
         assert!(
             evaluator
                 .evaluate(&mut ctx, &PredicateKey::Str, "Launching...")
@@ -366,16 +448,14 @@ def process_data():
         );
 
         // --- Functions ---
-        let mut ctx =
-            FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
+        ctx = FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
         assert!(
             evaluator
                 .evaluate(&mut ctx, &PredicateKey::Func, "process_data")
                 .unwrap()
                 .is_match()
         );
-        let mut ctx =
-            FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
+        ctx = FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
         assert!(
             evaluator
                 .evaluate(&mut ctx, &PredicateKey::Func, "connect")
@@ -384,8 +464,7 @@ def process_data():
         );
 
         // --- Calls ---
-        let mut ctx =
-            FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
+        ctx = FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
         assert!(
             evaluator
                 .evaluate(&mut ctx, &PredicateKey::Call, "print")
@@ -393,8 +472,7 @@ def process_data():
                 .is_match(),
             "Should find multiple calls to print"
         );
-        let mut ctx =
-            FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
+        ctx = FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
         assert!(
             evaluator
                 .evaluate(&mut ctx, &PredicateKey::Call, "DataProcessor")
@@ -402,8 +480,7 @@ def process_data():
                 .is_match(),
             "Should find constructor call"
         );
-        let mut ctx =
-            FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
+        ctx = FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
         assert!(
             evaluator
                 .evaluate(&mut ctx, &PredicateKey::Call, "connect")
@@ -413,16 +490,14 @@ def process_data():
         );
 
         // --- Syntactic Content ---
-        let mut ctx =
-            FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
+        ctx = FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
         assert!(
             evaluator
                 .evaluate(&mut ctx, &PredicateKey::Comment, "FIXME")
                 .unwrap()
                 .is_match()
         );
-        let mut ctx =
-            FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
+        ctx = FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
         assert!(
             evaluator
                 .evaluate(&mut ctx, &PredicateKey::Str, "secret_key")
@@ -461,24 +536,21 @@ def process_data():
                 .unwrap()
                 .is_match()
         );
-        let mut ctx =
-            FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
+        ctx = FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
         assert!(
             evaluator
                 .evaluate(&mut ctx, &PredicateKey::Func, "log")
                 .unwrap()
                 .is_match()
         );
-        let mut ctx =
-            FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
+        ctx = FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
         assert!(
             evaluator
                 .evaluate(&mut ctx, &PredicateKey::Import, "fs/promises")
                 .unwrap()
                 .is_match()
         );
-        let mut ctx =
-            FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
+        ctx = FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
         assert!(
             evaluator
                 .evaluate(&mut ctx, &PredicateKey::Call, "Logger")
@@ -486,8 +558,7 @@ def process_data():
                 .is_match(),
             "Should find constructor call"
         );
-        let mut ctx =
-            FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
+        ctx = FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
         assert!(
             evaluator
                 .evaluate(&mut ctx, &PredicateKey::Call, "log")
@@ -532,24 +603,21 @@ def process_data():
                 .is_match(),
             "Should find class"
         );
-        let mut ctx =
-            FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
+        ctx = FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
         assert!(
             evaluator
                 .evaluate(&mut ctx, &PredicateKey::Func, "fetchUser")
                 .unwrap()
                 .is_match()
         );
-        let mut ctx =
-            FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
+        ctx = FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
         assert!(
             evaluator
                 .evaluate(&mut ctx, &PredicateKey::Import, "React")
                 .unwrap()
                 .is_match()
         );
-        let mut ctx =
-            FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
+        ctx = FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
         assert!(
             evaluator
                 .evaluate(&mut ctx, &PredicateKey::Call, "ApiClient")
@@ -557,8 +625,7 @@ def process_data():
                 .is_match(),
             "Should find TS constructor call"
         );
-        let mut ctx =
-            FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
+        ctx = FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
         assert!(
             evaluator
                 .evaluate(&mut ctx, &PredicateKey::Call, "fetchUser")
@@ -568,16 +635,14 @@ def process_data():
         );
 
         // --- Syntactic Content ---
-        let mut ctx =
-            FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
+        ctx = FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
         assert!(
             evaluator
                 .evaluate(&mut ctx, &PredicateKey::Comment, "The URL")
                 .unwrap()
                 .is_match()
         );
-        let mut ctx =
-            FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
+        ctx = FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
         assert!(
             evaluator
                 .evaluate(&mut ctx, &PredicateKey::Str, "https://api.example.com")
@@ -623,32 +688,28 @@ def process_data():
                 .unwrap()
                 .is_match()
         );
-        let mut ctx =
-            FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
+        ctx = FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
         assert!(
             evaluator
                 .evaluate(&mut ctx, &PredicateKey::Func, "Greet")
                 .unwrap()
                 .is_match()
         );
-        let mut ctx =
-            FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
+        ctx = FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
         assert!(
             evaluator
                 .evaluate(&mut ctx, &PredicateKey::Call, "Println")
                 .unwrap()
                 .is_match()
         );
-        let mut ctx =
-            FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
+        ctx = FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
         assert!(
             evaluator
                 .evaluate(&mut ctx, &PredicateKey::Import, "fmt")
                 .unwrap()
                 .is_match()
         );
-        let mut ctx =
-            FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
+        ctx = FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
         assert!(
             evaluator
                 .evaluate(&mut ctx, &PredicateKey::Comment, "represents a user")
@@ -689,40 +750,35 @@ def process_data():
                 .unwrap()
                 .is_match()
         );
-        let mut ctx =
-            FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
+        ctx = FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
         assert!(
             evaluator
                 .evaluate(&mut ctx, &PredicateKey::Func, "greet")
                 .unwrap()
                 .is_match()
         );
-        let mut ctx =
-            FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
+        ctx = FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
         assert!(
             evaluator
                 .evaluate(&mut ctx, &PredicateKey::Call, "println")
                 .unwrap()
                 .is_match()
         );
-        let mut ctx =
-            FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
+        ctx = FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
         assert!(
             evaluator
                 .evaluate(&mut ctx, &PredicateKey::Import, "java.util.List")
                 .unwrap()
                 .is_match()
         );
-        let mut ctx =
-            FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
+        ctx = FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
         assert!(
             evaluator
                 .evaluate(&mut ctx, &PredicateKey::Comment, "Represents a user")
                 .unwrap()
                 .is_match()
         );
-        let mut ctx =
-            FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
+        ctx = FileContext::new(file_path.clone(), file_path.parent().unwrap().to_path_buf());
         assert!(
             evaluator
                 .evaluate(&mut ctx, &PredicateKey::Str, "User created")

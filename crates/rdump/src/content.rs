@@ -1,3 +1,10 @@
+//! File-content loading policy and structured search diagnostics.
+//!
+//! Content is external input. [`load_search_content_with_backend`](crate::content::load_search_content_with_backend) enforces, in order:
+//! a metadata size check against [`MAX_FILE_SIZE`](crate::limits::MAX_FILE_SIZE) (larger files are skipped without
+//! reading), a binary sniff of the first 8 KiB, and a secret-likeness check; non-UTF-8
+//! content is decoded lossily and flagged.
+
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -6,41 +13,66 @@ use std::sync::Arc;
 use crate::backend::{RealFsSearchBackend, SearchBackend};
 use crate::limits::{MAX_FILE_SIZE, is_probably_binary, maybe_contains_secret};
 
+/// Severity of a [`SearchDiagnostic`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DiagnosticLevel {
+    /// Informational trace (e.g. debug explanations).
     Info,
+    /// Something was skipped or degraded but the search continued.
     Warn,
+    /// A failure affecting the result.
     Error,
 }
 
+/// Machine-readable category of a [`SearchDiagnostic`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DiagnosticKind {
+    /// File content was withheld by policy (size, binary, secret-like).
     ContentSkipped,
+    /// Content was not valid UTF-8 and was decoded with replacement characters.
     ContentDecodedLossy,
+    /// Directory walk problem (unreadable entry, ignore file error).
     WalkWarning,
+    /// A path was excluded by an ignore rule (emitted with ignore debugging).
     IgnoreExcluded,
+    /// A path resolving outside the search root was excluded.
     RootBoundaryExcluded,
+    /// A non-canonical path was used because canonicalization failed.
     PathResolutionFallback,
+    /// Semantic evaluation was skipped for a file.
     SemanticSkip,
+    /// Explanation of language-profile selection (emitted with language debugging).
     LanguageSelection,
+    /// SQL dialect heuristic trace (emitted with SQL tracing).
     SqlDialectTrace,
+    /// The query used a deprecated predicate alias.
     DeprecatedQueryAlias,
+    /// File metadata changed between evaluation and content loading.
     SnapshotDrift,
+    /// The requested output format was adjusted or resolved differently.
     FormatResolution,
+    /// A bounded queue was full and work was delayed or shed.
     QueueOverload,
 }
 
+/// A structured warning or trace attached to a search or an individual result.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchDiagnostic {
+    /// Severity.
     pub level: DiagnosticLevel,
+    /// Machine-readable category.
     pub kind: DiagnosticKind,
+    /// Human-readable explanation.
     pub message: String,
+    /// File the diagnostic concerns, if any.
     pub path: Option<PathBuf>,
 }
 
 impl SearchDiagnostic {
+    /// Creates a diagnostic from its parts.
+    #[must_use]
     pub fn new(
         level: DiagnosticLevel,
         kind: DiagnosticKind,
@@ -55,6 +87,8 @@ impl SearchDiagnostic {
         }
     }
 
+    /// Warn-level [`DiagnosticKind::ContentSkipped`]; appends the reason to `message`.
+    #[must_use]
     pub fn content_skipped(
         path: impl Into<PathBuf>,
         reason: ContentSkipReason,
@@ -68,6 +102,8 @@ impl SearchDiagnostic {
         )
     }
 
+    /// Warn-level [`DiagnosticKind::WalkWarning`].
+    #[must_use]
     pub fn walk_warning(path: Option<PathBuf>, message: impl Into<String>) -> Self {
         Self::new(
             DiagnosticLevel::Warn,
@@ -77,6 +113,8 @@ impl SearchDiagnostic {
         )
     }
 
+    /// Info-level [`DiagnosticKind::IgnoreExcluded`] naming the ignore source and pattern.
+    #[must_use]
     pub fn ignore_excluded(
         path: impl Into<PathBuf>,
         source: impl AsRef<str>,
@@ -94,6 +132,8 @@ impl SearchDiagnostic {
         )
     }
 
+    /// Warn-level [`DiagnosticKind::RootBoundaryExcluded`].
+    #[must_use]
     pub fn root_boundary(path: impl Into<PathBuf>, message: impl Into<String>) -> Self {
         Self::new(
             DiagnosticLevel::Warn,
@@ -103,6 +143,8 @@ impl SearchDiagnostic {
         )
     }
 
+    /// Warn-level [`DiagnosticKind::PathResolutionFallback`].
+    #[must_use]
     pub fn path_resolution_fallback(path: impl Into<PathBuf>, message: impl Into<String>) -> Self {
         Self::new(
             DiagnosticLevel::Warn,
@@ -112,6 +154,8 @@ impl SearchDiagnostic {
         )
     }
 
+    /// Warn-level [`DiagnosticKind::SemanticSkip`].
+    #[must_use]
     pub fn semantic_skip(path: impl Into<PathBuf>, message: impl Into<String>) -> Self {
         Self::new(
             DiagnosticLevel::Warn,
@@ -121,6 +165,8 @@ impl SearchDiagnostic {
         )
     }
 
+    /// Info-level [`DiagnosticKind::LanguageSelection`].
+    #[must_use]
     pub fn language_selection(path: impl Into<PathBuf>, message: impl Into<String>) -> Self {
         Self::new(
             DiagnosticLevel::Info,
@@ -130,6 +176,8 @@ impl SearchDiagnostic {
         )
     }
 
+    /// Info-level [`DiagnosticKind::SqlDialectTrace`].
+    #[must_use]
     pub fn sql_dialect_trace(path: impl Into<PathBuf>, message: impl Into<String>) -> Self {
         Self::new(
             DiagnosticLevel::Info,
@@ -139,6 +187,8 @@ impl SearchDiagnostic {
         )
     }
 
+    /// Warn-level [`DiagnosticKind::DeprecatedQueryAlias`] (not tied to a path).
+    #[must_use]
     pub fn deprecated_query_alias(message: impl Into<String>) -> Self {
         Self::new(
             DiagnosticLevel::Warn,
@@ -148,6 +198,8 @@ impl SearchDiagnostic {
         )
     }
 
+    /// Warn-level [`DiagnosticKind::SnapshotDrift`].
+    #[must_use]
     pub fn snapshot_drift(path: impl Into<PathBuf>, message: impl Into<String>) -> Self {
         Self::new(
             DiagnosticLevel::Warn,
@@ -157,6 +209,8 @@ impl SearchDiagnostic {
         )
     }
 
+    /// Warn-level [`DiagnosticKind::FormatResolution`] (not tied to a path).
+    #[must_use]
     pub fn format_resolution(message: impl Into<String>) -> Self {
         Self::new(
             DiagnosticLevel::Warn,
@@ -166,6 +220,8 @@ impl SearchDiagnostic {
         )
     }
 
+    /// Warn-level [`DiagnosticKind::QueueOverload`] (not tied to a path).
+    #[must_use]
     pub fn queue_overload(message: impl Into<String>) -> Self {
         Self::new(
             DiagnosticLevel::Warn,
@@ -176,15 +232,21 @@ impl SearchDiagnostic {
     }
 }
 
+/// Why a file's content was withheld from a result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ContentSkipReason {
+    /// Larger than [`MAX_FILE_SIZE`].
     TooLarge,
+    /// The first 8 KiB look binary.
     Binary,
+    /// The content looks like it contains credentials or keys.
     SecretLike,
 }
 
 impl ContentSkipReason {
+    /// Returns the stable snake_case name (`too_large`, `binary`, `secret_like`).
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             ContentSkipReason::TooLarge => "too_large",
@@ -194,31 +256,56 @@ impl ContentSkipReason {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// How a result's content field was produced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ContentState {
+    /// Content is the file's exact UTF-8 text.
     Loaded,
+    /// Content was decoded with UTF-8 replacement characters.
     LoadedLossy,
-    Skipped { reason: ContentSkipReason },
+    /// Content was withheld (empty string) by policy.
+    Skipped {
+        /// Why the content was withheld.
+        reason: ContentSkipReason,
+    },
 }
 
 impl ContentState {
+    /// Returns `true` when content holds file text (exact or lossy).
+    #[must_use]
     pub fn is_loaded(&self) -> bool {
         matches!(self, ContentState::Loaded | ContentState::LoadedLossy)
     }
 }
 
+/// Content loaded for one file under the content policy.
 #[derive(Debug, Clone)]
 pub struct LoadedContent {
+    /// File text, or the empty string when skipped.
     pub content: Arc<str>,
+    /// How `content` was produced.
     pub state: ContentState,
+    /// Diagnostics explaining skips or lossy decoding.
     pub diagnostics: Vec<SearchDiagnostic>,
 }
 
+/// Loads `path` from the host filesystem under the content policy.
+///
+/// # Errors
+/// Same as [`load_search_content_with_backend`].
 pub fn load_search_content(path: &Path) -> Result<LoadedContent> {
     load_search_content_with_backend(&RealFsSearchBackend, path, path)
 }
 
+/// Loads `resolved_path` through `backend` under the content policy (see module docs).
+///
+/// Policy skips are returned as `Ok` with [`ContentState::Skipped`]. The size check uses
+/// backend metadata taken before the read; [`SearchBackend::read_bytes`] itself is not
+/// byte-bounded, so a file that grows between the two calls is read in full.
+///
+/// # Errors
+/// Fails if metadata or bytes cannot be read; messages use `display_path`.
 pub fn load_search_content_with_backend(
     backend: &dyn SearchBackend,
     resolved_path: &Path,
@@ -251,7 +338,7 @@ pub fn load_search_content_with_backend(
         .with_context(|| format!("Failed to read file {}", display_path.display()))?;
     let check_len = bytes.len().min(8192);
 
-    if is_probably_binary(&bytes[..check_len]) {
+    if is_probably_binary(bytes.get(..check_len).unwrap_or(&bytes)) {
         return Ok(LoadedContent {
             content: Arc::<str>::from(""),
             state: ContentState::Skipped {

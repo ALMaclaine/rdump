@@ -1,3 +1,5 @@
+//! `contains:` — literal substring search over file content.
+
 use super::PredicateEvaluator;
 use crate::evaluator::{FileContext, MatchResult};
 use crate::parser::PredicateKey;

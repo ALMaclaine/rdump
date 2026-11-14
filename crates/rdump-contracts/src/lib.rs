@@ -1,53 +1,89 @@
+//! Shared wire contracts for the rdump CLI, SDK, and MCP surfaces.
+//!
+//! Every type here is serialized with serde and described with `schemars`; doc
+//! comments become JSON Schema `description` values in MCP tool schemas. The
+//! serialized names and field sets are the compatibility surface tracked by
+//! [`SCHEMA_VERSION`].
+//!
+//! Coordinate conventions used throughout (also published at runtime as
+//! [`MatchCoordinateSemantics`]): line numbers are 1-indexed, columns are
+//! 0-indexed byte offsets within a line, and byte ranges are 0-indexed,
+//! half-open byte offsets within the file.
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// Version identifier carried in every `schema_version` field of this contract.
 pub const SCHEMA_VERSION: &str = "rdump.v1";
 
 const fn default_true() -> bool {
     true
 }
 
+/// Overall outcome of a search, independent of how many results it returned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SearchStatus {
+    /// Every candidate was evaluated and no per-file errors or truncation occurred.
     FullSuccess,
+    /// Results were produced but some files errored or had content skipped.
     PartialSuccess,
+    /// Results were cut short by a limit or budget; see `truncation_reason`.
     TruncatedSuccess,
+    /// The query could not be parsed or validated; no search was run.
     InvalidQuery,
+    /// Every matched result had its content withheld by policy (for example
+    /// binary, oversized, or secret-like files).
     PolicySuppressed,
 }
 
+/// Compatibility promise attached to a public surface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum StabilityTier {
+    /// Changes follow semver; breaking changes require a major release.
     Stable,
+    /// May change in a minor release; consumers should pin versions.
     Provisional,
+    /// Still supported but scheduled for removal; migrate away.
     Deprecated,
 }
 
+/// Stability declaration for one named public surface (for example an MCP tool).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SurfaceStability {
+    /// Name of the surface the tier applies to.
     pub surface: String,
+    /// Compatibility tier for the surface.
     pub tier: StabilityTier,
+    /// Human-readable notes on what may change and when.
     pub semver_notes: String,
 }
 
+/// How completely rdump supports a language.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum LanguageSupportTier {
+    /// Semantic predicates are covered by tests and expected to be reliable.
     Stable,
+    /// Some semantic predicates are missing or have known caveats.
     Partial,
+    /// Semantic support is early and may change or misreport.
     Experimental,
 }
 
+/// Whether a result represents a whole file or specific ranges within it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ResultKind {
+    /// The file matched as a whole (only metadata/path predicates applied).
     WholeFile,
+    /// The file matched at one or more line/byte ranges.
     Ranged,
 }
 
+/// How the backend produced [`FileIdentity::resolved_path`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PathResolution {
@@ -61,6 +97,7 @@ pub enum PathResolution {
     Fallback,
 }
 
+/// Identity of a file in a result, in several projections.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct FileIdentity {
     /// User-facing path projection for the active backend.
@@ -71,116 +108,146 @@ pub struct FileIdentity {
     pub resolved_path: String,
     /// Path relative to the backend root when available.
     pub root_relative_path: Option<String>,
+    /// How `resolved_path` was obtained.
     pub resolution: PathResolution,
 }
 
+/// Filesystem metadata reported for a path result.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct PathMetadata {
     /// File size in bytes reported by the active backend.
     pub size_bytes: u64,
-    /// Last-modified timestamp when the backend can provide one.
+    /// Last-modified timestamp in milliseconds since the Unix epoch, when the
+    /// backend can provide one.
     pub modified_unix_millis: Option<i64>,
+    /// Whether the backend reports the file as read-only.
     pub readonly: bool,
     /// Human-readable permissions summary from the active backend.
     pub permissions_display: String,
 }
 
+/// Why semantic (tree-sitter) predicates were not evaluated for a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SemanticSkipReason {
+    /// No language profile exists for the file.
     UnsupportedLanguage,
+    /// The parser failed to produce a syntax tree.
     ParseFailed,
+    /// File content was not loaded (for example suppressed by policy).
     ContentUnavailable,
+    /// The semantic time or match budget ran out before the file was evaluated.
     BudgetExhausted,
 }
 
+/// Plain-language statement of the coordinate conventions used in match data.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MatchCoordinateSemantics {
+    /// Convention for `start_line`/`end_line` (currently "1-indexed lines").
     pub line_numbers: String,
+    /// Convention for `start_column`/`end_column` (currently 0-indexed byte
+    /// offsets within the line).
     pub columns: String,
+    /// Convention for `byte_range` (currently 0-indexed byte offsets within the file).
     pub byte_ranges: String,
 }
 
+/// Preset bundle of limits and budgets tuned for a kind of caller.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ExecutionProfile {
+    /// A human at a terminal: fast first results, moderate limits.
     Interactive,
+    /// Unattended scripts: larger limits, completeness over latency.
     Batch,
+    /// Automated agents (for example MCP clients): bounded output sizes.
     Agent,
 }
 
+/// Shape of each item in [`SearchResponse::results`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum OutputMode {
+    /// Matching paths with metadata only.
     Paths,
+    /// Match coordinates (and optionally text) per file.
     Matches,
+    /// Matches with surrounding context lines.
     Snippets,
+    /// Whole file content plus match coordinates.
     Full,
+    /// Per-file match counts without match data.
     Summary,
 }
 
+/// SQL dialect used to select the tree-sitter grammar for `.sql` files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum SqlDialectOption {
+    /// Dialect-neutral SQL grammar.
     Generic,
+    /// PostgreSQL.
     Postgres,
+    /// MySQL / MariaDB.
     Mysql,
+    /// SQLite.
     Sqlite,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+/// What to do when an individual file fails during a search.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorMode {
+    /// Record the error, continue with other files (default).
+    #[default]
     SkipErrors,
+    /// Abort the whole search at the first file error.
     FailFast,
 }
 
-impl Default for ErrorMode {
-    fn default() -> Self {
-        Self::SkipErrors
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+/// How snippet text represents line endings.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SnippetMode {
+    /// Line endings are normalized to `\n`.
     Normalized,
+    /// The file's original line endings are kept (default).
+    #[default]
     PreserveLineEndings,
 }
 
-impl Default for SnippetMode {
-    fn default() -> Self {
-        Self::PreserveLineEndings
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+/// How semantic predicate values (for example `func:name`) are compared.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SemanticMatchMode {
+    /// Exact, case-sensitive equality (default).
+    #[default]
     Exact,
+    /// Equality ignoring ASCII case.
     CaseInsensitive,
+    /// The captured name starts with the value.
     Prefix,
+    /// The value is a regular expression matched against the captured name.
     Regex,
+    /// The value is a glob-style wildcard pattern (`*`, `?`).
     Wildcard,
 }
 
-impl Default for SemanticMatchMode {
-    fn default() -> Self {
-        Self::Exact
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, JsonSchema)]
+/// A single limit setting.
+///
+/// On the wire a limit is a non-negative integer or `null`. Deserializing
+/// `null` yields [`LimitValue::Unlimited`]; an omitted field (via
+/// `#[serde(default)]` on the container) yields [`LimitValue::Unset`], meaning
+/// "use the profile default". `Unset` and `Unlimited` both serialize as `null`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, JsonSchema)]
 pub enum LimitValue {
+    /// Not specified; the execution profile's default applies.
+    #[default]
     Unset,
+    /// Explicitly no limit.
     Unlimited,
+    /// An explicit maximum.
     Value(usize),
-}
-
-impl Default for LimitValue {
-    fn default() -> Self {
-        Self::Unset
-    }
 }
 
 impl Serialize for LimitValue {
@@ -189,7 +256,10 @@ impl Serialize for LimitValue {
         S: serde::Serializer,
     {
         match self {
-            Self::Value(value) => serializer.serialize_u64(*value as u64),
+            Self::Value(value) => {
+                let value = u64::try_from(*value).map_err(serde::ser::Error::custom)?;
+                serializer.serialize_u64(value)
+            },
             Self::Unlimited | Self::Unset => serializer.serialize_none(),
         }
     }
@@ -208,427 +278,736 @@ impl<'de> Deserialize<'de> for LimitValue {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+/// Output limits for a search. Omitted fields use the profile default.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Limits {
+    /// Maximum number of result items (files) returned.
     #[serde(default)]
     pub max_results: LimitValue,
+    /// Maximum number of matches reported per file.
     #[serde(default)]
     pub max_matches_per_file: LimitValue,
+    /// Maximum bytes of file content loaded or returned per file.
     #[serde(default)]
     pub max_bytes_per_file: LimitValue,
+    /// Maximum total bytes of content returned across all results.
     #[serde(default)]
     pub max_total_bytes: LimitValue,
+    /// Maximum bytes of text returned for a single match.
     #[serde(default)]
     pub max_match_bytes: LimitValue,
+    /// Maximum bytes of text returned for a single snippet.
     #[serde(default)]
     pub max_snippet_bytes: LimitValue,
+    /// Maximum number of per-file errors recorded before stopping.
     #[serde(default)]
     pub max_errors: LimitValue,
 }
 
+/// How paths are rendered in result `path` fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PathDisplayMode {
+    /// Relative to the current working directory.
     Relative,
+    /// Absolute host path.
     Absolute,
+    /// Relative to the search root.
     RootRelative,
 }
 
+/// How line endings are represented in returned text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum LineEndingMode {
+    /// Keep the file's original line endings.
     Preserve,
+    /// Normalize line endings to `\n`.
     Normalize,
 }
 
+/// A search request, as accepted by the SDK and the MCP `search` tool.
+///
+/// Unknown fields are ignored (open schema). All fields except `query` are optional.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SearchRequest {
+    /// RQL query string (for example `ext:rs & func:main`). May be empty when
+    /// presets supply the query.
     pub query: String,
+    /// Directory to search; defaults to the current working directory.
     #[serde(default)]
     pub root: Option<String>,
+    /// Named presets from configuration, combined with `query`.
     #[serde(default)]
     pub presets: Vec<String>,
+    /// Do not honor `.gitignore`/ignore files.
     #[serde(default)]
     pub no_ignore: bool,
+    /// Include hidden files and directories.
     #[serde(default)]
     pub hidden: bool,
+    /// Maximum directory depth below `root` to walk.
     #[serde(default)]
     pub max_depth: Option<usize>,
+    /// SQL dialect for semantic predicates on SQL files.
     #[serde(default)]
     pub sql_dialect: Option<SqlDialectOption>,
+    /// Fail immediately when a dialect-specific SQL parser fails instead of
+    /// falling back to generic SQL.
     #[serde(default)]
     pub sql_strict: bool,
+    /// Result shape; defaults per surface.
     #[serde(default)]
     pub output: Option<OutputMode>,
+    /// Output limits; omitted limits use the execution profile defaults.
     #[serde(default)]
     pub limits: Option<Limits>,
+    /// Lines of context around matches in snippet output.
     #[serde(default)]
     pub context_lines: Option<usize>,
+    /// Per-file error handling.
     #[serde(default)]
     pub error_mode: ErrorMode,
+    /// Overall wall-clock budget for the search, in milliseconds.
     #[serde(default)]
     pub execution_budget_ms: Option<u64>,
+    /// Per-file semantic (tree-sitter) evaluation budget, in milliseconds.
     #[serde(default)]
     pub semantic_budget_ms: Option<u64>,
+    /// Maximum semantic matches collected per file.
     #[serde(default)]
     pub max_semantic_matches_per_file: Option<usize>,
+    /// Language id to use for extensionless or ambiguous files.
     #[serde(default)]
     pub language_override: Option<String>,
+    /// Comparison mode for semantic predicate values.
     #[serde(default)]
     pub semantic_match_mode: SemanticMatchMode,
+    /// Line-ending handling for snippets.
     #[serde(default)]
     pub snippet_mode: SnippetMode,
+    /// Surface semantic parse failures as hard errors.
     #[serde(default)]
     pub semantic_strict: bool,
+    /// Make path canonicalization fallback a hard error.
     #[serde(default)]
     pub strict_path_resolution: bool,
+    /// Preset bundle of limits/budgets; overridden by explicit fields.
     #[serde(default)]
     pub execution_profile: Option<ExecutionProfile>,
+    /// Number of leading results to skip (pagination).
     #[serde(default)]
     pub offset: usize,
+    /// Opaque token from a previous response's `continuation_token` to fetch the next page.
     #[serde(default)]
     pub continuation_token: Option<String>,
+    /// Record file metadata during evaluation and emit drift diagnostics when
+    /// a file changes before materialization (default true).
     #[serde(default = "default_true")]
     pub snapshot_drift_detection: bool,
+    /// Emit diagnostics explaining ignore-rule decisions.
     #[serde(default)]
     pub ignore_debug: bool,
+    /// Emit diagnostics explaining language detection.
     #[serde(default)]
     pub language_debug: bool,
+    /// Emit diagnostics tracing SQL dialect selection.
     #[serde(default)]
     pub sql_trace: bool,
+    /// Path rendering for result `path` fields.
     #[serde(default)]
     pub path_display: Option<PathDisplayMode>,
+    /// Line-ending handling for returned text.
     #[serde(default)]
     pub line_endings: Option<LineEndingMode>,
+    /// Include matched text in match items (default true).
     #[serde(default = "default_true")]
     pub include_match_text: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+/// Stable machine-readable error category.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorCode {
+    /// The request was malformed or had invalid field values.
     InvalidRequest,
+    /// The query string did not parse.
     QuerySyntax,
+    /// The query parsed but is semantically invalid (for example an unknown predicate).
     QueryValidation,
+    /// Configuration could not be loaded or is invalid.
     Config,
+    /// A failure while executing the search (I/O, backend).
     SearchExecution,
+    /// The execution budget was exceeded.
     SearchBudgetExceeded,
+    /// The search was cancelled before completion.
     SearchCancelled,
+    /// A background search task failed to join (panicked or was aborted).
     AsyncJoin,
+    /// A language-specific feature was requested for an unsupported language.
     UnsupportedLanguage,
+    /// An unexpected internal error (a bug).
     Internal,
 }
 
+/// Guidance for recovering from an error.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ErrorRemediation {
+    /// Whether retrying the same request may succeed.
     pub retryable: bool,
+    /// Suggested next step for the caller, when one is known.
     pub suggested_action: Option<String>,
+    /// Link to relevant documentation, when available.
     pub docs_uri: Option<String>,
 }
 
+/// A structured error returned by any rdump surface.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ContractError {
+    /// Machine-readable category.
     pub code: ErrorCode,
+    /// Human-readable description.
     pub message: String,
+    /// Request field the error refers to, when applicable.
     pub field: Option<String>,
+    /// Recovery guidance.
     pub remediation: ErrorRemediation,
 }
 
+/// Counters and timings describing a search execution.
+///
+/// Counts are numbers of files/entries unless stated otherwise; durations are
+/// wall-clock milliseconds.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SearchStats {
+    /// Result items (files) returned in this response.
     pub returned_files: usize,
+    /// Matches returned across all result items.
     pub returned_matches: usize,
+    /// Bytes of content/text returned across all result items.
     pub returned_bytes: usize,
+    /// Per-file errors recorded.
     pub errors: usize,
+    /// Returned results that matched as whole files.
     pub whole_file_results: usize,
+    /// Returned results that matched at specific ranges.
     pub ranged_results: usize,
+    /// Files discovered by the directory walk.
     pub candidate_files: usize,
+    /// Candidates rejected by metadata prefilters before content evaluation.
     pub prefiltered_files: usize,
+    /// Files whose content predicates were evaluated.
     pub evaluated_files: usize,
+    /// Files that matched the query.
     pub matched_files: usize,
+    /// Match ranges found across matched files.
     pub matched_ranges: usize,
+    /// Entries skipped because they are hidden.
     pub hidden_skipped: usize,
+    /// Entries skipped by ignore rules.
     pub ignore_skipped: usize,
+    /// Entries skipped because they exceed `max_depth`.
     pub max_depth_skipped: usize,
+    /// Entries that could not be read.
     pub unreadable_entries: usize,
+    /// Entries excluded because they resolve outside the search root.
     pub root_boundary_excluded: usize,
+    /// Matched files whose content was withheld for exceeding size limits.
     pub suppressed_too_large: usize,
+    /// Matched files whose content was withheld because it is binary.
     pub suppressed_binary: usize,
+    /// Matched files whose content was withheld because it looks like a secret.
     pub suppressed_secret_like: usize,
+    /// Diagnostics emitted.
     pub diagnostics: usize,
+    /// Time spent walking directories, in milliseconds.
     pub walk_millis: u64,
+    /// Time spent in metadata prefilters, in milliseconds.
     pub prefilter_millis: u64,
+    /// Time spent evaluating predicates, in milliseconds.
     pub evaluate_millis: u64,
+    /// Time spent materializing result items, in milliseconds.
     pub materialize_millis: u64,
+    /// Files for which semantic parsing failed.
     pub semantic_parse_failures: usize,
+    /// Files for which the semantic budget was exhausted.
     pub semantic_budget_exhaustions: usize,
+    /// Tree-sitter query cache hits.
     pub query_cache_hits: usize,
+    /// Tree-sitter query cache misses.
     pub query_cache_misses: usize,
+    /// Syntax-tree cache hits.
     pub tree_cache_hits: usize,
+    /// Syntax-tree cache misses.
     pub tree_cache_misses: usize,
+    /// Time spent waiting for the concurrent-search semaphore, in milliseconds.
     pub semaphore_wait_millis: u64,
+    /// Semantic parse failures keyed by language id.
     pub semantic_parse_failures_by_language: BTreeMap<String, usize>,
+    /// Directories contributing the most candidate files.
     pub directory_hotspots: Vec<DirectoryHotspot>,
 }
 
+/// A directory and how many candidate files it contributed.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct DirectoryHotspot {
+    /// Directory path.
     pub path: String,
+    /// Candidate files discovered under the directory.
     pub candidate_files: usize,
 }
 
+/// A non-fatal note about the search (skipped content, debug traces, warnings).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SearchDiagnostic {
+    /// Severity, for example `info` or `warning`.
     pub level: String,
+    /// Diagnostic category identifier.
     pub kind: String,
+    /// Human-readable description.
     pub message: String,
+    /// File the diagnostic refers to, when applicable.
     pub path: Option<String>,
 }
 
+/// The complete response to a search request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SearchResponse {
+    /// Contract version; equals [`SCHEMA_VERSION`].
     pub schema_version: String,
+    /// Resource URI documenting this schema (for example `rdump://docs/sdk`).
     pub schema_reference: String,
+    /// Overall outcome.
     pub status: SearchStatus,
+    /// Coordinate conventions for match data.
     pub coordinate_semantics: MatchCoordinateSemantics,
+    /// Query as supplied by the caller.
     pub query: String,
+    /// Query actually executed after combining presets and normalization.
     pub effective_query: String,
+    /// Search root that was used.
     pub root: String,
+    /// Shape of the items in `results`.
     pub output: OutputMode,
+    /// Error handling mode that was applied.
     pub error_mode: ErrorMode,
+    /// Result items for this page.
     pub results: Vec<SearchItem>,
+    /// Execution counters and timings.
     pub stats: SearchStats,
+    /// Non-fatal diagnostics.
     pub diagnostics: Vec<SearchDiagnostic>,
+    /// Per-file or request errors.
     pub errors: Vec<ContractError>,
+    /// Whether results were cut short by a limit or budget.
     pub truncated: bool,
+    /// Why results were truncated, when `truncated` is true.
     pub truncation_reason: Option<String>,
+    /// Offset to request for the next page, when more results exist.
     pub next_offset: Option<usize>,
+    /// Opaque token to fetch the next page, when more results exist.
     pub continuation_token: Option<String>,
+    /// Number of results per page, when the response is paginated.
     pub page_size: Option<usize>,
 }
 
+/// One result item; the `kind` tag matches the requested [`OutputMode`].
+///
+/// Common fields: `path` (rendered per `path_display`), `file` (identity),
+/// `fingerprint` (opaque change-detection token for the file), `result_kind`,
+/// and `item_truncated` (whether this item was shortened by limits).
+/// `content_state` describes whether content was loaded or withheld by policy
+/// (absent when not applicable); `semantic_skip_reasons` lists why semantic
+/// predicates were not evaluated.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum SearchItem {
+    /// A matching path with metadata.
     Path {
+        /// Rendered path.
         path: String,
+        /// File identity.
         file: FileIdentity,
+        /// Opaque change-detection token.
         fingerprint: String,
+        /// Filesystem metadata.
         metadata: PathMetadata,
+        /// Whole-file or ranged match.
         result_kind: ResultKind,
+        /// Whether this item was shortened by limits.
         item_truncated: bool,
     },
+    /// Per-file match counts.
     Summary {
+        /// Rendered path.
         path: String,
+        /// File identity.
         file: FileIdentity,
+        /// Opaque change-detection token.
         fingerprint: String,
+        /// Number of matches in the file.
         matches: usize,
+        /// Whether the file matched as a whole.
         whole_file_match: bool,
+        /// Whole-file or ranged match.
         result_kind: ResultKind,
+        /// Whether the match count was capped by `max_matches_per_file`.
         matches_truncated: bool,
+        /// Content load state, when applicable.
         content_state: Option<String>,
+        /// Diagnostics recorded for this file.
         diagnostic_count: usize,
+        /// Why semantic predicates were skipped for this file.
         semantic_skip_reasons: Vec<SemanticSkipReason>,
+        /// Whether this item was shortened by limits.
         item_truncated: bool,
     },
+    /// Match coordinates (and optionally text).
     Matches {
+        /// Rendered path.
         path: String,
+        /// File identity.
         file: FileIdentity,
+        /// Opaque change-detection token.
         fingerprint: String,
+        /// Matches in the file.
         matches: Vec<MatchInfo>,
+        /// Whether the file matched as a whole.
         whole_file_match: bool,
+        /// Whole-file or ranged match.
         result_kind: ResultKind,
+        /// Whether `matches` was capped by `max_matches_per_file`.
         matches_truncated: bool,
+        /// Content load state, when applicable.
         content_state: Option<String>,
+        /// Diagnostics recorded for this file.
         diagnostic_count: usize,
+        /// Why semantic predicates were skipped for this file.
         semantic_skip_reasons: Vec<SemanticSkipReason>,
+        /// Whether this item was shortened by limits.
         item_truncated: bool,
     },
+    /// Matches with context lines.
     Snippets {
+        /// Rendered path.
         path: String,
+        /// File identity.
         file: FileIdentity,
+        /// Opaque change-detection token.
         fingerprint: String,
+        /// Context snippets around matches.
         snippets: Vec<Snippet>,
+        /// Whether the file matched as a whole.
         whole_file_match: bool,
+        /// Whole-file or ranged match.
         result_kind: ResultKind,
+        /// Whether matches were capped by `max_matches_per_file`.
         matches_truncated: bool,
+        /// Content load state, when applicable.
         content_state: Option<String>,
+        /// Diagnostics recorded for this file.
         diagnostic_count: usize,
+        /// Why semantic predicates were skipped for this file.
         semantic_skip_reasons: Vec<SemanticSkipReason>,
+        /// Whether this item was shortened by limits.
         item_truncated: bool,
     },
+    /// Whole file content with match coordinates.
     Full {
+        /// Rendered path.
         path: String,
+        /// File identity.
         file: FileIdentity,
+        /// Opaque change-detection token.
         fingerprint: String,
+        /// File content (possibly truncated; see `content_truncated`).
         content: String,
+        /// Matches in the file.
         matches: Vec<MatchInfo>,
+        /// Whether `content` was cut by byte limits.
         content_truncated: bool,
+        /// Whether `matches` was capped by `max_matches_per_file`.
         matches_truncated: bool,
+        /// Whole-file or ranged match.
         result_kind: ResultKind,
+        /// Content load state, when applicable.
         content_state: Option<String>,
+        /// Diagnostics recorded for this file.
         diagnostic_count: usize,
+        /// Why semantic predicates were skipped for this file.
         semantic_skip_reasons: Vec<SemanticSkipReason>,
+        /// Whether this item was shortened by limits.
         item_truncated: bool,
     },
 }
 
+/// One match within a file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MatchInfo {
+    /// First line of the match (1-indexed).
     pub start_line: usize,
+    /// Last line of the match (1-indexed, inclusive).
     pub end_line: usize,
+    /// Byte offset of the match start within `start_line` (0-indexed).
     pub start_column: usize,
+    /// Byte offset of the match end within `end_line` (0-indexed).
     pub end_column: usize,
+    /// `[start, end)` byte offsets of the match within the file (0-indexed).
     pub byte_range: [usize; 2],
+    /// Matched text; absent when `include_match_text` is false or content is withheld.
     pub text: Option<String>,
+    /// Whether `text` was cut by `max_match_bytes`.
     pub text_truncated: bool,
 }
 
+/// A block of lines around one or more matches.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Snippet {
+    /// First line included in the snippet (1-indexed).
     pub start_line: usize,
+    /// Last line included in the snippet (1-indexed, inclusive).
     pub end_line: usize,
+    /// First line of the underlying match (1-indexed).
     pub match_start_line: usize,
+    /// Last line of the underlying match (1-indexed, inclusive).
     pub match_end_line: usize,
+    /// Snippet text.
     pub text: String,
+    /// Whether `text` was cut by `max_snippet_bytes`.
     pub text_truncated: bool,
+    /// Line ending used in `text` (for example `\n` or `\r\n`).
     pub line_ending: String,
 }
 
+/// Predicates supported for a language, grouped by evaluation category.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct LanguagePredicates {
+    /// Metadata predicates (path, size, time).
     pub metadata: Vec<String>,
+    /// Content predicates (text and regex).
     pub content: Vec<String>,
+    /// Semantic predicates backed by tree-sitter.
     pub semantic: Vec<String>,
 }
 
+/// Capabilities of one supported language.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct LanguageInfo {
+    /// Stable language id used by `language_override`.
     pub id: String,
+    /// Human-readable language name.
     pub name: String,
+    /// File extensions mapped to this language (without the leading dot).
     pub extensions: Vec<String>,
+    /// Alternative ids accepted for the language.
     pub aliases: Vec<String>,
+    /// Support tier.
     pub support_tier: LanguageSupportTier,
+    /// Supported predicates.
     pub predicates: LanguagePredicates,
+    /// Known limitations of semantic predicates for this language.
     pub semantic_caveats: Vec<String>,
 }
 
+/// One RQL predicate and its names.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct PredicateDescriptor {
+    /// Canonical predicate name.
     pub name: String,
+    /// Evaluation category (`metadata`, `content`, `semantic`, ...).
     pub category: String,
+    /// Accepted alternative names.
     pub aliases: Vec<String>,
+    /// Alternative names that still work but are scheduled for removal.
     pub deprecated_aliases: Vec<String>,
 }
 
+/// Machine-readable list of every RQL predicate.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct PredicateCatalog {
+    /// Contract version; equals [`SCHEMA_VERSION`].
     pub schema_version: String,
+    /// All predicates.
     pub predicates: Vec<PredicateDescriptor>,
 }
 
+/// Machine-readable language support matrix.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct LanguageCapabilityMatrix {
+    /// Contract version; equals [`SCHEMA_VERSION`].
     pub schema_version: String,
+    /// Description of how semantic predicates map to tree-sitter captures.
     pub capture_convention: String,
+    /// Supported languages.
     pub languages: Vec<LanguageInfo>,
 }
 
+/// Reference card for the RQL query language.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct RqlReference {
+    /// Contract version; equals [`SCHEMA_VERSION`].
     pub schema_version: String,
+    /// Boolean operators and grouping syntax.
     pub operators: Vec<String>,
+    /// Usage notes.
     pub notes: Vec<String>,
+    /// Predicate aliases.
     pub aliases: Vec<String>,
+    /// Predicates scheduled for removal.
     pub deprecated_predicates: Vec<String>,
+    /// Metadata predicate names.
     pub metadata_predicates: Vec<String>,
+    /// Content predicate names.
     pub content_predicates: Vec<String>,
+    /// Semantic predicate names.
     pub semantic_predicates: Vec<String>,
+    /// React-specific semantic predicate names.
     pub react_predicates: Vec<String>,
+    /// Example queries.
     pub examples: Vec<String>,
 }
 
+/// Documentation of one field in an SDK type.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct FieldDoc {
+    /// Field name.
     pub name: String,
+    /// What the field controls.
     pub description: String,
+    /// Default value, rendered as text.
     pub default: String,
 }
 
+/// Documentation of one SDK function.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct FunctionDoc {
+    /// Function name.
     pub name: String,
+    /// Rust signature, rendered as text.
     pub signature: String,
+    /// What the function does.
     pub description: String,
 }
 
+/// Documentation of one SDK type.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct TypeDoc {
+    /// Type name.
     pub name: String,
+    /// What the type represents.
     pub description: String,
+    /// Documented fields.
     pub fields: Vec<FieldDoc>,
 }
 
+/// Machine-readable SDK reference.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SdkReference {
+    /// Contract version; equals [`SCHEMA_VERSION`].
     pub schema_version: String,
+    /// Public entry points.
     pub functions: Vec<FunctionDoc>,
+    /// Public types.
     pub types: Vec<TypeDoc>,
+    /// Usage notes.
     pub notes: Vec<String>,
 }
 
+/// Result of validating a query without running it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ValidateQueryResponse {
+    /// Contract version; equals [`SCHEMA_VERSION`].
     pub schema_version: String,
+    /// Whether the query is valid.
     pub valid: bool,
+    /// Normalized form of the query, when valid.
     pub normalized_query: Option<String>,
+    /// Non-fatal warnings (for example deprecated predicates).
     pub warnings: Vec<String>,
+    /// Validation errors, when invalid.
     pub errors: Vec<ContractError>,
 }
 
+/// Static description of server capabilities and defaults.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct CapabilityMetadata {
+    /// Contract version; equals [`SCHEMA_VERSION`].
     pub schema_version: String,
+    /// Output modes the surface accepts.
     pub supported_outputs: Vec<OutputMode>,
+    /// Context lines used when a snippet request omits `context_lines`.
     pub default_context_lines: usize,
+    /// Stability tier of each public surface.
     pub stability: Vec<SurfaceStability>,
+    /// Limits applied when a request omits them.
     pub default_limits: Limits,
+    /// Coordinate conventions for match data.
     pub coordinate_semantics: MatchCoordinateSemantics,
+    /// Execution profiles the surface accepts.
     pub execution_profiles: Vec<ExecutionProfile>,
 }
 
+/// Envelope for a request that failed before producing a search response.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ErrorEnvelope {
+    /// Contract version; equals [`SCHEMA_VERSION`].
     pub schema_version: String,
+    /// Outcome category (for example `invalid_query`).
     pub status: SearchStatus,
+    /// The error.
     pub error: ContractError,
 }
 
+/// Progress notification emitted during a long-running search.
+///
+/// Every event carries the `session_id` of the search it belongs to. Progress
+/// is advisory: surfaces may drop events under backpressure.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ProgressEvent {
+    /// The search began executing.
     Started {
+        /// Search session identifier.
         session_id: String,
+        /// Query as supplied.
         query: String,
+        /// Query actually executed.
         effective_query: String,
+        /// Search root.
         root: String,
+        /// Time spent waiting for a concurrency slot, in milliseconds.
         queue_wait_millis: u64,
     },
+    /// A named execution phase made progress.
     Phase {
+        /// Search session identifier.
         session_id: String,
+        /// Phase name (`discover`, `prefilter`, `evaluate`, or `materialize`).
         name: String,
+        /// Items completed in the phase so far.
         completed_items: usize,
+        /// Total items in the phase, when known.
         total_items: Option<usize>,
     },
+    /// A result item was produced.
     Result {
+        /// Search session identifier.
         session_id: String,
+        /// Path of the result.
         path: String,
+        /// Results emitted so far, including this one.
         emitted_results: usize,
     },
+    /// The search finished.
     Finished {
+        /// Search session identifier.
         session_id: String,
+        /// Result items returned.
         returned_files: usize,
+        /// Matches returned.
         returned_matches: usize,
+        /// Whether results were truncated.
         truncated: bool,
     },
 }

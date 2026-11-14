@@ -1,4 +1,6 @@
-use super::LanguageProfile;
+//! Tree-sitter language profile for `csharp` files.
+
+use super::{LanguageProfile, set_query};
 use crate::parser::PredicateKey;
 use std::collections::HashMap;
 
@@ -21,7 +23,8 @@ pub(super) fn create_csharp_profile() -> LanguageProfile {
     ]
     ";
 
-    queries.insert(
+    set_query(
+        &mut queries,
         PredicateKey::Def,
         [
             class_query,
@@ -33,26 +36,44 @@ pub(super) fn create_csharp_profile() -> LanguageProfile {
         ]
         .join("\n"),
     );
-    queries.insert(PredicateKey::Class, class_query.to_string());
-    queries.insert(PredicateKey::Struct, struct_query.to_string());
-    queries.insert(PredicateKey::Enum, enum_query.to_string());
-    queries.insert(PredicateKey::Interface, interface_query.to_string());
-    queries.insert(PredicateKey::Type, namespace_query.to_string());
-    queries.insert(PredicateKey::Func, func_query.to_string());
+    set_query(&mut queries, PredicateKey::Class, class_query.to_string());
+    set_query(&mut queries, PredicateKey::Struct, struct_query.to_string());
+    set_query(&mut queries, PredicateKey::Enum, enum_query.to_string());
+    set_query(
+        &mut queries,
+        PredicateKey::Interface,
+        interface_query.to_string(),
+    );
+    set_query(
+        &mut queries,
+        PredicateKey::Type,
+        namespace_query.to_string(),
+    );
+    set_query(&mut queries, PredicateKey::Func, func_query.to_string());
 
     // --- Imports ---
-    queries.insert(PredicateKey::Import, "(using_directive) @match".to_string());
+    set_query(
+        &mut queries,
+        PredicateKey::Import,
+        "(using_directive) @match".to_string(),
+    );
 
     // --- Calls ---
-    queries.insert(
+    set_query(
+        &mut queries,
         PredicateKey::Call,
         "(invocation_expression function: [ (identifier) @match (member_access_expression name: (identifier) @match) ])"
             .to_string(),
     );
 
     // --- Comments / Strings ---
-    queries.insert(PredicateKey::Comment, "(comment) @match".to_string());
-    queries.insert(
+    set_query(
+        &mut queries,
+        PredicateKey::Comment,
+        "(comment) @match".to_string(),
+    );
+    set_query(
+        &mut queries,
         PredicateKey::Str,
         "[ (string_literal) @match (verbatim_string_literal) @match (interpolated_string_expression) @match ]"
             .to_string(),

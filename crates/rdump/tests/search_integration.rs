@@ -1,3 +1,8 @@
+//! Library-level integration tests driving `run_search` with explicit `SearchArgs`.
+
+#[path = "support/linked_deps.rs"]
+mod linked_deps;
+
 use anyhow::Result;
 use rdump::commands::search::search_request_from_args;
 use rdump::contracts::SearchItem;
@@ -75,67 +80,81 @@ fn setup_test_project() -> Result<tempfile::TempDir> {
 }
 
 #[test]
-fn test_query_with_negated_group() -> Result<()> {
-    let dir = setup_test_project()?;
+fn test_query_with_negated_group() {
+    let dir = setup_test_project().expect("set up test project");
     let root = dir.path();
 
     // Find all rust files that are NOT in the tests or benches directories.
     let query = "ext:rs & !(in:tests | in:benches)";
-    let results = run_test_search(root, query)?;
+    let results = run_test_search(root, query).expect("run test search");
 
-    assert_eq!(results.len(), 2);
-    assert_eq!(results, vec!["src/order.rs", "src/user.rs"]);
-    Ok(())
+    assert_eq!(results.len(), 2, "negated group should leave two files");
+    assert_eq!(
+        results,
+        vec!["src/order.rs", "src/user.rs"],
+        "unexpected negated-group matches"
+    );
 }
 
 #[test]
-fn test_query_combining_semantic_and_content_predicates() -> Result<()> {
-    let dir = setup_test_project()?;
+fn test_query_combining_semantic_and_content_predicates() {
+    let dir = setup_test_project().expect("set up test project");
     let root = dir.path();
 
     // Find a struct named 'User' that also has a 'TODO' comment.
     let query = "struct:User & comment:TODO";
-    let results = run_test_search(root, query)?;
-    assert_eq!(results, vec!["src/user.rs"]);
+    let results = run_test_search(root, query).expect("run test search");
+    assert_eq!(
+        results,
+        vec!["src/user.rs"],
+        "only src/user.rs should match"
+    );
 
     // Find a struct named 'Order' that also has a 'TODO' comment (it doesn't).
     let query_no_match = "struct:Order & comment:TODO";
-    let results_no_match = run_test_search(root, query_no_match)?;
-    assert!(results_no_match.is_empty());
-
-    Ok(())
+    let results_no_match = run_test_search(root, query_no_match).expect("run test search");
+    assert!(
+        results_no_match.is_empty(),
+        "expected no matches, got {results_no_match:?}"
+    );
 }
 
 #[test]
-fn test_query_combining_metadata_and_semantic_predicates() -> Result<()> {
-    let dir = setup_test_project()?;
+fn test_query_combining_metadata_and_semantic_predicates() {
+    let dir = setup_test_project().expect("set up test project");
     let root = dir.path();
 
     // Find a struct named 'User' but only within the 'src' directory.
     let query = "in:src & struct:User";
-    let results = run_test_search(root, query)?;
-    assert_eq!(results, vec!["src/user.rs"]);
+    let results = run_test_search(root, query).expect("run test search");
+    assert_eq!(
+        results,
+        vec!["src/user.rs"],
+        "only src/user.rs should match"
+    );
 
     // Search for a function inside the 'docs' directory (it won't find one).
     let query_no_match = "in:docs & func:test_user";
-    let results_no_match = run_test_search(root, query_no_match)?;
-    assert!(results_no_match.is_empty());
-
-    Ok(())
+    let results_no_match = run_test_search(root, query_no_match).expect("run test search");
+    assert!(
+        results_no_match.is_empty(),
+        "expected no matches, got {results_no_match:?}"
+    );
 }
 
 #[test]
 #[cfg(unix)] // This test relies on Unix-style permissions and paths
-fn test_search_fails_on_unwritable_output_path() -> Result<()> {
-    let dir = setup_test_project()?;
+fn test_search_fails_on_unwritable_output_path() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = setup_test_project().expect("set up test project");
     let root = dir.path();
     let unwritable_dir = root.join("unwritable");
-    fs::create_dir(&unwritable_dir)?;
+    fs::create_dir(&unwritable_dir).expect("create unwritable dir");
 
-    // Make directory read-only
-    let mut perms = fs::metadata(&unwritable_dir)?.permissions();
-    perms.set_readonly(true);
-    fs::set_permissions(&unwritable_dir, perms)?;
+    // Make directory read-only (owner r-x only).
+    fs::set_permissions(&unwritable_dir, fs::Permissions::from_mode(0o500))
+        .expect("make directory read-only");
 
     let output_path = unwritable_dir.join("output.txt");
 
@@ -145,43 +164,49 @@ fn test_search_fails_on_unwritable_output_path() -> Result<()> {
     // Call the full `run_search` which attempts to create the file
     let result = run_search(args);
 
-    assert!(result.is_err());
-    let error_message = result.unwrap_err().to_string();
+    // `{:#}` renders the whole context chain, so added context layers keep the OS cause visible.
+    let error_message = format!(
+        "{:#}",
+        result.expect_err("writing into a read-only directory must fail")
+    );
     assert!(
         error_message.contains("Permission denied") || error_message.contains("os error 13"),
-        "Error message should indicate a permission issue"
+        "Error message should indicate a permission issue, got: {error_message}"
     );
 
-    // Set back to writable so tempdir can clean up
-    let mut perms = fs::metadata(&unwritable_dir)?.permissions();
-    perms.set_readonly(false);
-    fs::set_permissions(&unwritable_dir, perms)?;
-
-    Ok(())
+    // Restore owner-only write access so tempdir can clean up.
+    fs::set_permissions(&unwritable_dir, fs::Permissions::from_mode(0o700))
+        .expect("restore directory permissions");
 }
 
 #[test]
-fn test_query_with_literal_glob_character() -> Result<()> {
-    let dir = setup_test_project()?;
+fn test_query_with_literal_glob_character() {
+    let dir = setup_test_project().expect("set up test project");
     let root = dir.path();
 
     // The single quotes in the RQL string are crucial
     let query = "contains:'value * 2'";
-    let results = run_test_search(root, query)?;
+    let results = run_test_search(root, query).expect("run test search");
 
-    assert_eq!(results, vec!["src/special.txt"]);
-    Ok(())
+    assert_eq!(
+        results,
+        vec!["src/special.txt"],
+        "only src/special.txt should match"
+    );
 }
 
 #[test]
-fn test_query_with_escaped_quote() -> Result<()> {
-    let dir = setup_test_project()?;
+fn test_query_with_escaped_quote() {
+    let dir = setup_test_project().expect("set up test project");
     let root = dir.path();
 
     // Using double quotes for the value allows it to contain a single quote.
     let query = "contains:\"user's settings\"";
-    let results = run_test_search(root, query)?;
+    let results = run_test_search(root, query).expect("run test search");
 
-    assert_eq!(results, vec!["src/special.txt"]);
-    Ok(())
+    assert_eq!(
+        results,
+        vec!["src/special.txt"],
+        "only src/special.txt should match"
+    );
 }

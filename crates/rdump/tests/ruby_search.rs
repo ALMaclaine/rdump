@@ -1,3 +1,5 @@
+//! CLI integration tests for Ruby code-aware predicates.
+
 use predicates::prelude::*;
 mod common;
 use common::{setup_custom_project, setup_fixture};
@@ -9,7 +11,7 @@ use common::{setup_custom_project, setup_fixture};
 #[test]
 fn test_def_predicate_ruby() {
     let dir = setup_fixture("ruby_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("def:Greeter")
@@ -21,7 +23,7 @@ fn test_def_predicate_ruby() {
 #[test]
 fn test_func_predicate_ruby() {
     let dir = setup_fixture("ruby_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:greet")
@@ -33,7 +35,7 @@ fn test_func_predicate_ruby() {
 #[test]
 fn test_import_predicate_ruby() {
     let dir = setup_fixture("ruby_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("import:require")
@@ -45,7 +47,7 @@ fn test_import_predicate_ruby() {
 #[test]
 fn test_call_predicate_ruby() {
     let dir = setup_fixture("ruby_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("call:greet")
@@ -57,7 +59,7 @@ fn test_call_predicate_ruby() {
 #[test]
 fn test_str_predicate_ruby() {
     let dir = setup_fixture("ruby_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("str:Hello")
@@ -73,7 +75,7 @@ fn test_str_predicate_ruby() {
 #[test]
 fn test_ruby_class_greeter() {
     let dir = setup_fixture("ruby_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("class:Greeter")
@@ -89,7 +91,7 @@ fn test_ruby_class_greeter() {
 #[test]
 fn test_ruby_class_and_func() {
     let dir = setup_fixture("ruby_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("class:Greeter & func:greet")
@@ -101,7 +103,7 @@ fn test_ruby_class_and_func() {
 #[test]
 fn test_ruby_or_operations() {
     let dir = setup_fixture("ruby_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:greet | class:Greeter")
@@ -127,7 +129,7 @@ end
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("module:StringUtils & func:reverse")
@@ -152,7 +154,7 @@ end
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("class:User & func:initialize")
@@ -178,7 +180,7 @@ end
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("class:Collection & func:each")
@@ -206,7 +208,7 @@ end
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("class:Dog | class:Animal")
@@ -222,7 +224,7 @@ end
 #[test]
 fn test_ruby_not_found() {
     let dir = setup_fixture("ruby_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("class:NonExistent & ext:rb")

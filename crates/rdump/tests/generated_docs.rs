@@ -1,3 +1,9 @@
+//! Checks that committed `docs/generated` files match the current generators.
+#![cfg(test)]
+
+#[path = "support/linked_deps.rs"]
+mod linked_deps;
+
 use rdump::predicates::code_aware::profiles::render_language_profile_reference;
 use rdump::support_matrix::render_support_matrix_markdown;
 

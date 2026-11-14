@@ -1,4 +1,6 @@
-use super::LanguageProfile;
+//! Tree-sitter language profile for `rust` files.
+
+use super::{LanguageProfile, set_query};
 use crate::parser::PredicateKey;
 use std::collections::HashMap;
 
@@ -24,17 +26,18 @@ pub(super) fn create_rust_profile() -> LanguageProfile {
     ]
     .join("\n");
 
-    queries.insert(PredicateKey::Def, def_query);
-    queries.insert(PredicateKey::Struct, struct_query.to_string());
-    queries.insert(PredicateKey::Enum, enum_query.to_string());
-    queries.insert(PredicateKey::Trait, trait_query.to_string());
-    queries.insert(PredicateKey::Type, type_query.to_string());
-    queries.insert(PredicateKey::Impl, impl_query.to_string());
-    queries.insert(PredicateKey::Macro, macro_query.to_string());
-    queries.insert(PredicateKey::Module, module_query.to_string());
+    set_query(&mut queries, PredicateKey::Def, def_query);
+    set_query(&mut queries, PredicateKey::Struct, struct_query.to_string());
+    set_query(&mut queries, PredicateKey::Enum, enum_query.to_string());
+    set_query(&mut queries, PredicateKey::Trait, trait_query.to_string());
+    set_query(&mut queries, PredicateKey::Type, type_query.to_string());
+    set_query(&mut queries, PredicateKey::Impl, impl_query.to_string());
+    set_query(&mut queries, PredicateKey::Macro, macro_query.to_string());
+    set_query(&mut queries, PredicateKey::Module, module_query.to_string());
 
     // Query for standalone functions and methods in traits or impls.
-    queries.insert(
+    set_query(
+        &mut queries,
         PredicateKey::Func,
         "
         [
@@ -45,23 +48,27 @@ pub(super) fn create_rust_profile() -> LanguageProfile {
         .to_string(),
     );
     // Query for the entire `use` declaration. We will match against its text content.
-    queries.insert(
+    set_query(
+        &mut queries,
         PredicateKey::Import,
         "\n        (use_declaration) @match\n        ".to_string(),
     );
 
     // Query for function and method call sites.
-    queries.insert(
+    set_query(
+        &mut queries,
         PredicateKey::Call,
         "\n       (call_expression\n           function: [\n               (identifier) @match\n               (field_expression field: (field_identifier) @match)\n           ]\n       )\n       (macro_invocation macro: (identifier) @match)\n       "
         .to_string(),
     );
 
-    queries.insert(
+    set_query(
+        &mut queries,
         PredicateKey::Comment,
         "[(line_comment) @match (block_comment) @match]".to_string(),
     );
-    queries.insert(
+    set_query(
+        &mut queries,
         PredicateKey::Str,
         "[(string_literal) @match (raw_string_literal) @match]".to_string(),
     );

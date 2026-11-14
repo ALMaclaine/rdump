@@ -1,4 +1,6 @@
-use super::LanguageProfile;
+//! Tree-sitter language profile for `cpp` files.
+
+use super::{LanguageProfile, set_query};
 use crate::parser::PredicateKey;
 use std::collections::HashMap;
 
@@ -29,28 +31,39 @@ pub(super) fn create_cpp_profile() -> LanguageProfile {
 
     let macro_query = "[(preproc_def name: (identifier) @match) (preproc_function_def name: (identifier) @match)]";
 
-    queries.insert(
+    set_query(
+        &mut queries,
         PredicateKey::Def,
         [class_query, struct_query, enum_query, func_query].join("\n"),
     );
-    queries.insert(PredicateKey::Class, class_query.to_string());
-    queries.insert(PredicateKey::Struct, struct_query.to_string());
-    queries.insert(PredicateKey::Enum, enum_query.to_string());
+    set_query(&mut queries, PredicateKey::Class, class_query.to_string());
+    set_query(&mut queries, PredicateKey::Struct, struct_query.to_string());
+    set_query(&mut queries, PredicateKey::Enum, enum_query.to_string());
     // Type alias queries omitted to keep grammar-compat simple.
-    queries.insert(PredicateKey::Func, func_query.to_string());
-    queries.insert(PredicateKey::Macro, macro_query.to_string());
+    set_query(&mut queries, PredicateKey::Func, func_query.to_string());
+    set_query(&mut queries, PredicateKey::Macro, macro_query.to_string());
 
     // --- Calls & Imports ---
-    queries.insert(
+    set_query(
+        &mut queries,
         PredicateKey::Call,
         "(call_expression function: [ (identifier) @match (field_expression field: (field_identifier) @match) (qualified_identifier name: (identifier) @match) ])"
             .to_string(),
     );
-    queries.insert(PredicateKey::Import, "(preproc_include) @match".to_string());
+    set_query(
+        &mut queries,
+        PredicateKey::Import,
+        "(preproc_include) @match".to_string(),
+    );
 
     // --- Comments / Strings ---
-    queries.insert(PredicateKey::Comment, "(comment) @match".to_string());
-    queries.insert(
+    set_query(
+        &mut queries,
+        PredicateKey::Comment,
+        "(comment) @match".to_string(),
+    );
+    set_query(
+        &mut queries,
         PredicateKey::Str,
         "[ (string_literal) @match (raw_string_literal) @match ]".to_string(),
     );

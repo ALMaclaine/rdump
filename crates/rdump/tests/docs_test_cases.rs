@@ -1,3 +1,9 @@
+//! Parses documented example queries and checks the predicates they use.
+#![cfg(test)]
+
+#[path = "support/linked_deps.rs"]
+mod linked_deps;
+
 use rdump::{
     parser::{self, AstNode, PredicateKey},
     predicates,

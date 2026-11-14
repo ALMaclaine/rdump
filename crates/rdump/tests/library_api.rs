@@ -1,48 +1,15 @@
+//! Integration tests for the public `rdump` library API (`search`, `search_iter`, options).
+#![cfg(test)]
+
+mod common;
+
 use anyhow::Result;
 use rdump::search_iter;
 use rdump::{SearchOptions, search};
-use std::env;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::LazyLock;
-use std::sync::Mutex;
 use tempfile::{TempDir, tempdir};
-
-static ENV_MUTEX: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
-
-fn lock_env() -> std::sync::MutexGuard<'static, ()> {
-    ENV_MUTEX.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-struct EnvVarGuard {
-    key: String,
-    prev: Option<String>,
-}
-
-impl EnvVarGuard {
-    fn new(key: &str, value: &str) -> Self {
-        let prev = env::var(key).ok();
-        // FIXME: Audit that the environment access only happens in single-threaded code.
-        unsafe { env::set_var(key, value) };
-        Self {
-            key: key.to_string(),
-            prev,
-        }
-    }
-}
-
-impl Drop for EnvVarGuard {
-    fn drop(&mut self) {
-        if let Some(prev) = &self.prev {
-            // FIXME: Audit that the environment access only happens in single-threaded code.
-            unsafe { env::set_var(&self.key, prev) };
-        } else {
-            // FIXME: Audit that the environment access only happens in single-threaded code.
-            unsafe { env::remove_var(&self.key) };
-        }
-    }
-}
 
 // =============================================================================
 // Test Fixtures
@@ -100,7 +67,7 @@ fn create_multi_lang_fixtures() -> Result<TempDir> {
     Ok(dir)
 }
 
-fn write_nested_file(root: &PathBuf, relative: &str, content: &str) {
+fn write_nested_file(root: &Path, relative: &str, content: &str) {
     let path = root.join(relative);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).unwrap();
@@ -108,9 +75,9 @@ fn write_nested_file(root: &PathBuf, relative: &str, content: &str) {
     fs::write(path, content).unwrap();
 }
 
-fn create_binary_file(dir: &PathBuf, name: &str) {
-    let mut data = vec![0u8; 16];
-    data[0] = 0;
+fn create_binary_file(dir: &Path, name: &str) {
+    // NUL bytes make the file binary for rdump's content sniffing.
+    let data = vec![0u8; 16];
     fs::write(dir.join(name), data).unwrap();
 }
 
@@ -119,8 +86,8 @@ fn create_binary_file(dir: &PathBuf, name: &str) {
 // =============================================================================
 
 #[test]
-fn test_basic_extension_search() -> Result<()> {
-    let dir = create_rust_fixtures()?;
+fn test_basic_extension_search() {
+    let dir = create_rust_fixtures().unwrap();
 
     let results = search(
         "ext:rs",
@@ -128,17 +95,16 @@ fn test_basic_extension_search() -> Result<()> {
             root: dir.path().to_path_buf(),
             ..Default::default()
         },
-    )?;
+    )
+    .unwrap();
 
     assert_eq!(results.len(), 3, "expected three rust files");
     assert!(results.iter().all(|r| r.path.extension().unwrap() == "rs"));
-
-    Ok(())
 }
 
 #[test]
-fn test_search_with_no_results() -> Result<()> {
-    let dir = create_rust_fixtures()?;
+fn test_search_with_no_results() {
+    let dir = create_rust_fixtures().unwrap();
 
     let results = search(
         "ext:py",
@@ -146,10 +112,10 @@ fn test_search_with_no_results() -> Result<()> {
             root: dir.path().to_path_buf(),
             ..Default::default()
         },
-    )?;
+    )
+    .unwrap();
 
     assert!(results.is_empty());
-    Ok(())
 }
 
 #[test]
@@ -187,8 +153,8 @@ fn test_invalid_query_syntax() {
 // =============================================================================
 
 #[test]
-fn test_function_predicate() -> Result<()> {
-    let dir = create_rust_fixtures()?;
+fn test_function_predicate() {
+    let dir = create_rust_fixtures().unwrap();
 
     let results = search(
         "func:main",
@@ -196,21 +162,45 @@ fn test_function_predicate() -> Result<()> {
             root: dir.path().to_path_buf(),
             ..Default::default()
         },
-    )?;
+    )
+    .unwrap();
 
     assert_eq!(results.len(), 1);
-    assert_eq!(results[0].path.file_name().unwrap(), "main.rs");
-    assert!(!results[0].is_whole_file_match());
-    assert!(!results[0].matches.is_empty());
+    assert_eq!(
+        results
+            .first()
+            .expect("results has an element at index 0")
+            .path
+            .file_name()
+            .unwrap(),
+        "main.rs"
+    );
+    assert!(
+        !results
+            .first()
+            .expect("results has an element at index 0")
+            .is_whole_file_match()
+    );
+    assert!(
+        !results
+            .first()
+            .expect("results has an element at index 0")
+            .matches
+            .is_empty()
+    );
 
-    let m = &results[0].matches[0];
+    let m = results
+        .first()
+        .expect("results has an element at index 0")
+        .matches
+        .first()
+        .expect("matches has an element at index 0");
     assert!(m.byte_range.end > m.byte_range.start);
-    Ok(())
 }
 
 #[test]
-fn test_function_predicate_multiple_matches() -> Result<()> {
-    let dir = create_rust_fixtures()?;
+fn test_function_predicate_multiple_matches() {
+    let dir = create_rust_fixtures().unwrap();
 
     let results = search(
         "func:add | func:subtract",
@@ -218,12 +208,27 @@ fn test_function_predicate_multiple_matches() -> Result<()> {
             root: dir.path().to_path_buf(),
             ..Default::default()
         },
-    )?;
+    )
+    .unwrap();
 
     assert_eq!(results.len(), 1);
-    assert_eq!(results[0].path.file_name().unwrap(), "lib.rs");
-    assert_eq!(results[0].matches.len(), 2);
-    Ok(())
+    assert_eq!(
+        results
+            .first()
+            .expect("results has an element at index 0")
+            .path
+            .file_name()
+            .unwrap(),
+        "lib.rs"
+    );
+    assert_eq!(
+        results
+            .first()
+            .expect("results has an element at index 0")
+            .matches
+            .len(),
+        2
+    );
 }
 
 // =============================================================================
@@ -231,8 +236,8 @@ fn test_function_predicate_multiple_matches() -> Result<()> {
 // =============================================================================
 
 #[test]
-fn test_and_query() -> Result<()> {
-    let dir = create_rust_fixtures()?;
+fn test_and_query() {
+    let dir = create_rust_fixtures().unwrap();
 
     let results = search(
         "ext:rs & func:main",
@@ -240,16 +245,24 @@ fn test_and_query() -> Result<()> {
             root: dir.path().to_path_buf(),
             ..Default::default()
         },
-    )?;
+    )
+    .unwrap();
 
     assert_eq!(results.len(), 1);
-    assert_eq!(results[0].path.file_name().unwrap(), "main.rs");
-    Ok(())
+    assert_eq!(
+        results
+            .first()
+            .expect("results has an element at index 0")
+            .path
+            .file_name()
+            .unwrap(),
+        "main.rs"
+    );
 }
 
 #[test]
-fn test_or_query() -> Result<()> {
-    let dir = create_multi_lang_fixtures()?;
+fn test_or_query() {
+    let dir = create_multi_lang_fixtures().unwrap();
 
     let results = search(
         "ext:py | ext:js",
@@ -257,7 +270,8 @@ fn test_or_query() -> Result<()> {
             root: dir.path().to_path_buf(),
             ..Default::default()
         },
-    )?;
+    )
+    .unwrap();
 
     assert_eq!(results.len(), 2);
     let extensions: Vec<_> = results
@@ -266,12 +280,11 @@ fn test_or_query() -> Result<()> {
         .collect();
     assert!(extensions.contains(&"py".to_string()));
     assert!(extensions.contains(&"js".to_string()));
-    Ok(())
 }
 
 #[test]
-fn test_not_query() -> Result<()> {
-    let dir = create_multi_lang_fixtures()?;
+fn test_not_query() {
+    let dir = create_multi_lang_fixtures().unwrap();
 
     let results = search(
         "!ext:rs",
@@ -279,18 +292,18 @@ fn test_not_query() -> Result<()> {
             root: dir.path().to_path_buf(),
             ..Default::default()
         },
-    )?;
+    )
+    .unwrap();
 
     assert_eq!(results.len(), 2);
     for result in &results {
         assert_ne!(result.path.extension().unwrap(), "rs");
     }
-    Ok(())
 }
 
 #[test]
-fn test_complex_compound_query() -> Result<()> {
-    let dir = create_rust_fixtures()?;
+fn test_complex_compound_query() {
+    let dir = create_rust_fixtures().unwrap();
 
     let results = search(
         "ext:rs & (contains:\"Hello\" | func:add)",
@@ -298,7 +311,8 @@ fn test_complex_compound_query() -> Result<()> {
             root: dir.path().to_path_buf(),
             ..Default::default()
         },
-    )?;
+    )
+    .unwrap();
 
     let names: Vec<_> = results
         .iter()
@@ -306,7 +320,6 @@ fn test_complex_compound_query() -> Result<()> {
         .collect();
     assert!(names.contains(&"main.rs"));
     assert!(names.contains(&"lib.rs"));
-    Ok(())
 }
 
 // =============================================================================
@@ -314,8 +327,8 @@ fn test_complex_compound_query() -> Result<()> {
 // =============================================================================
 
 #[test]
-fn test_whole_file_match() -> Result<()> {
-    let dir = create_rust_fixtures()?;
+fn test_whole_file_match() {
+    let dir = create_rust_fixtures().unwrap();
 
     let results = search(
         "ext:rs",
@@ -323,22 +336,21 @@ fn test_whole_file_match() -> Result<()> {
             root: dir.path().to_path_buf(),
             ..Default::default()
         },
-    )?;
+    )
+    .unwrap();
 
     for result in &results {
         assert!(result.is_whole_file_match());
         assert!(result.matches.is_empty());
         assert!(!result.content.is_empty());
     }
-
-    Ok(())
 }
 
 #[test]
-fn test_whole_file_match_content_available() -> Result<()> {
-    let dir = tempdir()?;
+fn test_whole_file_match_content_available() {
+    let dir = tempdir().unwrap();
     let content = "fn specific_content() { 42 }";
-    fs::write(dir.path().join("test.rs"), content)?;
+    fs::write(dir.path().join("test.rs"), content).unwrap();
 
     let results = search(
         "ext:rs",
@@ -346,12 +358,23 @@ fn test_whole_file_match_content_available() -> Result<()> {
             root: dir.path().to_path_buf(),
             ..Default::default()
         },
-    )?;
+    )
+    .unwrap();
 
     assert_eq!(results.len(), 1);
-    assert!(results[0].is_whole_file_match());
-    assert_eq!(results[0].content, content);
-    Ok(())
+    assert!(
+        results
+            .first()
+            .expect("results has an element at index 0")
+            .is_whole_file_match()
+    );
+    assert_eq!(
+        results
+            .first()
+            .expect("results has an element at index 0")
+            .content,
+        content
+    );
 }
 
 // =============================================================================
@@ -359,12 +382,13 @@ fn test_whole_file_match_content_available() -> Result<()> {
 // =============================================================================
 
 #[test]
-fn test_match_line_numbers_are_one_indexed() -> Result<()> {
-    let dir = tempdir()?;
+fn test_match_line_numbers_are_one_indexed() {
+    let dir = tempdir().unwrap();
     fs::write(
         dir.path().join("test.rs"),
         "// line 1\n// line 2\nfn target() {}\n// line 4\n",
-    )?;
+    )
+    .unwrap();
 
     let results = search(
         "func:target",
@@ -372,18 +396,23 @@ fn test_match_line_numbers_are_one_indexed() -> Result<()> {
             root: dir.path().to_path_buf(),
             ..Default::default()
         },
-    )?;
+    )
+    .unwrap();
 
     assert_eq!(results.len(), 1);
-    let m = &results[0].matches[0];
+    let m = results
+        .first()
+        .expect("results has an element at index 0")
+        .matches
+        .first()
+        .expect("matches has an element at index 0");
     assert_eq!(m.start_line, 3);
     assert_eq!(m.end_line, 3);
-    Ok(())
 }
 
 #[test]
-fn test_match_multiline() -> Result<()> {
-    let dir = tempdir()?;
+fn test_match_multiline() {
+    let dir = tempdir().unwrap();
     fs::write(
         dir.path().join("test.rs"),
         r#"fn multiline(
@@ -392,7 +421,8 @@ fn test_match_multiline() -> Result<()> {
 ) -> i32 {
     arg1 + arg2
 }"#,
-    )?;
+    )
+    .unwrap();
 
     let results = search(
         "func:multiline",
@@ -400,23 +430,34 @@ fn test_match_multiline() -> Result<()> {
             root: dir.path().to_path_buf(),
             ..Default::default()
         },
-    )?;
+    )
+    .unwrap();
 
     assert_eq!(results.len(), 1);
-    let m = &results[0].matches[0];
+    let m = results
+        .first()
+        .expect("results has an element at index 0")
+        .matches
+        .first()
+        .expect("matches has an element at index 0");
     assert_eq!(m.start_line, 1);
     assert!(m.end_line >= m.start_line);
     let line_count = m.line_count();
     assert!(line_count >= 1);
-    assert!(results[0].content.contains("arg2"));
-    Ok(())
+    assert!(
+        results
+            .first()
+            .expect("results has an element at index 0")
+            .content
+            .contains("arg2")
+    );
 }
 
 #[test]
-fn test_match_byte_range() -> Result<()> {
-    let dir = tempdir()?;
+fn test_match_byte_range() {
+    let dir = tempdir().unwrap();
     let content = "fn foo() {}";
-    fs::write(dir.path().join("test.rs"), content)?;
+    fs::write(dir.path().join("test.rs"), content).unwrap();
 
     let results = search(
         "func:foo",
@@ -424,11 +465,20 @@ fn test_match_byte_range() -> Result<()> {
             root: dir.path().to_path_buf(),
             ..Default::default()
         },
-    )?;
+    )
+    .unwrap();
 
-    let m = &results[0].matches[0];
-    assert_eq!(&content[m.byte_range.clone()], m.text);
-    Ok(())
+    let m = results
+        .first()
+        .expect("results has an element at index 0")
+        .matches
+        .first()
+        .expect("matches has an element at index 0");
+    assert_eq!(
+        content.get(m.byte_range.clone()),
+        Some(m.text.as_str()),
+        "match byte range should select the matched text"
+    );
 }
 
 // =============================================================================
@@ -436,12 +486,13 @@ fn test_match_byte_range() -> Result<()> {
 // =============================================================================
 
 #[test]
-fn test_matched_lines_helper() -> Result<()> {
-    let dir = tempdir()?;
+fn test_matched_lines_helper() {
+    let dir = tempdir().unwrap();
     fs::write(
         dir.path().join("test.rs"),
         "fn a() {}\nfn b() {}\nfn c() {}\n",
-    )?;
+    )
+    .unwrap();
 
     let results = search(
         "func:a | func:b | func:c",
@@ -449,20 +500,24 @@ fn test_matched_lines_helper() -> Result<()> {
             root: dir.path().to_path_buf(),
             ..Default::default()
         },
-    )?;
+    )
+    .unwrap();
 
-    let lines = results[0].matched_lines();
+    let lines = results
+        .first()
+        .expect("results has an element at index 0")
+        .matched_lines();
     assert_eq!(lines, vec![1, 2, 3]);
-    Ok(())
 }
 
 #[test]
-fn test_match_count_helper() -> Result<()> {
-    let dir = tempdir()?;
+fn test_match_count_helper() {
+    let dir = tempdir().unwrap();
     fs::write(
         dir.path().join("test.rs"),
         "fn a() {}\nfn b() {}\nfn c() {}\n",
-    )?;
+    )
+    .unwrap();
 
     let results = search(
         "func:a | func:b",
@@ -470,10 +525,16 @@ fn test_match_count_helper() -> Result<()> {
             root: dir.path().to_path_buf(),
             ..Default::default()
         },
-    )?;
+    )
+    .unwrap();
 
-    assert_eq!(results[0].match_count(), 2);
-    Ok(())
+    assert_eq!(
+        results
+            .first()
+            .expect("results has an element at index 0")
+            .match_count(),
+        2
+    );
 }
 
 // =============================================================================
@@ -481,38 +542,31 @@ fn test_match_count_helper() -> Result<()> {
 // =============================================================================
 
 #[test]
-fn test_empty_query_with_preset() -> Result<()> {
-    let _lock = lock_env();
-    let dir = tempdir()?;
-    let config_root = dir.path().join("config");
-    let preset_dir = config_root.join("rdump");
-    fs::create_dir_all(&preset_dir)?;
-    fs::write(
-        preset_dir.join("config.toml"),
-        r#"
-            [presets]
-            rust = "ext:rs"
-        "#,
-    )?;
+fn test_empty_query_with_preset() {
+    common::run_in_child_with_env(
+        "test_empty_query_with_preset",
+        || common::setup_preset_project("[presets]\nrust = \"ext:rs\"\n"),
+        common::preset_config_env,
+        |root| {
+            let results = search(
+                "",
+                SearchOptions {
+                    root: root.join("code"),
+                    presets: vec!["rust".to_string()],
+                    ..Default::default()
+                },
+            )
+            .expect("search with rust preset");
 
-    let file = dir.path().join("code").join("main.rs");
-    fs::create_dir_all(file.parent().unwrap())?;
-    fs::write(&file, "fn main() {}")?;
-
-    let _guard = EnvVarGuard::new("RDUMP_TEST_CONFIG_DIR", config_root.to_str().unwrap());
-
-    let results = search(
-        "",
-        SearchOptions {
-            root: file.parent().unwrap().to_path_buf(),
-            presets: vec!["rust".to_string()],
-            ..Default::default()
+            assert_eq!(results.len(), 1, "rust preset should match only main.rs");
+            let first = results.first().expect("one result");
+            assert_eq!(
+                first.path.extension().and_then(|ext| ext.to_str()),
+                Some("rs"),
+                "preset result should be a Rust file"
+            );
         },
-    )?;
-
-    assert_eq!(results.len(), 1);
-    assert_eq!(results[0].path.extension().unwrap(), "rs");
-    Ok(())
+    );
 }
 
 // =============================================================================
@@ -520,8 +574,8 @@ fn test_empty_query_with_preset() -> Result<()> {
 // =============================================================================
 
 #[test]
-fn test_search_iter_basic() -> Result<()> {
-    let dir = create_rust_fixtures()?;
+fn test_search_iter_basic() {
+    let dir = create_rust_fixtures().unwrap();
 
     let iter = search_iter(
         "ext:rs",
@@ -529,18 +583,18 @@ fn test_search_iter_basic() -> Result<()> {
             root: dir.path().to_path_buf(),
             ..Default::default()
         },
-    )?;
+    )
+    .unwrap();
 
-    let results: Vec<_> = iter.collect::<Result<Vec<_>, _>>()?;
+    let results: Vec<_> = iter.collect::<Result<Vec<_>, _>>().unwrap();
     assert_eq!(results.len(), 3);
-    Ok(())
 }
 
 #[test]
-fn test_search_iter_early_termination() -> Result<()> {
-    let dir = tempdir()?;
+fn test_search_iter_early_termination() {
+    let dir = tempdir().unwrap();
     for i in 0..50 {
-        fs::write(dir.path().join(format!("file{i}.rs")), "fn main() {}")?;
+        fs::write(dir.path().join(format!("file{i}.rs")), "fn main() {}").unwrap();
     }
 
     let iter = search_iter(
@@ -549,58 +603,58 @@ fn test_search_iter_early_termination() -> Result<()> {
             root: dir.path().to_path_buf(),
             ..Default::default()
         },
-    )?;
+    )
+    .unwrap();
 
-    let first_five: Vec<_> = iter.take(5).collect::<Result<Vec<_>, _>>()?;
+    let first_five: Vec<_> = iter.take(5).collect::<Result<Vec<_>, _>>().unwrap();
     assert_eq!(first_five.len(), 5);
-    Ok(())
 }
 
 #[test]
-fn test_search_iter_size_hint() -> Result<()> {
-    let dir = create_rust_fixtures()?;
+fn test_search_iter_size_hint() {
+    let dir = create_rust_fixtures().unwrap();
     let iter = search_iter(
         "ext:rs",
         SearchOptions {
             root: dir.path().to_path_buf(),
             ..Default::default()
         },
-    )?;
+    )
+    .unwrap();
 
     let (lower, upper) = iter.size_hint();
     assert_eq!(lower, 0);
     assert_eq!(upper, Some(3));
-    Ok(())
 }
 
 #[test]
-fn test_search_iter_remaining() -> Result<()> {
-    let dir = create_rust_fixtures()?;
+fn test_search_iter_remaining() {
+    let dir = create_rust_fixtures().unwrap();
     let mut iter = search_iter(
         "ext:rs",
         SearchOptions {
             root: dir.path().to_path_buf(),
             ..Default::default()
         },
-    )?;
+    )
+    .unwrap();
 
     assert_eq!(iter.remaining(), 3);
-    iter.next();
+    let _first = iter.next();
     assert_eq!(iter.remaining(), 2);
-    iter.next();
+    let _second = iter.next();
     assert_eq!(iter.remaining(), 1);
-    iter.next();
+    let _third = iter.next();
     assert_eq!(iter.remaining(), 0);
-    Ok(())
 }
 
 #[test]
-fn test_search_iter_skip_errors() -> Result<()> {
-    let dir = tempdir()?;
+fn test_search_iter_skip_errors() {
+    let dir = tempdir().unwrap();
     let ok = dir.path().join("good.rs");
     let stale = dir.path().join("stale.rs");
-    fs::write(&ok, "fn main() {}")?;
-    fs::write(&stale, "fn stale() {}")?;
+    fs::write(&ok, "fn main() {}").unwrap();
+    fs::write(&stale, "fn stale() {}").unwrap();
 
     let iter = search_iter(
         "ext:rs",
@@ -608,13 +662,19 @@ fn test_search_iter_skip_errors() -> Result<()> {
             root: dir.path().to_path_buf(),
             ..Default::default()
         },
-    )?;
+    )
+    .unwrap();
 
-    fs::remove_file(stale)?;
+    fs::remove_file(stale).unwrap();
     let results: Vec<_> = iter.filter_map(Result::ok).collect();
     assert_eq!(results.len(), 1);
-    assert_eq!(results[0].path, ok);
-    Ok(())
+    assert_eq!(
+        results
+            .first()
+            .expect("results has an element at index 0")
+            .path,
+        ok
+    );
 }
 
 // =============================================================================
@@ -622,11 +682,11 @@ fn test_search_iter_skip_errors() -> Result<()> {
 // =============================================================================
 
 #[test]
-fn test_max_depth_option() -> Result<()> {
-    let dir = tempdir()?;
-    write_nested_file(&dir.path().to_path_buf(), "level1.rs", "fn l1() {}");
-    write_nested_file(&dir.path().to_path_buf(), "sub/level2.rs", "fn l2() {}");
-    write_nested_file(&dir.path().to_path_buf(), "sub/sub/level3.rs", "fn l3() {}");
+fn test_max_depth_option() {
+    let dir = tempdir().unwrap();
+    write_nested_file(dir.path(), "level1.rs", "fn l1() {}");
+    write_nested_file(dir.path(), "sub/level2.rs", "fn l2() {}");
+    write_nested_file(dir.path(), "sub/sub/level3.rs", "fn l3() {}");
 
     let results = search(
         "ext:rs",
@@ -635,18 +695,26 @@ fn test_max_depth_option() -> Result<()> {
             max_depth: Some(1),
             ..Default::default()
         },
-    )?;
+    )
+    .unwrap();
 
     assert_eq!(results.len(), 1);
-    assert_eq!(results[0].path.file_name().unwrap(), "level1.rs");
-    Ok(())
+    assert_eq!(
+        results
+            .first()
+            .expect("results has an element at index 0")
+            .path
+            .file_name()
+            .unwrap(),
+        "level1.rs"
+    );
 }
 
 #[test]
-fn test_hidden_files_option() -> Result<()> {
-    let dir = tempdir()?;
-    fs::write(dir.path().join("visible.rs"), "fn main() {}")?;
-    fs::write(dir.path().join(".hidden.rs"), "fn hidden() {}")?;
+fn test_hidden_files_option() {
+    let dir = tempdir().unwrap();
+    fs::write(dir.path().join("visible.rs"), "fn main() {}").unwrap();
+    fs::write(dir.path().join(".hidden.rs"), "fn hidden() {}").unwrap();
 
     let visible_only = search(
         "ext:rs",
@@ -654,7 +722,8 @@ fn test_hidden_files_option() -> Result<()> {
             root: dir.path().to_path_buf(),
             ..Default::default()
         },
-    )?;
+    )
+    .unwrap();
     assert_eq!(visible_only.len(), 1);
 
     let include_hidden = search(
@@ -664,21 +733,21 @@ fn test_hidden_files_option() -> Result<()> {
             hidden: true,
             ..Default::default()
         },
-    )?;
+    )
+    .unwrap();
     assert_eq!(include_hidden.len(), 2);
-    Ok(())
 }
 
 #[test]
-fn test_no_ignore_option() -> Result<()> {
-    let dir = tempdir()?;
-    Command::new("git")
+fn test_no_ignore_option() {
+    let dir = tempdir().unwrap();
+    let _git_init = Command::new("git")
         .arg("init")
         .current_dir(dir.path())
         .output()
         .unwrap();
-    fs::write(dir.path().join(".gitignore"), "*.rs\n")?;
-    fs::write(dir.path().join("ignored.rs"), "fn ignored() {}")?;
+    fs::write(dir.path().join(".gitignore"), "*.rs\n").unwrap();
+    fs::write(dir.path().join("ignored.rs"), "fn ignored() {}").unwrap();
 
     let default_res = search(
         "ext:rs",
@@ -686,7 +755,8 @@ fn test_no_ignore_option() -> Result<()> {
             root: dir.path().to_path_buf(),
             ..Default::default()
         },
-    )?;
+    )
+    .unwrap();
     assert!(default_res.is_empty());
 
     let no_ignore_res = search(
@@ -696,86 +766,72 @@ fn test_no_ignore_option() -> Result<()> {
             no_ignore: true,
             ..Default::default()
         },
-    )?;
+    )
+    .unwrap();
     assert_eq!(no_ignore_res.len(), 1);
-    Ok(())
 }
 
 #[test]
-fn test_presets_option() -> Result<()> {
-    let _lock = lock_env();
-    let dir = tempdir()?;
-    let config_root = dir.path().join("config");
-    let preset_dir = config_root.join("rdump");
-    fs::create_dir_all(&preset_dir)?;
-    fs::write(
-        preset_dir.join("config.toml"),
-        r#"
-            [presets]
-            rust = "ext:rs"
-        "#,
-    )?;
+fn test_presets_option() {
+    common::run_in_child_with_env(
+        "test_presets_option",
+        || common::setup_preset_project("[presets]\nrust = \"ext:rs\"\n"),
+        common::preset_config_env,
+        |root| {
+            let results = search(
+                "",
+                SearchOptions {
+                    root: root.join("code"),
+                    presets: vec!["rust".to_string()],
+                    ..Default::default()
+                },
+            )
+            .expect("search with presets option");
 
-    let code_dir = dir.path().join("code");
-    fs::create_dir_all(&code_dir)?;
-    fs::write(code_dir.join("main.rs"), "fn main() {}")?;
-
-    let _guard = EnvVarGuard::new("RDUMP_TEST_CONFIG_DIR", config_root.to_str().unwrap());
-    let results = search(
-        "",
-        SearchOptions {
-            root: code_dir.clone(),
-            presets: vec!["rust".to_string()],
-            ..Default::default()
+            assert_eq!(results.len(), 1, "rust preset should match only main.rs");
         },
-    )?;
-
-    assert_eq!(results.len(), 1);
-    Ok(())
+    );
 }
 
 #[test]
-fn test_multiple_presets() -> Result<()> {
-    let _lock = lock_env();
-    let dir = tempdir()?;
-    let config_root = dir.path().join("config");
-    let preset_dir = config_root.join("rdump");
-    fs::create_dir_all(&preset_dir)?;
-    fs::write(
-        preset_dir.join("config.toml"),
-        r#"
-            [presets]
-            rust = "ext:rs"
-            has_main = "contains:main"
-        "#,
-    )?;
-
-    let code_dir = dir.path().join("code");
-    fs::create_dir_all(&code_dir)?;
-    fs::write(code_dir.join("main.rs"), "fn main() {}")?;
-
-    let _guard = EnvVarGuard::new("RDUMP_TEST_CONFIG_DIR", config_root.to_str().unwrap());
-    let results = search(
-        "",
-        SearchOptions {
-            root: code_dir.clone(),
-            presets: vec!["rust".to_string(), "has_main".to_string()],
-            ..Default::default()
+fn test_multiple_presets() {
+    common::run_in_child_with_env(
+        "test_multiple_presets",
+        || {
+            common::setup_preset_project(
+                "[presets]\nrust = \"ext:rs\"\nhas_main = \"contains:main\"\n",
+            )
         },
-    )?;
+        common::preset_config_env,
+        |root| {
+            let results = search(
+                "",
+                SearchOptions {
+                    root: root.join("code"),
+                    presets: vec!["rust".to_string(), "has_main".to_string()],
+                    ..Default::default()
+                },
+            )
+            .expect("search with two presets");
 
-    assert_eq!(results.len(), 1);
-    assert_eq!(results[0].path.file_name().unwrap(), "main.rs");
-    Ok(())
+            assert_eq!(results.len(), 1, "both presets should match only main.rs");
+            let first = results.first().expect("one result");
+            assert_eq!(
+                first.path.file_name().and_then(|name| name.to_str()),
+                Some("main.rs"),
+                "combined presets should match main.rs"
+            );
+        },
+    );
 }
 
 #[test]
-fn test_custom_root() -> Result<()> {
-    let dir = tempdir()?;
+fn test_custom_root() {
+    let dir = tempdir().unwrap();
     let nested = dir.path().join("nested");
-    fs::create_dir_all(&nested)?;
-    fs::write(nested.join("inner.rs"), "fn inner() {}")?;
-    fs::write(dir.path().join("outer.rs"), "fn outer() {}")?;
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(nested.join("inner.rs"), "fn inner() {}").unwrap();
+    fs::write(dir.path().join("outer.rs"), "fn outer() {}").unwrap();
 
     let results = search(
         "ext:rs",
@@ -783,11 +839,17 @@ fn test_custom_root() -> Result<()> {
             root: nested.clone(),
             ..Default::default()
         },
-    )?;
+    )
+    .unwrap();
 
     assert_eq!(results.len(), 1);
-    assert!(results[0].path.ends_with("inner.rs"));
-    Ok(())
+    assert!(
+        results
+            .first()
+            .expect("results has an element at index 0")
+            .path
+            .ends_with("inner.rs")
+    );
 }
 
 // =============================================================================
@@ -795,12 +857,13 @@ fn test_custom_root() -> Result<()> {
 // =============================================================================
 
 #[test]
-fn test_unicode_in_file_content() -> Result<()> {
-    let dir = tempdir()?;
+fn test_unicode_in_file_content() {
+    let dir = tempdir().unwrap();
     fs::write(
         dir.path().join("emoji.rs"),
         "fn smile() { println!(\"😄\"); }",
-    )?;
+    )
+    .unwrap();
 
     let results = search(
         r#"contains:"😄""#,
@@ -808,17 +871,17 @@ fn test_unicode_in_file_content() -> Result<()> {
             root: dir.path().to_path_buf(),
             ..Default::default()
         },
-    )?;
+    )
+    .unwrap();
 
     assert_eq!(results.len(), 1);
-    Ok(())
 }
 
 #[test]
-fn test_unicode_in_file_path() -> Result<()> {
-    let dir = tempdir()?;
+fn test_unicode_in_file_path() {
+    let dir = tempdir().unwrap();
     let file = dir.path().join("unicodé.rs");
-    fs::write(&file, "fn unicode_name() {}")?;
+    fs::write(&file, "fn unicode_name() {}").unwrap();
 
     let results = search(
         "ext:rs",
@@ -826,24 +889,26 @@ fn test_unicode_in_file_path() -> Result<()> {
             root: dir.path().to_path_buf(),
             ..Default::default()
         },
-    )?;
+    )
+    .unwrap();
 
     assert_eq!(results.len(), 1);
     assert!(
-        results[0]
+        results
+            .first()
+            .expect("results has an element at index 0")
             .path
             .file_name()
             .unwrap()
             .to_string_lossy()
             .contains("unicod")
     );
-    Ok(())
 }
 
 #[test]
-fn test_empty_file() -> Result<()> {
-    let dir = tempdir()?;
-    fs::write(dir.path().join("empty.rs"), "")?;
+fn test_empty_file() {
+    let dir = tempdir().unwrap();
+    fs::write(dir.path().join("empty.rs"), "").unwrap();
 
     let results = search(
         "ext:rs",
@@ -851,21 +916,28 @@ fn test_empty_file() -> Result<()> {
             root: dir.path().to_path_buf(),
             ..Default::default()
         },
-    )?;
+    )
+    .unwrap();
 
     assert_eq!(results.len(), 1);
-    assert!(results[0].content.is_empty());
-    Ok(())
+    assert!(
+        results
+            .first()
+            .expect("results has an element at index 0")
+            .content
+            .is_empty()
+    );
 }
 
 #[test]
-fn test_very_long_lines() -> Result<()> {
-    let dir = tempdir()?;
+fn test_very_long_lines() {
+    let dir = tempdir().unwrap();
     let long_line = "a".repeat(50_000);
     fs::write(
         dir.path().join("long.rs"),
         format!("fn long() {{ {long_line} }}"),
-    )?;
+    )
+    .unwrap();
 
     let results = search(
         "contains:aaaa",
@@ -873,27 +945,27 @@ fn test_very_long_lines() -> Result<()> {
             root: dir.path().to_path_buf(),
             ..Default::default()
         },
-    )?;
+    )
+    .unwrap();
 
     assert_eq!(results.len(), 1);
-    Ok(())
 }
 
 #[test]
-fn test_symlinks_not_followed_by_default() -> Result<()> {
+fn test_symlinks_not_followed_by_default() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::symlink;
 
-        let root = tempdir()?;
-        let outside = tempdir()?;
+        let root = tempdir().unwrap();
+        let outside = tempdir().unwrap();
         let outside_file = outside.path().join("external.txt");
-        fs::write(&outside_file, "external")?;
+        fs::write(&outside_file, "external").unwrap();
         let inside_file = root.path().join("inside.txt");
-        fs::write(&inside_file, "inside")?;
+        fs::write(&inside_file, "inside").unwrap();
 
         let link_path = root.path().join("link.txt");
-        symlink(&outside_file, &link_path)?;
+        symlink(&outside_file, &link_path).unwrap();
 
         let results = search(
             "ext:txt",
@@ -901,7 +973,8 @@ fn test_symlinks_not_followed_by_default() -> Result<()> {
                 root: root.path().to_path_buf(),
                 ..Default::default()
             },
-        )?;
+        )
+        .unwrap();
 
         let names: Vec<_> = results
             .iter()
@@ -910,13 +983,12 @@ fn test_symlinks_not_followed_by_default() -> Result<()> {
         assert_eq!(results.len(), 1);
         assert!(names.contains(&"inside.txt".to_string()));
     }
-    Ok(())
 }
 
 #[test]
-fn test_binary_file_detection() -> Result<()> {
-    let dir = tempdir()?;
-    create_binary_file(&dir.path().to_path_buf(), "data.bin");
+fn test_binary_file_detection() {
+    let dir = tempdir().unwrap();
+    create_binary_file(dir.path(), "data.bin");
 
     let mut iter = search_iter(
         "ext:bin",
@@ -924,10 +996,11 @@ fn test_binary_file_detection() -> Result<()> {
             root: dir.path().to_path_buf(),
             ..Default::default()
         },
-    )?;
+    )
+    .unwrap();
 
     let first = iter.next().expect("expected an item");
-    let result = first?;
+    let result = first.unwrap();
     assert_eq!(
         result.content_state,
         rdump::ContentState::Skipped {
@@ -941,14 +1014,13 @@ fn test_binary_file_detection() -> Result<()> {
             .iter()
             .any(|diag| diag.message.to_lowercase().contains("binary"))
     );
-    Ok(())
 }
 
 #[test]
-fn test_results_can_be_accessed_after_tempdir_dropped() -> Result<()> {
-    let dir = tempdir()?;
+fn test_results_can_be_accessed_after_tempdir_dropped() {
+    let dir = tempdir().unwrap();
     let file_path = dir.path().join("keep.rs");
-    fs::write(&file_path, "fn keep() {}")?;
+    fs::write(&file_path, "fn keep() {}").unwrap();
 
     let results = search(
         "ext:rs",
@@ -956,10 +1028,16 @@ fn test_results_can_be_accessed_after_tempdir_dropped() -> Result<()> {
             root: dir.path().to_path_buf(),
             ..Default::default()
         },
-    )?;
+    )
+    .unwrap();
 
     drop(dir);
     assert!(!file_path.exists());
-    assert!(!results[0].content.is_empty());
-    Ok(())
+    assert!(
+        !results
+            .first()
+            .expect("results has an element at index 0")
+            .content
+            .is_empty()
+    );
 }

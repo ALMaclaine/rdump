@@ -1,3 +1,9 @@
+//! Tests pinning the stable SDK/CLI contract surface: ordering, metadata, statuses, and envelopes.
+#![cfg(test)]
+
+#[path = "support/linked_deps.rs"]
+mod linked_deps;
+
 use anyhow::{Result, anyhow};
 use rdump::backend::{
     BackendFileType, BackendMetadata, BackendPathIdentity, DiscoveryReport, DiscoveryRequest,
@@ -14,10 +20,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tempfile::tempdir;
 
+/// In-memory file table for [`FakeBackend`]: relative path to (bytes, metadata).
+type FakeFiles = BTreeMap<PathBuf, (Vec<u8>, BackendMetadata)>;
+
 #[derive(Debug)]
 struct FakeBackend {
     root: PathBuf,
-    files: BTreeMap<PathBuf, (Vec<u8>, BackendMetadata)>,
+    files: FakeFiles,
 }
 
 impl FakeBackend {
@@ -26,7 +35,7 @@ impl FakeBackend {
             .into_iter()
             .map(|(relative, bytes)| {
                 let metadata = BackendMetadata {
-                    size_bytes: bytes.len() as u64,
+                    size_bytes: u64::try_from(bytes.len()).expect("fixture size fits in u64"),
                     modified_unix_millis: Some(1_700_000_000_000),
                     readonly: false,
                     permissions_display: "-rw-r--r--".to_string(),
@@ -140,9 +149,24 @@ fn sdk_search_results_are_stably_sorted_by_path() {
         .iter()
         .map(|result| result.path.display().to_string())
         .collect();
-    assert!(paths[0].ends_with("beta.rs"));
-    assert!(paths[1].ends_with("nested/alpha.rs"));
-    assert!(paths[2].ends_with("zeta.rs"));
+    assert!(
+        paths
+            .first()
+            .expect("paths has an element at index 0")
+            .ends_with("beta.rs")
+    );
+    assert!(
+        paths
+            .get(1)
+            .expect("paths has an element at index 1")
+            .ends_with("nested/alpha.rs")
+    );
+    assert!(
+        paths
+            .get(2)
+            .expect("paths has an element at index 2")
+            .ends_with("zeta.rs")
+    );
 }
 
 #[test]
@@ -175,12 +199,32 @@ fn request_path_output_is_sorted_and_includes_metadata() {
         .iter()
         .map(|item| match item {
             SearchItem::Path { path, .. } => path.clone(),
-            other => panic!("expected path item, got {other:?}"),
+            other @ (SearchItem::Summary { .. }
+            | SearchItem::Matches { .. }
+            | SearchItem::Snippets { .. }
+            | SearchItem::Full { .. }) => {
+                panic!("expected path item, got {other:?}")
+            },
         })
         .collect();
-    assert!(paths[0].ends_with("beta.rs"));
-    assert!(paths[1].ends_with("nested/alpha.rs"));
-    assert!(paths[2].ends_with("zeta.rs"));
+    assert!(
+        paths
+            .first()
+            .expect("paths has an element at index 0")
+            .ends_with("beta.rs")
+    );
+    assert!(
+        paths
+            .get(1)
+            .expect("paths has an element at index 1")
+            .ends_with("nested/alpha.rs")
+    );
+    assert!(
+        paths
+            .get(2)
+            .expect("paths has an element at index 2")
+            .ends_with("zeta.rs")
+    );
 
     for item in response.results {
         match item {
@@ -198,7 +242,12 @@ fn request_path_output_is_sorted_and_includes_metadata() {
                         || metadata.permissions_display == "readwrite"
                 );
             },
-            other => panic!("expected path item, got {other:?}"),
+            other @ (SearchItem::Summary { .. }
+            | SearchItem::Matches { .. }
+            | SearchItem::Snippets { .. }
+            | SearchItem::Full { .. }) => {
+                panic!("expected path item, got {other:?}")
+            },
         }
     }
 }
@@ -285,10 +334,24 @@ fn custom_backend_runtime_search_materializes_without_host_filesystem() {
         .unwrap();
 
     assert_eq!(results.len(), 1);
-    assert_eq!(results[0].path, PathBuf::from("notes.txt"));
-    assert!(results[0].content.contains("virtual backend"));
     assert_eq!(
-        results[0]
+        results
+            .first()
+            .expect("results has an element at index 0")
+            .path,
+        PathBuf::from("notes.txt")
+    );
+    assert!(
+        results
+            .first()
+            .expect("results has an element at index 0")
+            .content
+            .contains("virtual backend")
+    );
+    assert_eq!(
+        results
+            .first()
+            .expect("results has an element at index 0")
             .metadata
             .snapshot
             .as_ref()
@@ -329,7 +392,11 @@ fn request_runtime_search_uses_backend_path_metadata_without_host_filesystem() {
     .unwrap();
 
     assert_eq!(response.results.len(), 1);
-    match &response.results[0] {
+    match response
+        .results
+        .first()
+        .expect("response.results has an element at index 0")
+    {
         SearchItem::Path {
             path,
             file,
@@ -341,9 +408,17 @@ fn request_runtime_search_uses_backend_path_metadata_without_host_filesystem() {
             assert_eq!(file.resolved_path, "/virtual/src/lib.rs");
             assert_eq!(file.root_relative_path.as_deref(), Some("src/lib.rs"));
             assert_eq!(fingerprint, "token:src/lib.rs");
-            assert_eq!(metadata.size_bytes, "fn virtual_main() {}\n".len() as u64);
+            assert_eq!(
+                metadata.size_bytes,
+                u64::try_from("fn virtual_main() {}\n".len()).expect("fixture size fits in u64")
+            );
             assert_eq!(metadata.permissions_display, "-rw-r--r--");
         },
-        other => panic!("expected path item, got {other:?}"),
+        other @ (SearchItem::Summary { .. }
+        | SearchItem::Matches { .. }
+        | SearchItem::Snippets { .. }
+        | SearchItem::Full { .. }) => {
+            panic!("expected path item, got {other:?}")
+        },
     }
 }

@@ -8,9 +8,9 @@ use syntect::util::LinesWithEndings;
 
 use crate::backend::{RealFsSearchBackend, SearchBackend};
 use crate::formatter::shared::{
-    content_notice, content_state_label, display_path_text, escape_human_text, format_size,
-    format_timestamp, get_contextual_line_ranges_from_matches, print_content_with_style,
-    print_markdown_fenced_content, snippet_range_for_match,
+    ContentStyle, content_notice, content_state_label, display_path_text, escape_human_text,
+    format_size, format_timestamp, get_contextual_line_ranges_from_matches,
+    print_content_with_style, print_markdown_fenced_content, snippet_range_for_match,
 };
 use crate::{Format, SearchDiagnostic, SearchReport, SearchResult, SearchStats, TimeFormat};
 
@@ -25,6 +25,12 @@ struct JsonSearchOutput<'a> {
     diagnostics: &'a [SearchDiagnostic],
 }
 
+/// Renders plain path lists (`paths`) or `ls -l`-style listings (`find`) for paths
+/// on the real filesystem.
+///
+/// # Errors
+/// Returns an error for any other format, unreadable metadata, or a failed write
+/// to `writer` (Rust-OE CLI-1).
 pub fn print_path_output(
     writer: &mut impl Write,
     paths: &[PathBuf],
@@ -34,6 +40,10 @@ pub fn print_path_output(
     print_path_output_with_backend(&RealFsSearchBackend, writer, paths, format, time_format)
 }
 
+/// Like [`print_path_output`], but reads metadata through `backend`.
+///
+/// # Errors
+/// Same as [`print_path_output`].
 pub fn print_path_output_with_backend(
     backend: &dyn SearchBackend,
     writer: &mut impl Write,
@@ -44,11 +54,26 @@ pub fn print_path_output_with_backend(
     match format {
         Format::Find => print_find_paths(backend, writer, paths, time_format)?,
         Format::Paths => print_paths_only(writer, paths)?,
-        other => anyhow::bail!("path-only output does not support format {:?}", other),
+        other @ (Format::Hunks
+        | Format::Summary
+        | Format::Diagnostics
+        | Format::Matches
+        | Format::Snippets
+        | Format::Markdown
+        | Format::Json
+        | Format::Cat) => {
+            anyhow::bail!("path-only output does not support format {:?}", other)
+        },
     }
     Ok(())
 }
 
+/// Renders contract `SearchItem::Path` items as path lists or `find` listings,
+/// skipping non-path items.
+///
+/// # Errors
+/// Returns an error for a format other than `paths`/`find` or a failed write to
+/// `writer` (Rust-OE CLI-1).
 pub fn print_contract_path_items(
     writer: &mut impl Write,
     items: &[SearchItem],
@@ -79,13 +104,35 @@ pub fn print_contract_path_items(
                     metadata.permissions_display, size_str, time_str, path
                 )?;
             },
-            other => anyhow::bail!("path-only output does not support format {:?}", other),
+            other @ (Format::Hunks
+            | Format::Summary
+            | Format::Diagnostics
+            | Format::Matches
+            | Format::Snippets
+            | Format::Markdown
+            | Format::Json
+            | Format::Cat) => {
+                anyhow::bail!("path-only output does not support format {:?}", other)
+            },
         }
     }
 
     Ok(())
 }
 
+/// Renders a [`SearchReport`] in `format`, followed by a footer describing
+/// suppressed files, discovery skips, and partial views.
+///
+/// `context_lines` applies to hunks/snippets; `show_suppressed_placeholders`
+/// prints a notice for results whose content was not loaded.
+///
+/// # Errors
+/// Returns an error if find-format metadata cannot be read, JSON serialization
+/// fails, or a write to `writer` fails (Rust-OE CLI-1).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "published 0.1.x API; the signature is kept for compatibility"
+)]
 pub fn print_report_output(
     writer: &mut impl Write,
     report: &SearchReport,
@@ -97,6 +144,16 @@ pub fn print_report_output(
     show_suppressed_placeholders: bool,
     time_format: TimeFormat,
 ) -> Result<()> {
+    let style = ContentStyle {
+        with_line_numbers,
+        use_color,
+    };
+    let layout = ExcerptLayout {
+        style,
+        with_headers: !no_headers,
+        context_lines,
+        show_suppressed_placeholders,
+    };
     match format {
         Format::Find => print_find_results(writer, &report.results, time_format)?,
         Format::Paths => {
@@ -108,13 +165,9 @@ pub fn print_report_output(
             print_paths_only(writer, &paths)?
         },
         Format::Json => print_json_report(writer, report)?,
-        Format::Cat => print_cat_results(
-            writer,
-            &report.results,
-            with_line_numbers,
-            use_color,
-            show_suppressed_placeholders,
-        )?,
+        Format::Cat => {
+            print_cat_results(writer, &report.results, style, show_suppressed_placeholders)?
+        },
         Format::Markdown => print_markdown_results(
             writer,
             &report.results,
@@ -122,15 +175,7 @@ pub fn print_report_output(
             !no_headers,
             show_suppressed_placeholders,
         )?,
-        Format::Hunks => print_hunks_results(
-            writer,
-            &report.results,
-            with_line_numbers,
-            !no_headers,
-            use_color,
-            context_lines,
-            show_suppressed_placeholders,
-        )?,
+        Format::Hunks => print_hunks_results(writer, &report.results, layout)?,
         Format::Summary => {
             print_summary_results(writer, &report.results, show_suppressed_placeholders)?
         },
@@ -146,18 +191,35 @@ pub fn print_report_output(
             !no_headers,
             show_suppressed_placeholders,
         )?,
-        Format::Snippets => print_snippets_results(
-            writer,
-            &report.results,
-            with_line_numbers,
-            !no_headers,
-            use_color,
-            context_lines,
-            show_suppressed_placeholders,
-        )?,
+        Format::Snippets => print_snippets_results(writer, &report.results, layout)?,
     }
     print_report_footer(writer, report, format)?;
     Ok(())
+}
+
+/// Layout options for the hunks and snippets views.
+#[derive(Debug, Clone, Copy)]
+struct ExcerptLayout {
+    style: ContentStyle,
+    with_headers: bool,
+    context_lines: usize,
+    show_suppressed_placeholders: bool,
+}
+
+/// Returns `lines[range]`, reporting an out-of-bounds range as an internal error
+/// instead of panicking.
+fn excerpt<'a>(
+    lines: &'a [&'a str],
+    range: &std::ops::Range<usize>,
+    result: &SearchResult,
+) -> Result<&'a [&'a str]> {
+    lines.get(range.clone()).with_context(|| {
+        format!(
+            "internal error: excerpt lines {range:?} exceed {} lines of {}",
+            lines.len(),
+            result.path.display()
+        )
+    })
 }
 
 fn print_markdown_results(
@@ -197,8 +259,7 @@ fn print_markdown_results(
 fn print_cat_results(
     writer: &mut impl Write,
     results: &[SearchResult],
-    with_line_numbers: bool,
-    use_color: bool,
+    style: ContentStyle,
     show_suppressed_placeholders: bool,
 ) -> Result<()> {
     for result in results {
@@ -218,8 +279,7 @@ fn print_cat_results(
                 .extension()
                 .and_then(|s| s.to_str())
                 .unwrap_or(""),
-            with_line_numbers,
-            use_color,
+            style,
             0,
         )?;
     }
@@ -310,12 +370,14 @@ fn print_find_results(
 fn print_hunks_results(
     writer: &mut impl Write,
     results: &[SearchResult],
-    with_line_numbers: bool,
-    with_headers: bool,
-    use_color: bool,
-    context_lines: usize,
-    show_suppressed_placeholders: bool,
+    layout: ExcerptLayout,
 ) -> Result<()> {
+    let ExcerptLayout {
+        style,
+        with_headers,
+        context_lines,
+        show_suppressed_placeholders,
+    } = layout;
     for (index, result) in results.iter().enumerate() {
         if with_headers {
             if index > 0 {
@@ -340,14 +402,7 @@ fn print_hunks_results(
             .unwrap_or("");
 
         if result.matches.is_empty() {
-            print_content_with_style(
-                writer,
-                &result.content,
-                extension,
-                with_line_numbers,
-                use_color,
-                0,
-            )?;
+            print_content_with_style(writer, &result.content, extension, style, 0)?;
             continue;
         }
 
@@ -359,15 +414,8 @@ fn print_hunks_results(
             if range_index > 0 {
                 writeln!(writer, "...")?;
             }
-            let hunk_content = lines[range.clone()].join("");
-            print_content_with_style(
-                writer,
-                &hunk_content,
-                extension,
-                with_line_numbers,
-                use_color,
-                range.start,
-            )?;
+            let hunk_content = excerpt(&lines, range, result)?.join("");
+            print_content_with_style(writer, &hunk_content, extension, style, range.start)?;
         }
     }
     Ok(())
@@ -509,12 +557,14 @@ fn print_diagnostics_results(
 fn print_snippets_results(
     writer: &mut impl Write,
     results: &[SearchResult],
-    with_line_numbers: bool,
-    with_headers: bool,
-    use_color: bool,
-    context_lines: usize,
-    show_suppressed_placeholders: bool,
+    layout: ExcerptLayout,
 ) -> Result<()> {
+    let ExcerptLayout {
+        style,
+        with_headers,
+        context_lines,
+        show_suppressed_placeholders,
+    } = layout;
     for (index, result) in results.iter().enumerate() {
         if with_headers {
             if index > 0 {
@@ -540,14 +590,7 @@ fn print_snippets_results(
             .unwrap_or("");
 
         if result.matches.is_empty() {
-            print_content_with_style(
-                writer,
-                &result.content,
-                extension,
-                with_line_numbers,
-                use_color,
-                0,
-            )?;
+            print_content_with_style(writer, &result.content, extension, style, 0)?;
             continue;
         }
 
@@ -559,15 +602,8 @@ fn print_snippets_results(
 
             let range = snippet_range_for_match(matched, lines.len(), context_lines);
             writeln!(writer, "@@ {}-{} @@", range.start + 1, range.end)?;
-            let snippet_content = lines[range.clone()].join("");
-            print_content_with_style(
-                writer,
-                &snippet_content,
-                extension,
-                with_line_numbers,
-                use_color,
-                range.start,
-            )?;
+            let snippet_content = excerpt(&lines, &range, result)?.join("");
+            print_content_with_style(writer, &snippet_content, extension, style, range.start)?;
         }
     }
     Ok(())
@@ -610,7 +646,13 @@ fn print_report_footer(
         Format::Matches => segments.push("output is partial: match-coordinate view".to_string()),
         Format::Snippets => segments.push("output is partial: contextual snippet view".to_string()),
         Format::Hunks => segments.push("output is partial: matching-hunks view".to_string()),
-        _ => {},
+        Format::Summary
+        | Format::Diagnostics
+        | Format::Markdown
+        | Format::Json
+        | Format::Paths
+        | Format::Cat
+        | Format::Find => {},
     }
     if segments.is_empty() {
         return Ok(());

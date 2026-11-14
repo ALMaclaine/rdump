@@ -1,3 +1,5 @@
+//! CLI integration tests for Python code-aware predicates.
+
 use predicates::prelude::*;
 mod common;
 use common::{
@@ -32,7 +34,7 @@ fn test_def_not_found_python() {
 #[test]
 fn test_python_class_in_python_project() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("class:User")
@@ -45,7 +47,7 @@ fn test_python_class_in_python_project() {
 #[test]
 fn test_python_class_userservice() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("class:UserService")
@@ -58,7 +60,7 @@ fn test_python_class_userservice() {
 #[test]
 fn test_python_class_configloader() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("class:ConfigLoader")
@@ -71,7 +73,7 @@ fn test_python_class_configloader() {
 #[test]
 fn test_python_func_validate_email() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:validate_email")
@@ -84,7 +86,7 @@ fn test_python_func_validate_email() {
 #[test]
 fn test_python_func_format_name() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:format_name")
@@ -96,7 +98,7 @@ fn test_python_func_format_name() {
 #[test]
 fn test_python_func_add_user() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:add_user")
@@ -109,7 +111,7 @@ fn test_python_func_add_user() {
 #[test]
 fn test_python_async_func_fetch_user() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:fetch_user")
@@ -122,7 +124,7 @@ fn test_python_async_func_fetch_user() {
 #[test]
 fn test_python_func_create_admin() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:create_admin")
@@ -134,7 +136,7 @@ fn test_python_func_create_admin() {
 #[test]
 fn test_python_import_re() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("import:re")
@@ -146,7 +148,7 @@ fn test_python_import_re() {
 #[test]
 fn test_python_import_typing() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("import:typing")
@@ -158,7 +160,7 @@ fn test_python_import_typing() {
 #[test]
 fn test_python_import_dataclasses() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("import:dataclasses")
@@ -170,7 +172,7 @@ fn test_python_import_dataclasses() {
 #[test]
 fn test_python_from_import() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("import:dataclass")
@@ -182,7 +184,7 @@ fn test_python_from_import() {
 #[test]
 fn test_python_comment_todo() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("comment:TODO")
@@ -194,7 +196,7 @@ fn test_python_comment_todo() {
 #[test]
 fn test_python_comment_hack() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("comment:HACK")
@@ -206,7 +208,7 @@ fn test_python_comment_hack() {
 #[test]
 fn test_python_str_email_pattern() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("str:@")
@@ -218,7 +220,7 @@ fn test_python_str_email_pattern() {
 #[test]
 fn test_python_str_admin() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("str:admin")
@@ -230,7 +232,7 @@ fn test_python_str_admin() {
 #[test]
 fn test_python_call_append() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("call:append")
@@ -242,7 +244,7 @@ fn test_python_call_append() {
 #[test]
 fn test_python_call_match() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("call:match")
@@ -258,7 +260,7 @@ fn test_python_call_match() {
 #[test]
 fn test_python_class_and_func() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("class:User & func:add_user")
@@ -270,7 +272,7 @@ fn test_python_class_and_func() {
 #[test]
 fn test_python_import_and_class() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("import:dataclass & class:User")
@@ -282,7 +284,7 @@ fn test_python_import_and_class() {
 #[test]
 fn test_python_comment_and_func() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("comment:TODO & func:fetch_user")
@@ -294,7 +296,7 @@ fn test_python_comment_and_func() {
 #[test]
 fn test_python_func_and_call() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:validate_email & call:match")
@@ -306,7 +308,7 @@ fn test_python_func_and_call() {
 #[test]
 fn test_python_class_and_comment() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("class:ConfigLoader & comment:HACK")
@@ -318,7 +320,7 @@ fn test_python_class_and_comment() {
 #[test]
 fn test_python_multiple_and() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("class:UserService & func:add_user & import:List")
@@ -348,7 +350,7 @@ fn test_python_class_or_func() {
 #[test]
 fn test_python_multiple_or() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:validate_email | func:format_name | func:create_admin")
@@ -360,7 +362,7 @@ fn test_python_multiple_or() {
 #[test]
 fn test_python_import_or() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=paths")
@@ -376,7 +378,7 @@ fn test_python_import_or() {
 #[test]
 fn test_python_class_not_func() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("class:ConfigLoader & !func:add_user")
@@ -388,7 +390,7 @@ fn test_python_class_not_func() {
 #[test]
 fn test_python_func_not_comment() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:validate_email & !comment:TODO")
@@ -400,7 +402,7 @@ fn test_python_func_not_comment() {
 #[test]
 fn test_python_import_not_class() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("import:re & !class:User")
@@ -431,7 +433,7 @@ fn test_python_format_paths() {
 #[test]
 fn test_python_format_markdown() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=markdown")
@@ -444,7 +446,7 @@ fn test_python_format_markdown() {
 #[test]
 fn test_python_format_hunks() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=hunks")
@@ -461,7 +463,7 @@ fn test_python_format_hunks() {
 #[test]
 fn test_python_func_add_user_direct() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:add_user")
@@ -473,7 +475,7 @@ fn test_python_func_add_user_direct() {
 #[test]
 fn test_python_class_userservice_direct() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("class:UserService")
@@ -485,7 +487,7 @@ fn test_python_class_userservice_direct() {
 #[test]
 fn test_python_func_regex_wildcard() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:.")
@@ -516,7 +518,7 @@ fn test_python_ext_filter() {
 #[test]
 fn test_python_ext_excludes_other_langs() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:. & ext:py")
@@ -534,7 +536,7 @@ fn test_python_ext_excludes_other_langs() {
 #[test]
 fn test_python_no_match_returns_empty() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("class:NonExistentClass123 & ext:py")
@@ -546,7 +548,7 @@ fn test_python_no_match_returns_empty() {
 #[test]
 fn test_python_case_sensitive_class() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("class:user")
@@ -558,7 +560,7 @@ fn test_python_case_sensitive_class() {
 #[test]
 fn test_python_dunder_method() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:__init__")
@@ -570,7 +572,7 @@ fn test_python_dunder_method() {
 #[test]
 fn test_python_decorated_class() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("class:User & str:dataclass")
@@ -622,7 +624,7 @@ def outer():
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:outer")
@@ -641,7 +643,7 @@ double = lambda x: x * 2
     )]);
 
     // func: should not match lambdas
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:double")
@@ -662,7 +664,7 @@ docstring with special content
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("str:multiline")
@@ -681,7 +683,7 @@ message = f"Hello {name}!"
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("str:Hello")
@@ -700,7 +702,7 @@ from ..parent import something
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("import:sibling")
@@ -718,7 +720,7 @@ from os.path import *
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("import:os.path")
@@ -736,7 +738,7 @@ result = obj.method1().method2().method3()
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("call:method2")
@@ -761,7 +763,7 @@ class Utils:
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:helper & class:Utils")
@@ -781,7 +783,7 @@ async def gather_data():
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:gather_data & call:fetch")
@@ -797,7 +799,7 @@ async def gather_data():
 #[test]
 fn test_python_complex_and_or() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("(class:User | class:ConfigLoader) & import:typing")
@@ -808,7 +810,7 @@ fn test_python_complex_and_or() {
 #[test]
 fn test_python_complex_nested_parens() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("((func:validate_email | func:format_name) & import:re)")
@@ -820,7 +822,7 @@ fn test_python_complex_nested_parens() {
 #[test]
 fn test_python_complex_multiple_negations() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:. & !class:User & !comment:TODO")
@@ -835,7 +837,7 @@ fn test_python_complex_multiple_negations() {
 #[test]
 fn test_python_def_matches_class_and_func() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("def:User")
@@ -847,7 +849,7 @@ fn test_python_def_matches_class_and_func() {
 #[test]
 fn test_python_def_function() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("def:validate_email")
@@ -859,7 +861,7 @@ fn test_python_def_function() {
 #[test]
 fn test_python_def_configloader() {
     let dir = setup_fixture("python_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("def:ConfigLoader")

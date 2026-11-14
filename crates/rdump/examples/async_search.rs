@@ -4,16 +4,66 @@
 
 #![cfg(feature = "async")]
 
+// Dependencies of this package used only by its other targets
+// (`unused_crate_dependencies` is forbidden workspace-wide).
+use assert_cmd as _;
+use chrono as _;
+#[cfg(feature = "cli")]
+use clap as _;
+use dirs as _;
+use dunce as _;
+use filetime as _;
+use glob as _;
+use globset as _;
+use ignore as _;
+use pest as _;
+use pest_derive as _;
+use predicates as _;
+use rayon as _;
+use rdump_contracts as _;
+use regex as _;
+use serde as _;
+use serde_json as _;
+use syntect as _;
+#[cfg(feature = "async")]
+use tokio_stream as _;
+use toml as _;
+use tree_sitter as _;
+use tree_sitter_bash as _;
+use tree_sitter_c as _;
+use tree_sitter_c_sharp as _;
+use tree_sitter_cpp as _;
+use tree_sitter_css as _;
+use tree_sitter_elixir as _;
+use tree_sitter_go as _;
+use tree_sitter_haskell as _;
+use tree_sitter_html as _;
+use tree_sitter_java as _;
+use tree_sitter_javascript as _;
+use tree_sitter_lua as _;
+use tree_sitter_ocaml as _;
+use tree_sitter_php as _;
+use tree_sitter_python as _;
+use tree_sitter_ruby as _;
+use tree_sitter_rust as _;
+use tree_sitter_scala as _;
+use tree_sitter_sequel as _;
+use tree_sitter_swift as _;
+use tree_sitter_typescript as _;
+use tree_sitter_zig as _;
+
 use anyhow::Result;
 use futures::{StreamExt, TryStreamExt};
 use rdump::{SearchOptions, SearchResult, search_async};
+use std::io::{self, Write};
 use std::path::PathBuf;
 use std::time::Instant;
 use tokio::time::{Duration, sleep};
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    println!("rdump Async API Examples\n");
+    let mut out = io::stdout();
+    writeln!(out, "rdump Async API Examples\n")?;
 
     example_basic_async().await?;
     example_early_termination().await?;
@@ -21,13 +71,14 @@ async fn main() -> Result<()> {
     example_with_other_async().await?;
     example_error_handling().await?;
 
-    println!("\nAll async examples completed!");
+    writeln!(out, "\nAll async examples completed!")?;
     Ok(())
 }
 
 /// Example 1: Basic async streaming
 async fn example_basic_async() -> Result<()> {
-    heading("Example 1: Basic Async Streaming");
+    let mut out = io::stdout();
+    heading("Example 1: Basic Async Streaming")?;
 
     let mut stream = search_async("ext:rs", default_options()).await?;
     let mut count = 0;
@@ -35,35 +86,42 @@ async fn example_basic_async() -> Result<()> {
         let r = res?;
         count += 1;
         if count <= 3 {
-            println!("  - {} ({} bytes)", r.path.display(), r.content.len());
+            writeln!(out, "  - {} ({} bytes)", r.path.display(), r.content.len())?;
         }
     }
     if count > 3 {
-        println!("  ... and {} more", count - 3);
+        writeln!(out, "  ... and {} more", count - 3)?;
     }
-    println!();
+    writeln!(out)?;
     Ok(())
 }
 
 /// Example 2: Early termination with .take()
 async fn example_early_termination() -> Result<()> {
-    heading("Example 2: Early Termination");
+    let mut out = io::stdout();
+    heading("Example 2: Early Termination")?;
 
     let start = Instant::now();
     let stream = search_async("ext:rs", default_options()).await?;
     let first_two: Vec<SearchResult> = stream.take(2).try_collect().await?;
 
-    println!("Took {} results in {:?}", first_two.len(), start.elapsed());
+    writeln!(
+        out,
+        "Took {} results in {:?}",
+        first_two.len(),
+        start.elapsed()
+    )?;
     for r in &first_two {
-        println!("  - {}", r.path.display());
+        writeln!(out, "  - {}", r.path.display())?;
     }
-    println!();
+    writeln!(out)?;
     Ok(())
 }
 
 /// Example 3: Concurrent stream processing
 async fn example_concurrent_streams() -> Result<()> {
-    heading("Example 3: Concurrent Streams");
+    let mut out = io::stdout();
+    heading("Example 3: Concurrent Streams")?;
 
     let opts = default_options();
     let (rust, funcs) = tokio::try_join!(
@@ -71,15 +129,16 @@ async fn example_concurrent_streams() -> Result<()> {
         collect_paths("func:main", opts.clone())
     )?;
 
-    println!("Rust files: {}", rust.len());
-    println!("Files with main(): {}", funcs.len());
-    println!();
+    writeln!(out, "Rust files: {}", rust.len())?;
+    writeln!(out, "Files with main(): {}", funcs.len())?;
+    writeln!(out)?;
     Ok(())
 }
 
 /// Example 4: Integrate with other async work (simulate I/O + delay)
 async fn example_with_other_async() -> Result<()> {
-    heading("Example 4: With Other Async Work");
+    let mut out = io::stdout();
+    heading("Example 4: With Other Async Work")?;
 
     let mut stream = search_async("ext:rs", default_options()).await?;
     let out_dir = tempfile::tempdir()?;
@@ -98,33 +157,36 @@ async fn example_with_other_async() -> Result<()> {
         sleep(Duration::from_millis(5)).await;
     }
 
-    println!("Wrote copies to {}", out_dir.path().display());
-    println!();
+    writeln!(out, "Wrote copies to {}", out_dir.path().display())?;
+    writeln!(out)?;
     Ok(())
 }
 
 /// Example 5: Error handling in async context
 async fn example_error_handling() -> Result<()> {
-    heading("Example 5: Error Handling");
+    let mut out = io::stdout();
+    heading("Example 5: Error Handling")?;
 
     match search_async("invalid((query", default_options()).await {
         Ok(mut stream) => {
             if let Some(err) = stream.next().await {
-                eprintln!("Unexpected: {:?}", err);
+                writeln!(io::stderr(), "Unexpected: {err:?}")?;
             }
         },
         Err(e) => {
-            println!("Caught query error early: {e}");
+            writeln!(out, "Caught query error early: {e}")?;
         },
     }
 
-    println!();
+    writeln!(out)?;
     Ok(())
 }
 
-fn heading(title: &str) {
-    println!("{title}");
-    println!("{}", "-".repeat(title.len()));
+fn heading(title: &str) -> Result<()> {
+    let mut out = io::stdout();
+    writeln!(out, "{title}")?;
+    writeln!(out, "{}", "-".repeat(title.len()))?;
+    Ok(())
 }
 
 fn default_options() -> SearchOptions {

@@ -1,3 +1,9 @@
+//! Golden-output tests for `rdump search` summary formats.
+#![cfg(test)]
+
+#[path = "support/linked_deps.rs"]
+mod linked_deps;
+
 use std::path::PathBuf;
 
 fn fixture_root() -> PathBuf {
@@ -10,21 +16,24 @@ fn fixture_root() -> PathBuf {
 #[test]
 fn summary_output_matches_golden() {
     let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    cmd.current_dir(fixture_root())
+    let _cmd = cmd
+        .current_dir(fixture_root())
         .args(["search", "--format", "summary", "ext:rs"]);
 
     let expected = "./src/lib.rs\tmatches=0\twhole_file_match=true\tcontent_state=loaded\tdiagnostics=0\n./src/macros.rs\tmatches=0\twhole_file_match=true\tcontent_state=loaded\tdiagnostics=0\n./src/main.rs\tmatches=0\twhole_file_match=true\tcontent_state=loaded\tdiagnostics=0\n./src/traits.rs\tmatches=0\twhole_file_match=true\tcontent_state=loaded\tdiagnostics=0\n";
 
-    cmd.assert().success().stdout(expected);
+    let _assert = cmd.assert().success().stdout(expected);
 }
 
 #[test]
 fn matches_output_contains_expected_shape() {
     let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    cmd.current_dir(fixture_root())
+    let _cmd = cmd
+        .current_dir(fixture_root())
         .args(["search", "--format", "matches", "func:main"]);
 
-    cmd.assert()
+    let _assert = cmd
+        .assert()
         .success()
         .stdout(predicates::str::contains("File:"))
         .stdout(predicates::str::contains("main"));

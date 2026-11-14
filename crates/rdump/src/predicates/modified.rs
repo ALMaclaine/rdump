@@ -1,3 +1,5 @@
+//! `modified:` — modification-time comparisons such as `<1d` or `>2024-01-01`.
+
 use super::{PredicateEvaluator, helpers};
 use crate::evaluator::{FileContext, MatchResult};
 use crate::parser::PredicateKey;
@@ -15,7 +17,9 @@ impl PredicateEvaluator for ModifiedEvaluator {
         let modified_time = context
             .metadata()?
             .modified_unix_millis
-            .map(|millis| UNIX_EPOCH + Duration::from_millis(millis as u64))
+            // Pre-epoch or unrepresentable timestamps compare as the epoch.
+            .and_then(|millis| u64::try_from(millis).ok())
+            .and_then(|millis| UNIX_EPOCH.checked_add(Duration::from_millis(millis)))
             .unwrap_or(SystemTime::UNIX_EPOCH);
         Ok(MatchResult::Boolean(helpers::parse_and_compare_time(
             modified_time,

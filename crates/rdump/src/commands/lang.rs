@@ -6,21 +6,32 @@ use crate::predicates::code_aware::profiles::{
 };
 use crate::request::language_capability_matrix;
 use anyhow::{Result, anyhow};
+use std::io::{self, Write};
 
+/// Runs an `rdump lang` subcommand, writing language/profile information to stdout.
+///
+/// # Errors
+/// Returns an error for an unknown language, a serialization failure, or a failed
+/// stdout write (Rust-OE CLI-1: write errors propagate to `main`).
 pub fn run_lang(action: LangAction) -> Result<()> {
+    let mut out = io::stdout();
     match action {
         LangAction::List => {
             let profiles = list_canonical_language_profiles();
-            println!("{:<14} {:<12} {:<14} EXTENSIONS", "ID", "NAME", "TIER");
-            println!("────────────────────────────────────────────────────────────");
+            writeln!(out, "{:<14} {:<12} {:<14} EXTENSIONS", "ID", "NAME", "TIER")?;
+            writeln!(
+                out,
+                "────────────────────────────────────────────────────────────"
+            )?;
             for profile in profiles {
-                println!(
+                writeln!(
+                    out,
                     "{:<14} {:<12} {:<14} {}",
                     profile.id,
                     profile.profile.name,
                     format!("{:?}", support_tier_for_id(profile.id)).to_lowercase(),
                     profile.profile.extensions.join(", ")
-                );
+                )?;
             }
         },
         LangAction::Describe { language } => {
@@ -30,36 +41,38 @@ pub fn run_lang(action: LangAction) -> Result<()> {
                 )
             })?;
 
-            println!(
+            writeln!(
+                out,
                 "Predicates for {} ({})",
                 profile.profile.name,
                 profile.profile.extensions.join(", ")
-            );
-            println!("Id: {}", profile.id);
-            println!(
+            )?;
+            writeln!(out, "Id: {}", profile.id)?;
+            writeln!(
+                out,
                 "Support tier: {}",
                 format!("{:?}", support_tier_for_id(profile.id)).to_lowercase()
-            );
+            )?;
 
             let metadata_preds = ["ext", "name", "path", "in", "size", "modified"];
             let content_preds = ["contains", "matches"];
 
-            println!("\nMETADATA");
-            println!("  {}", metadata_preds.join(", "));
+            writeln!(out, "\nMETADATA")?;
+            writeln!(out, "  {}", metadata_preds.join(", "))?;
 
-            println!("\nCONTENT");
-            println!("  {}", content_preds.join(", "));
+            writeln!(out, "\nCONTENT")?;
+            writeln!(out, "  {}", content_preds.join(", "))?;
 
             let mut semantic_preds: Vec<&str> =
                 profile.profile.queries.keys().map(|k| k.as_ref()).collect();
             semantic_preds.sort_unstable();
             if !semantic_preds.is_empty() {
-                println!("\nSEMANTIC");
-                println!("  {}", semantic_preds.join(", "));
+                writeln!(out, "\nSEMANTIC")?;
+                writeln!(out, "  {}", semantic_preds.join(", "))?;
             }
 
-            println!("\nALIASES");
-            println!("  {}", profile.aliases.join(", "));
+            writeln!(out, "\nALIASES")?;
+            writeln!(out, "  {}", profile.aliases.join(", "))?;
         },
         LangAction::Inventory { root, json } => {
             let options = SearchOptions {
@@ -68,12 +81,13 @@ pub fn run_lang(action: LangAction) -> Result<()> {
             };
             let inventory = repo_language_inventory(&options);
             if json {
-                println!("{}", serde_json::to_string_pretty(&inventory)?);
+                writeln!(out, "{}", serde_json::to_string_pretty(&inventory)?)?;
             } else {
-                println!("{:<12} {:<8} PROFILE", "EXT", "FILES");
-                println!("────────────────────────────────────────────");
+                writeln!(out, "{:<12} {:<8} PROFILE", "EXT", "FILES")?;
+                writeln!(out, "────────────────────────────────────────────")?;
                 for entry in inventory {
-                    println!(
+                    writeln!(
+                        out,
                         "{:<12} {:<8} {}",
                         if entry.extension.is_empty() {
                             "<none>"
@@ -82,25 +96,26 @@ pub fn run_lang(action: LangAction) -> Result<()> {
                         },
                         entry.files,
                         entry.semantic_profile.as_deref().unwrap_or("-")
-                    );
+                    )?;
                 }
             }
         },
         LangAction::Matrix { json } => {
             let matrix = language_capability_matrix();
             if json {
-                println!("{}", serde_json::to_string_pretty(&matrix)?);
+                writeln!(out, "{}", serde_json::to_string_pretty(&matrix)?)?;
             } else {
-                println!("Capture convention: {}", matrix.capture_convention);
+                writeln!(out, "Capture convention: {}", matrix.capture_convention)?;
                 for language in matrix.languages {
-                    println!(
+                    writeln!(
+                        out,
                         "- {} [{}] metadata={} content={} semantic={}",
                         language.name,
                         format!("{:?}", language.support_tier).to_lowercase(),
                         language.predicates.metadata.len(),
                         language.predicates.content.len(),
                         language.predicates.semantic.len(),
-                    );
+                    )?;
                 }
             }
         },

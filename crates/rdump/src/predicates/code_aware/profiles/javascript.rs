@@ -1,4 +1,6 @@
-use super::LanguageProfile;
+//! Tree-sitter language profile for `javascript` files.
+
+use super::{LanguageProfile, set_query};
 use crate::parser::PredicateKey;
 use std::collections::HashMap;
 
@@ -10,24 +12,32 @@ pub(super) fn create_javascript_profile() -> LanguageProfile {
     let class_query = "(class_declaration name: (identifier) @match)";
     let func_query = "[ (function_declaration name: (identifier) @match) (method_definition name: (property_identifier) @match) ]";
 
-    queries.insert(PredicateKey::Def, [class_query, func_query].join("\n"));
-    queries.insert(PredicateKey::Class, class_query.to_string());
-    queries.insert(PredicateKey::Func, func_query.to_string());
+    set_query(
+        &mut queries,
+        PredicateKey::Def,
+        [class_query, func_query].join("\n"),
+    );
+    set_query(&mut queries, PredicateKey::Class, class_query.to_string());
+    set_query(&mut queries, PredicateKey::Func, func_query.to_string());
 
-    queries.insert(
+    set_query(
+        &mut queries,
         PredicateKey::Import,
         "(import_statement) @match".to_string(),
     );
-    queries.insert(
+    set_query(
+        &mut queries,
        PredicateKey::Call,
        "[ (call_expression function: [ (identifier) @match (member_expression property: (property_identifier) @match) ]) (new_expression constructor: (identifier) @match) ]".to_string()
    );
 
-    queries.insert(
+    set_query(
+        &mut queries,
         PredicateKey::Comment,
         "[(comment) @match (regex) @match]".to_string(),
     ); // JS Regexes are basically comments
-    queries.insert(
+    set_query(
+        &mut queries,
         PredicateKey::Str,
         "[(string) @match (template_string) @match]".to_string(),
     );
@@ -59,8 +69,12 @@ pub(super) fn create_javascript_profile() -> LanguageProfile {
 ]
 (#match? @match "^use[A-Z]")
 "#;
-    queries.insert(PredicateKey::Hook, hook_query.to_string());
-    queries.insert(PredicateKey::CustomHook, custom_hook_query.to_string());
+    set_query(&mut queries, PredicateKey::Hook, hook_query.to_string());
+    set_query(
+        &mut queries,
+        PredicateKey::CustomHook,
+        custom_hook_query.to_string(),
+    );
 
     LanguageProfile {
         name: "JavaScript",

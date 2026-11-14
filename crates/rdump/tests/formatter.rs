@@ -1,3 +1,9 @@
+//! Output formatter tests: hunk merging and line-ending preservation.
+#![cfg(test)]
+
+#[path = "support/linked_deps.rs"]
+mod linked_deps;
+
 use predicates::prelude::*;
 use std::fs;
 use tempfile::tempdir;
@@ -13,17 +19,18 @@ fn test_formatter_merges_overlapping_hunks() {
     fs::write(&file_path, content).unwrap();
 
     let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    cmd.current_dir(root);
+    let _cmd = cmd.current_dir(root);
     // Query for "match", with a context of 1 line (-C 1).
     // The context for "match 1" is lines 1-3.
     // The context for "match 2" is lines 3-5.
     // These overlap on line 3 and should be merged.
-    cmd.arg("search").arg("contains:match").arg("-C").arg("1");
+    let _cmd2 = cmd.arg("search").arg("contains:match").arg("-C").arg("1");
 
     // The output should be a single, continuous block from line 1 to 5.
     // Crucially, it should NOT contain the "..." separator that would
     // appear if the hunks were printed separately.
-    cmd.assert()
+    let _assert = cmd
+        .assert()
         .success()
         .stdout(predicate::str::contains("line 1"))
         .stdout(predicate::str::contains("line 2 (match 1)"))
@@ -67,9 +74,11 @@ fn test_json_escapes_crlf_line_endings() {
     fs::write(&file_path, b"line 1\r\nmatch here\r\nline 3\r\n").unwrap();
 
     let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    cmd.current_dir(root)
+    let _cmd = cmd
+        .current_dir(root)
         .args(["search", "contains:match", "--format", "json"]);
-    cmd.assert()
+    let _assert = cmd
+        .assert()
         .success()
         .stdout(predicate::str::contains("\\r\\n"));
 }

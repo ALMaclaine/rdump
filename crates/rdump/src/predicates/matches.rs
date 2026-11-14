@@ -1,3 +1,5 @@
+//! `matches:` — regular-expression search over file content.
+
 use super::PredicateEvaluator;
 use crate::evaluator::{FileContext, MatchResult};
 use crate::limits::MAX_REGEX_EVAL_DURATION;

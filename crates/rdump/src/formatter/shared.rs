@@ -1,6 +1,9 @@
-use anyhow::Result;
+//! Rendering helpers shared by the raw and report formatters.
+
+use anyhow::{Result, anyhow};
 use chrono::{DateTime, Local, Utc};
-use std::io::Write;
+use std::fmt::Write as _;
+use std::io::{self, Write};
 use std::ops::Range as StdRange;
 use std::path::Path;
 use std::sync::LazyLock;
@@ -16,25 +19,45 @@ pub(crate) static SYNTAX_SET: LazyLock<SyntaxSet> =
     LazyLock::new(SyntaxSet::load_defaults_newlines);
 pub(crate) static THEME_SET: LazyLock<ThemeSet> = LazyLock::new(ThemeSet::load_defaults);
 
+/// How file content is decorated when rendered.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ContentStyle {
+    /// Prefix each line with its 1-based line number.
+    pub(crate) with_line_numbers: bool,
+    /// Emit 24-bit ANSI syntax highlighting.
+    pub(crate) use_color: bool,
+}
+
+/// Writes `content` with the selected style; `start_line_number` is the 0-based
+/// line index of the first line, used for line-number prefixes.
 pub(crate) fn print_content_with_style(
     writer: &mut impl Write,
     content: &str,
     extension: &str,
-    with_line_numbers: bool,
-    use_color: bool,
+    style: ContentStyle,
     start_line_number: usize,
 ) -> Result<()> {
-    if use_color {
+    if style.use_color {
         print_highlighted_content(
             writer,
             content,
             extension,
-            with_line_numbers,
+            style.with_line_numbers,
             start_line_number,
         )
     } else {
-        print_plain_content(writer, content, with_line_numbers, start_line_number)
+        print_plain_content(writer, content, style.with_line_numbers, start_line_number)
     }
+}
+
+/// Reports a best-effort human diagnostic (for example a skipped file) on stderr.
+///
+/// Rust-OE CLI-1: stdout write failures propagate as errors; a failure to write this
+/// advisory stderr note has nowhere else to be reported and must not abort output,
+/// so it is explicitly discarded.
+pub(crate) fn report_stderr_note(note: std::fmt::Arguments<'_>) {
+    let mut stderr = io::stderr().lock();
+    drop(writeln!(stderr, "{note}"));
 }
 
 pub(crate) fn content_notice(result: &SearchResult) -> String {
@@ -52,7 +75,10 @@ pub(crate) fn escape_human_text(text: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            ch if ch.is_control() => out.push_str(&format!("\\u{{{:x}}}", ch as u32)),
+            ch if ch.is_control() => {
+                // Writing to a String cannot fail.
+                let _infallible = write!(out, "\\u{{{:x}}}", u32::from(ch));
+            },
             ch => out.push(ch),
         }
     }
@@ -146,7 +172,10 @@ pub(crate) fn print_highlighted_content(
         .find_syntax_by_extension(extension)
         .unwrap_or_else(|| SYNTAX_SET.find_syntax_plain_text());
 
-    let theme = &THEME_SET.themes["base16-ocean.dark"];
+    let theme = THEME_SET
+        .themes
+        .get("base16-ocean.dark")
+        .ok_or_else(|| anyhow!("built-in syntax theme base16-ocean.dark is missing"))?;
     let mut highlighter = HighlightLines::new(syntax, theme);
 
     for (i, line) in LinesWithEndings::from(content).enumerate() {
@@ -224,14 +253,26 @@ pub(crate) fn format_size(bytes: u64) -> String {
     const GB: u64 = MB * 1024;
 
     if bytes >= GB {
-        format!("{:.1}G", bytes as f64 / GB as f64)
+        format!("{:.1}G", approx_f64(bytes) / approx_f64(GB))
     } else if bytes >= MB {
-        format!("{:.1}M", bytes as f64 / MB as f64)
+        format!("{:.1}M", approx_f64(bytes) / approx_f64(MB))
     } else if bytes >= KB {
-        format!("{:.1}K", bytes as f64 / KB as f64)
+        format!("{:.1}K", approx_f64(bytes) / approx_f64(KB))
     } else {
         format!("{bytes}B")
     }
+}
+
+/// Converts a byte count to `f64` for human-readable display.
+///
+/// Exact for values below 2^53 (identical to an `as` cast); larger values are
+/// rounded, which is irrelevant for a one-decimal size label.
+fn approx_f64(value: u64) -> f64 {
+    let (high, low) = (value >> 32, value & 0xFFFF_FFFF);
+    // Both halves fit in 32 bits by construction, so the fallbacks are unreachable.
+    let high = f64::from(u32::try_from(high).unwrap_or(u32::MAX));
+    let low = f64::from(u32::try_from(low).unwrap_or(u32::MAX));
+    high * 4_294_967_296.0 + low
 }
 
 pub(crate) fn format_timestamp(timestamp: DateTime<Local>, format: TimeFormat) -> String {

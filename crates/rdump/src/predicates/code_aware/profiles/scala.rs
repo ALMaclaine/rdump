@@ -1,4 +1,6 @@
-use super::LanguageProfile;
+//! Tree-sitter language profile for `scala` files.
+
+use super::{LanguageProfile, set_query};
 use crate::parser::PredicateKey;
 use std::collections::HashMap;
 
@@ -13,30 +15,40 @@ pub(super) fn create_scala_profile() -> LanguageProfile {
     let trait_query = "(trait_definition name: (identifier) @match)";
     let func_query = "(function_definition name: (identifier) @match)";
 
-    queries.insert(
+    set_query(
+        &mut queries,
         PredicateKey::Def,
         [class_query, object_query, trait_query, func_query].join("\n"),
     );
-    queries.insert(PredicateKey::Class, class_query.to_string());
-    queries.insert(PredicateKey::Type, object_query.to_string());
-    queries.insert(PredicateKey::Object, object_query.to_string());
-    queries.insert(PredicateKey::Trait, trait_query.to_string());
-    queries.insert(PredicateKey::Func, func_query.to_string());
+    set_query(&mut queries, PredicateKey::Class, class_query.to_string());
+    set_query(&mut queries, PredicateKey::Type, object_query.to_string());
+    set_query(&mut queries, PredicateKey::Object, object_query.to_string());
+    set_query(&mut queries, PredicateKey::Trait, trait_query.to_string());
+    set_query(&mut queries, PredicateKey::Func, func_query.to_string());
 
     // --- Imports ---
-    queries.insert(
+    set_query(
+        &mut queries,
         PredicateKey::Import,
         "(import_declaration) @match".to_string(),
     );
 
     // --- Calls ---
     // Calls: allow any call_expression match; caller filtered by substring later.
-    queries.insert(PredicateKey::Call, "(call_expression) @match".to_string());
+    set_query(
+        &mut queries,
+        PredicateKey::Call,
+        "(call_expression) @match".to_string(),
+    );
 
     // --- Comments / Strings ---
-    queries.insert(PredicateKey::Comment, "(comment) @match".to_string());
+    set_query(
+        &mut queries,
+        PredicateKey::Comment,
+        "(comment) @match".to_string(),
+    );
     // String predicate not yet implemented for Scala grammar; leave empty.
-    queries.insert(PredicateKey::Str, "".to_string());
+    set_query(&mut queries, PredicateKey::Str, "".to_string());
 
     LanguageProfile {
         name: "Scala",

@@ -1,4 +1,6 @@
-use super::LanguageProfile;
+//! Tree-sitter language profile for `lua` files.
+
+use super::{LanguageProfile, set_query};
 use crate::parser::PredicateKey;
 use std::collections::HashMap;
 
@@ -15,24 +17,34 @@ pub(super) fn create_lua_profile() -> LanguageProfile {
         (function_declaration name: (method_index_expression method: (identifier) @match))
     ]
     ";
-    queries.insert(PredicateKey::Def, func_query.to_string());
-    queries.insert(PredicateKey::Func, func_query.to_string());
+    set_query(&mut queries, PredicateKey::Def, func_query.to_string());
+    set_query(&mut queries, PredicateKey::Func, func_query.to_string());
 
     // --- Imports (require calls)
-    queries.insert(
+    set_query(
+        &mut queries,
         PredicateKey::Import,
         "(function_call name: (identifier) @match)".to_string(),
     );
 
     // --- Calls ---
-    queries.insert(
+    set_query(
+        &mut queries,
         PredicateKey::Call,
         "(function_call name: (identifier) @match)".to_string(),
     );
 
     // --- Comments / Strings ---
-    queries.insert(PredicateKey::Comment, "(comment) @match".to_string());
-    queries.insert(PredicateKey::Str, "(string) @match".to_string());
+    set_query(
+        &mut queries,
+        PredicateKey::Comment,
+        "(comment) @match".to_string(),
+    );
+    set_query(
+        &mut queries,
+        PredicateKey::Str,
+        "(string) @match".to_string(),
+    );
 
     LanguageProfile {
         name: "Lua",

@@ -1,4 +1,6 @@
-use super::LanguageProfile;
+//! Tree-sitter language profile for `php` files.
+
+use super::{LanguageProfile, set_query};
 use crate::parser::PredicateKey;
 use std::collections::HashMap;
 
@@ -13,20 +15,30 @@ pub(super) fn create_php_profile() -> LanguageProfile {
     let trait_query = "(trait_declaration name: (name) @match)";
     let func_query = "(function_definition name: (name) @match)";
 
-    queries.insert(
+    set_query(
+        &mut queries,
         PredicateKey::Def,
         [class_query, interface_query, trait_query, func_query].join("\n"),
     );
-    queries.insert(PredicateKey::Class, class_query.to_string());
-    queries.insert(PredicateKey::Interface, interface_query.to_string());
-    queries.insert(PredicateKey::Trait, trait_query.to_string());
-    queries.insert(PredicateKey::Func, func_query.to_string());
+    set_query(&mut queries, PredicateKey::Class, class_query.to_string());
+    set_query(
+        &mut queries,
+        PredicateKey::Interface,
+        interface_query.to_string(),
+    );
+    set_query(&mut queries, PredicateKey::Trait, trait_query.to_string());
+    set_query(&mut queries, PredicateKey::Func, func_query.to_string());
 
     // --- Imports ---
-    queries.insert(PredicateKey::Import, "(qualified_name) @match".to_string());
+    set_query(
+        &mut queries,
+        PredicateKey::Import,
+        "(qualified_name) @match".to_string(),
+    );
 
     // --- Calls ---
-    queries.insert(
+    set_query(
+        &mut queries,
         PredicateKey::Call,
         "
         [
@@ -39,8 +51,13 @@ pub(super) fn create_php_profile() -> LanguageProfile {
     );
 
     // --- Comments / Strings ---
-    queries.insert(PredicateKey::Comment, "(comment) @match".to_string());
-    queries.insert(
+    set_query(
+        &mut queries,
+        PredicateKey::Comment,
+        "(comment) @match".to_string(),
+    );
+    set_query(
+        &mut queries,
         PredicateKey::Str,
         "[ (string) @match (encapsed_string) @match (heredoc) @match ]".to_string(),
     );

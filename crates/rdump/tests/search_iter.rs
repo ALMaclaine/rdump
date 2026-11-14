@@ -1,11 +1,12 @@
+//! Integration tests for the streaming `rdump::search_iter` API.
+#![cfg(test)]
+
+mod common;
+
 use rdump::{SearchOptions, search_iter};
 use std::fs;
 use std::path::PathBuf;
-use std::sync::LazyLock;
-use std::sync::Mutex;
 use tempfile::tempdir;
-
-static ENV_MUTEX: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
 
 #[test]
 fn test_search_iter_basic() {
@@ -25,7 +26,15 @@ fn test_search_iter_basic() {
     .unwrap();
 
     assert_eq!(results.len(), 1);
-    assert_eq!(results[0].path.file_name().unwrap(), "test.rs");
+    assert_eq!(
+        results
+            .first()
+            .expect("results has an element at index 0")
+            .path
+            .file_name()
+            .unwrap(),
+        "test.rs"
+    );
 }
 
 #[test]
@@ -100,44 +109,32 @@ fn test_search_iter_unknown_preset() {
 
 #[test]
 fn test_search_iter_empty_query_uses_presets() {
-    let _lock = ENV_MUTEX.lock().unwrap();
-    let dir = tempdir().unwrap();
-    let config_root = dir.path().join("config");
-    let preset_dir = config_root.join("rdump");
-    fs::create_dir_all(&preset_dir).unwrap();
-    fs::write(
-        preset_dir.join("config.toml"),
-        r#"
-            [presets]
-            rust = "ext:rs"
-        "#,
-    )
-    .unwrap();
+    common::run_in_child_with_env(
+        "test_search_iter_empty_query_uses_presets",
+        || common::setup_preset_project("[presets]\nrust = \"ext:rs\"\n"),
+        common::preset_config_env,
+        |root| {
+            let results: Vec<_> = search_iter(
+                "",
+                SearchOptions {
+                    root: root.join("code"),
+                    presets: vec!["rust".to_string()],
+                    ..Default::default()
+                },
+            )
+            .expect("start preset search iterator")
+            .collect::<Result<Vec<_>, _>>()
+            .expect("collect preset search results");
 
-    let file = dir.path().join("code").join("main.rs");
-    fs::create_dir_all(file.parent().unwrap()).unwrap();
-    fs::write(&file, "fn main() {}").unwrap();
-
-    // FIXME: Audit that the environment access only happens in single-threaded code.
-    unsafe { std::env::set_var("RDUMP_TEST_CONFIG_DIR", config_root.to_str().unwrap()) };
-
-    let results: Vec<_> = search_iter(
-        "",
-        SearchOptions {
-            root: file.parent().unwrap().to_path_buf(),
-            presets: vec!["rust".to_string()],
-            ..Default::default()
+            assert_eq!(results.len(), 1, "rust preset should match only main.rs");
+            let first = results.first().expect("one result");
+            assert_eq!(
+                first.path.file_name().and_then(|name| name.to_str()),
+                Some("main.rs"),
+                "preset iterator should yield main.rs"
+            );
         },
-    )
-    .unwrap()
-    .collect::<Result<Vec<_>, _>>()
-    .unwrap();
-
-    // FIXME: Audit that the environment access only happens in single-threaded code.
-    unsafe { std::env::remove_var("RDUMP_TEST_CONFIG_DIR") };
-
-    assert_eq!(results.len(), 1);
-    assert_eq!(results[0].path.file_name().unwrap(), "main.rs");
+    );
 }
 
 #[test]

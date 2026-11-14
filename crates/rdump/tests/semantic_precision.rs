@@ -1,3 +1,5 @@
+//! Integration tests for semantic-match precision and match counting across languages.
+
 mod common;
 
 use common::{setup_custom_project, setup_fixture};
@@ -222,10 +224,15 @@ fn helper() {}
 
     assert_eq!(report.results.len(), 1);
     assert_eq!(total_match_count(&report), 1);
+    let first_match = report
+        .results
+        .first()
+        .and_then(|result| result.matches.first())
+        .expect("one result with one match");
     assert!(
-        report.results[0].matches[0]
-            .text
-            .contains("use helper::Thing")
+        first_match.text.contains("use helper::Thing"),
+        "match text should contain use helper::Thing, got {:?}",
+        first_match.text
     );
 }
 
@@ -254,10 +261,15 @@ fn main() {
 
     assert_eq!(report.results.len(), 1);
     assert_eq!(total_match_count(&report), 1);
+    let first_match = report
+        .results
+        .first()
+        .and_then(|result| result.matches.first())
+        .expect("one result with one match");
     assert!(
-        report.results[0].matches[0]
-            .text
-            .contains("// TODO: comment hit")
+        first_match.text.contains("// TODO: comment hit"),
+        "match text should contain // TODO: comment hit, got {:?}",
+        first_match.text
     );
 }
 
@@ -287,9 +299,16 @@ fn main() {
 
     assert_eq!(report.results.len(), 1);
     assert_eq!(total_match_count(&report), 1);
+    let first_match = report
+        .results
+        .first()
+        .and_then(|result| result.matches.first())
+        .expect("one result with one match");
     assert!(
-        report.results[0].matches[0]
+        first_match
             .text
-            .contains("\"target in a string should count\"")
+            .contains("\"target in a string should count\""),
+        "string literal match expected, got {:?}",
+        first_match.text
     );
 }

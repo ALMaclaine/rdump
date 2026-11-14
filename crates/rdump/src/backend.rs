@@ -1,4 +1,9 @@
-use anyhow::{Context, Result, anyhow};
+//! Search storage abstraction, the host-filesystem backend, and runtime entry points.
+//!
+//! [`SearchBackend`] owns discovery, path normalization, metadata, and byte reads, so
+//! the engine can search real filesystems and virtual workspaces alike.
+
+use anyhow::{Context, Result};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use ignore::WalkBuilder;
 use serde::{Deserialize, Serialize};
@@ -18,6 +23,10 @@ use crate::{
     SearchPathIterator, SearchReport, SearchResult, SearchResultIterator,
 };
 
+#[expect(
+    clippy::expect_used,
+    reason = "fixed literal globs; compilation is exercised by the default_ignore_set_compiles test"
+)]
 static DEFAULT_IGNORE_SET: LazyLock<GlobSet> = LazyLock::new(|| {
     let mut builder = GlobSetBuilder::new();
     for pattern in [
@@ -31,7 +40,7 @@ static DEFAULT_IGNORE_SET: LazyLock<GlobSet> = LazyLock::new(|| {
         "**/*.pyc",
         "**/__pycache__/**",
     ] {
-        builder.add(Glob::new(pattern).expect("default ignore glob should compile"));
+        let _builder = builder.add(Glob::new(pattern).expect("default ignore glob should compile"));
     }
     builder.build().expect("default ignore set should compile")
 });
@@ -42,9 +51,13 @@ const MAX_EXCLUSION_DIAGNOSTICS: usize = 25;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BackendFileType {
+    /// Regular file.
     File,
+    /// Directory.
     Directory,
+    /// Symbolic link (reported only when the backend does not follow it).
     Symlink,
+    /// Any other kind (device, socket, FIFO, or backend-specific).
     Other,
 }
 
@@ -55,17 +68,23 @@ pub struct BackendMetadata {
     pub size_bytes: u64,
     /// Last-modified timestamp when the backend can provide one.
     pub modified_unix_millis: Option<i64>,
+    /// Whether the file is read-only for the current user.
     pub readonly: bool,
     /// Human-readable permissions summary from the active backend.
     pub permissions_display: String,
+    /// Kind of filesystem entry.
     pub file_type: BackendFileType,
     /// Optional stronger identity token for fingerprints and drift detection.
     pub stable_token: Option<String>,
+    /// Device identifier (Unix `st_dev`), when available.
     pub device_id: Option<u64>,
+    /// Inode number (Unix `st_ino`), when available.
     pub inode: Option<u64>,
 }
 
 impl BackendMetadata {
+    /// Projects this metadata onto the contract-level [`rdump_contracts::PathMetadata`].
+    #[must_use]
     pub fn to_path_metadata(&self) -> rdump_contracts::PathMetadata {
         rdump_contracts::PathMetadata {
             size_bytes: self.size_bytes,
@@ -88,10 +107,13 @@ pub struct BackendPathIdentity {
     pub resolved_path: PathBuf,
     /// Path relative to the backend root when available.
     pub root_relative_path: Option<PathBuf>,
+    /// Whether `resolved_path` is canonical or a fallback.
     pub resolution: PathResolution,
 }
 
 impl BackendPathIdentity {
+    /// Converts this identity into the result-level [`FileIdentity`].
+    #[must_use]
     pub fn to_file_identity(&self) -> FileIdentity {
         FileIdentity {
             display_path: self.display_path.clone(),
@@ -105,23 +127,36 @@ impl BackendPathIdentity {
 /// Search-oriented discovery input passed to [`SearchBackend::discover`].
 #[derive(Debug, Clone)]
 pub struct DiscoveryRequest {
+    /// Normalized root (from [`SearchBackend::normalize_root`]) to walk.
     pub root: PathBuf,
+    /// Root as the caller supplied it; used to build display paths.
     pub display_root: PathBuf,
+    /// Disable `.gitignore`, `.rdumpignore`, global, and default ignore rules.
     pub no_ignore: bool,
+    /// Include hidden files and directories.
     pub hidden: bool,
+    /// Maximum walk depth; `None` uses the default limit.
     pub max_depth: Option<usize>,
+    /// Emit (bounded) diagnostics explaining ignore-based exclusions.
     pub ignore_debug: bool,
 }
 
 /// Candidate file identities and skip counters returned by backend discovery.
 #[derive(Debug, Clone, Default)]
 pub struct DiscoveryReport {
+    /// Candidate files, sorted by display path then resolved path.
     pub candidates: Vec<BackendPathIdentity>,
+    /// Walk warnings and optional ignore/root-boundary diagnostics.
     pub diagnostics: Vec<SearchDiagnostic>,
+    /// Entries skipped because they are hidden.
     pub hidden_skipped: usize,
+    /// Entries skipped by ignore rules.
     pub ignore_skipped: usize,
+    /// Entries skipped for exceeding the maximum depth.
     pub max_depth_skipped: usize,
+    /// Entries that could not be read.
     pub unreadable_entries: usize,
+    /// Entries that resolve outside the root (e.g. via symlinks) and were excluded.
     pub root_boundary_excluded: usize,
 }
 
@@ -148,7 +183,7 @@ pub trait SearchBackend: Send + Sync + fmt::Debug {
 }
 
 /// Built-in backend that searches the host filesystem.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, Copy)]
 pub struct RealFsSearchBackend;
 
 /// Search session wrapper bound to one [`SearchBackend`] implementation.
@@ -222,7 +257,7 @@ impl SearchRuntime {
     ) -> Result<engine::RawSearchReport> {
         let mut iter = self.search_raw_iter(query, options, cancellation)?;
         let mut results = Vec::new();
-        while let Some(item) = iter.next() {
+        for item in iter.by_ref() {
             results.push(item?);
         }
 
@@ -236,8 +271,8 @@ impl SearchRuntime {
 
 impl SearchBackend for RealFsSearchBackend {
     fn normalize_root(&self, root: &Path) -> Result<PathBuf> {
-        dunce::canonicalize(root).map_err(|_| {
-            anyhow!(
+        dunce::canonicalize(root).with_context(|| {
+            format!(
                 "root path '{}' does not exist or is not accessible.",
                 root.display()
             )
@@ -256,70 +291,64 @@ impl SearchBackend for RealFsSearchBackend {
         };
 
         let effective_max_depth = request.max_depth.unwrap_or(DEFAULT_MAX_DEPTH);
-        walker_builder
+        let _walker = walker_builder
             .hidden(!request.hidden)
             .max_depth(Some(effective_max_depth))
             .follow_links(false);
 
         if request.no_ignore {
-            walker_builder
+            let _walker_no_ignore = walker_builder
                 .ignore(false)
                 .git_ignore(false)
                 .git_global(false)
                 .git_exclude(false);
         } else {
-            if let Some(global_ignore_path) = dirs::config_dir().map(|p| p.join("rdump/ignore")) {
-                if global_ignore_path.exists() {
-                    if let Some(err) = walker_builder.add_ignore(global_ignore_path) {
-                        diagnostics.push(SearchDiagnostic::walk_warning(
-                            None,
-                            format!("Could not add global ignore file: {err}"),
-                        ));
-                    }
-                }
+            if let Some(global_ignore_path) = dirs::config_dir().map(|p| p.join("rdump/ignore"))
+                && global_ignore_path.exists()
+                && let Some(err) = walker_builder.add_ignore(global_ignore_path)
+            {
+                diagnostics.push(SearchDiagnostic::walk_warning(
+                    None,
+                    format!("Could not add global ignore file: {err}"),
+                ));
             }
-            walker_builder.add_custom_ignore_filename(".rdumpignore");
+            let _walker_custom = walker_builder.add_custom_ignore_filename(".rdumpignore");
         }
 
         for result in walker_builder.build() {
-            match result {
-                Ok(entry) => {
-                    if entry.file_type().is_some_and(|ft| ft.is_file()) {
-                        let original_path = entry.into_path();
-                        if !request.no_ignore {
-                            let relative = original_path
-                                .strip_prefix(&request.root)
-                                .unwrap_or(original_path.as_path());
-                            let explicitly_unignored = root_unignores
-                                .as_ref()
-                                .is_some_and(|set| set.is_match(relative));
-                            if DEFAULT_IGNORE_SET.is_match(relative) && !explicitly_unignored {
-                                continue;
-                            }
-                        }
-                        match safe_canonicalize(&original_path, &request.root) {
-                            Ok(canonical_path) => {
-                                if seen.insert(canonical_path.clone()) {
-                                    files.push(self.normalize_path(
-                                        &request.root,
-                                        &request.display_root,
-                                        &canonical_path,
-                                    )?);
-                                }
-                            },
-                            Err(err) => {
-                                diagnostics.push(SearchDiagnostic::root_boundary(
-                                    original_path,
-                                    format!("Skipping path outside root ({err})"),
-                                ));
-                            },
-                        }
-                    }
-                },
+            let entry = match result {
+                Ok(entry) => entry,
                 Err(err) => {
                     diagnostics.push(SearchDiagnostic::walk_warning(
                         None,
                         format!("Could not access entry: {err}"),
+                    ));
+                    continue;
+                },
+            };
+            if !entry.file_type().is_some_and(|ft| ft.is_file()) {
+                continue;
+            }
+            let original_path = entry.into_path();
+            if !request.no_ignore
+                && is_default_ignored(&original_path, &request.root, root_unignores.as_ref())
+            {
+                continue;
+            }
+            match safe_canonicalize(&original_path, &request.root) {
+                Ok(canonical_path) => {
+                    if seen.insert(canonical_path.clone()) {
+                        files.push(self.normalize_path(
+                            &request.root,
+                            &request.display_root,
+                            &canonical_path,
+                        )?);
+                    }
+                },
+                Err(err) => {
+                    diagnostics.push(SearchDiagnostic::root_boundary(
+                        original_path,
+                        format!("Skipping path outside root ({err})"),
                     ));
                 },
             }
@@ -378,6 +407,19 @@ impl SearchBackend for RealFsSearchBackend {
     }
 }
 
+/// Returns `true` when `path` matches the built-in default ignore set (e.g. `target/**`,
+/// `node_modules/**`) and is not re-included by a root `.rdumpignore` `!pattern`.
+fn is_default_ignored(path: &Path, root: &Path, root_unignores: Option<&GlobSet>) -> bool {
+    let relative = path.strip_prefix(root).unwrap_or(path);
+    let explicitly_unignored = root_unignores.is_some_and(|set| set.is_match(relative));
+    DEFAULT_IGNORE_SET.is_match(relative) && !explicitly_unignored
+}
+
+/// Converts `std::fs::Metadata` into backend-neutral [`BackendMetadata`].
+///
+/// Modification times before the Unix epoch, or beyond `i64::MAX` milliseconds, are
+/// reported as `None`.
+#[must_use]
 pub fn backend_metadata_from_std(metadata: &std::fs::Metadata) -> BackendMetadata {
     let readonly = metadata.permissions().readonly();
     #[cfg(unix)]
@@ -395,7 +437,7 @@ pub fn backend_metadata_from_std(metadata: &std::fs::Metadata) -> BackendMetadat
             .modified()
             .ok()
             .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
-            .map(|duration| duration.as_millis() as i64),
+            .and_then(|duration| i64::try_from(duration.as_millis()).ok()),
         readonly,
         permissions_display,
         file_type: if metadata.is_file() {
@@ -465,7 +507,7 @@ pub(crate) fn collect_search_report(
     let mut results = Vec::with_capacity(iter.remaining_hint());
     let materialize_started = std::time::Instant::now();
 
-    while let Some(item) = iter.next() {
+    for item in iter.by_ref() {
         match crate::materialize_raw_search_item(item) {
             Ok(result) => {
                 result_diagnostics.extend(result.diagnostics.iter().cloned());
@@ -528,13 +570,18 @@ pub(crate) fn collect_search_report(
         })
         .count();
     stats.diagnostics = diagnostics.len();
-    stats.materialize_millis = materialize_started.elapsed().as_millis() as u64;
+    stats.materialize_millis = saturating_millis(materialize_started.elapsed());
 
     Ok(SearchReport {
         results,
         stats,
         diagnostics,
     })
+}
+
+/// Elapsed milliseconds as `u64`, saturating at `u64::MAX` (about 584 million years).
+pub(crate) fn saturating_millis(elapsed: std::time::Duration) -> u64 {
+    u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
 }
 
 #[derive(Debug, Default)]
@@ -571,7 +618,7 @@ fn analyze_discovery_impl(
     };
 
     let mut walker_builder = WalkBuilder::new(root);
-    walker_builder
+    let _walker = walker_builder
         .hidden(false)
         .follow_links(false)
         .max_depth(None)
@@ -704,7 +751,9 @@ fn load_root_unignore_set(root: &Path) -> Option<GlobSet> {
             continue;
         }
 
-        let pattern = line[1..].trim();
+        let Some(pattern) = line.strip_prefix('!').map(str::trim) else {
+            continue;
+        };
         if pattern.is_empty() {
             continue;
         }
@@ -716,7 +765,7 @@ fn load_root_unignore_set(root: &Path) -> Option<GlobSet> {
         };
 
         if let Ok(glob) = Glob::new(&glob_pattern) {
-            builder.add(glob);
+            let _builder = builder.add(glob);
             added_any = true;
         }
     }
@@ -757,7 +806,7 @@ fn load_root_ignore_patterns(root: &Path, filename: &'static str) -> RootIgnoreP
 
         let glob_pattern = normalize_ignore_pattern(target);
         if let Ok(glob) = Glob::new(&glob_pattern) {
-            builder.add(glob);
+            let _builder = builder.add(glob);
             *added_any = true;
             if !line.starts_with('!') {
                 patterns.push(glob_pattern);
@@ -813,5 +862,36 @@ impl RootIgnorePatterns {
                     .then(|| pattern.clone())
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_ignore_set_compiles() {
+        assert!(
+            DEFAULT_IGNORE_SET.is_match("node_modules/pkg/index.js"),
+            "default ignore set should match node_modules"
+        );
+        assert!(
+            !DEFAULT_IGNORE_SET.is_match("src/main.rs"),
+            "default ignore set should not match ordinary sources"
+        );
+    }
+
+    #[test]
+    fn saturating_millis_converts_without_truncation() {
+        assert_eq!(
+            saturating_millis(std::time::Duration::from_millis(1500)),
+            1500,
+            "ordinary durations convert exactly"
+        );
+        assert_eq!(
+            saturating_millis(std::time::Duration::MAX),
+            u64::MAX,
+            "durations beyond u64 milliseconds saturate"
+        );
     }
 }

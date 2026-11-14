@@ -1,3 +1,5 @@
+//! CLI integration tests for Scala code-aware predicates.
+
 use predicates::prelude::*;
 mod common;
 use common::{setup_custom_project, setup_fixture};
@@ -9,7 +11,7 @@ use common::{setup_custom_project, setup_fixture};
 #[test]
 fn test_def_predicate_scala() {
     let dir = setup_fixture("scala_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("def:Greeter")
@@ -21,7 +23,7 @@ fn test_def_predicate_scala() {
 #[test]
 fn test_func_predicate_scala() {
     let dir = setup_fixture("scala_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:add")
@@ -33,7 +35,7 @@ fn test_func_predicate_scala() {
 #[test]
 fn test_import_predicate_scala() {
     let dir = setup_fixture("scala_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("import:Helper")
@@ -45,7 +47,7 @@ fn test_import_predicate_scala() {
 #[test]
 fn test_call_predicate_scala() {
     let dir = setup_fixture("scala_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("call:greet")
@@ -57,7 +59,7 @@ fn test_call_predicate_scala() {
 #[test]
 fn test_trait_predicate_scala() {
     let dir = setup_fixture("scala_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("trait:Greets")
@@ -73,7 +75,7 @@ fn test_trait_predicate_scala() {
 #[test]
 fn test_scala_class_greeter() {
     let dir = setup_fixture("scala_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("class:Greeter")
@@ -89,7 +91,7 @@ fn test_scala_class_greeter() {
 #[test]
 fn test_scala_class_and_func() {
     let dir = setup_fixture("scala_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("class:Greeter & func:greet")
@@ -101,7 +103,7 @@ fn test_scala_class_and_func() {
 #[test]
 fn test_scala_or_operations() {
     let dir = setup_fixture("scala_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:add | func:greet")
@@ -131,7 +133,7 @@ class Document(content: String) extends Printable {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("trait:Printable & class:Document")
@@ -157,7 +159,7 @@ object PersonUtils {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("class:Person & object:PersonUtils")
@@ -180,7 +182,7 @@ object Calculator {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("object:Calculator & func:add")
@@ -205,7 +207,7 @@ object Result {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("trait:Result & class:Success")
@@ -233,7 +235,7 @@ object Implicits {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("object:Implicits & class:StringOps")
@@ -258,7 +260,7 @@ object Matcher {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("object:Matcher & func:describe")
@@ -290,7 +292,7 @@ object ListOps {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("object:ListOps & func:combine")
@@ -320,7 +322,7 @@ fn test_scala_format_paths() {
 #[test]
 fn test_scala_format_markdown() {
     let dir = setup_fixture("scala_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=markdown")
@@ -337,7 +339,7 @@ fn test_scala_format_markdown() {
 #[test]
 fn test_scala_not_found() {
     let dir = setup_fixture("scala_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("class:NonExistent & ext:scala")
@@ -349,7 +351,7 @@ fn test_scala_not_found() {
 #[test]
 fn test_scala_ext_filter() {
     let dir = setup_fixture("scala_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:. & ext:scala")

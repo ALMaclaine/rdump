@@ -1,21 +1,25 @@
+//! CLI integration tests for React predicates against `insane_test_bed/react_comprehensive.tsx`.
+
+#[path = "support/linked_deps.rs"]
+mod linked_deps;
+
 use assert_cmd::Command;
 use predicates::prelude::*;
 use std::path::PathBuf;
 // This test suite queries the `insane_test_bed/react_comprehensive.tsx` file.
 
 fn insane_test_bed() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join("insane_test_bed")
+    PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../insane_test_bed"
+    ))
 }
 
 fn rdump_search() -> Command {
     let root = insane_test_bed();
     let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    cmd.arg("search")
+    let _cmd = cmd
+        .arg("search")
         .arg("--root")
         .arg(root)
         .arg("--format=hunks");
@@ -24,7 +28,7 @@ fn rdump_search() -> Command {
 
 #[test]
 fn test_finds_class_component() {
-    rdump_search()
+    let _assert = rdump_search()
         .arg("path:react_comprehensive.tsx & component:ClassComponent")
         .assert()
         .success()
@@ -33,7 +37,7 @@ fn test_finds_class_component() {
 
 #[test]
 fn test_finds_memoized_component() {
-    rdump_search()
+    let _assert = rdump_search()
         .arg("path:react_comprehensive.tsx & component:MemoizedComponent")
         .assert()
         .success()
@@ -45,7 +49,7 @@ fn test_finds_memoized_component() {
 #[test]
 fn test_finds_all_custom_hook_definitions() {
     let mut cmd = rdump_search();
-    cmd.arg("path:react_comprehensive.tsx & customhook:."); // Wildcard match
+    let _cmd = cmd.arg("path:react_comprehensive.tsx & customhook:."); // Wildcard match
     let output = cmd.output().unwrap();
     let stdout = String::from_utf8(output.stdout).unwrap();
 
@@ -57,7 +61,7 @@ fn test_finds_all_custom_hook_definitions() {
 
 #[test]
 fn test_finds_specific_custom_hook_definition() {
-    rdump_search()
+    let _assert = rdump_search()
         .arg("path:react_comprehensive.tsx & customhook:useWindowWidth")
         .assert()
         .success()
@@ -68,7 +72,7 @@ fn test_finds_specific_custom_hook_definition() {
 #[test]
 fn test_finds_all_hook_calls() {
     let mut cmd = rdump_search();
-    cmd.arg("path:react_comprehensive.tsx & hook:."); // Wildcard match
+    let _cmd = cmd.arg("path:react_comprehensive.tsx & hook:."); // Wildcard match
     let output = cmd.output().unwrap();
     let stdout = String::from_utf8(output.stdout).unwrap();
 
@@ -86,7 +90,7 @@ fn test_finds_all_hook_calls() {
 
 #[test]
 fn test_finds_specific_built_in_hook_call() {
-    rdump_search()
+    let _assert = rdump_search()
         .arg("path:react_comprehensive.tsx & hook:useEffect")
         .assert()
         .success()
@@ -95,7 +99,7 @@ fn test_finds_specific_built_in_hook_call() {
 
 #[test]
 fn test_finds_jsx_element_and_prop() {
-    rdump_search()
+    let _assert = rdump_search()
         .arg("path:react_comprehensive.tsx & element:input & prop:id")
         .assert()
         .success()
@@ -106,7 +110,7 @@ fn test_finds_jsx_element_and_prop() {
 
 #[test]
 fn test_finds_custom_component_element() {
-    rdump_search()
+    let _assert = rdump_search()
         .arg("path:react_comprehensive.tsx & element:ClassComponent")
         .assert()
         .success()
@@ -122,7 +126,7 @@ fn test_finds_namespaced_svg_element() {
     // The query `element:SVG.Circle` should work if it's parsed as an identifier.
     // If it's a member expression, a more complex query might be needed,
     // but the current implementation handles identifiers well.
-    rdump_search()
+    let _assert = rdump_search()
         .arg("path:react_comprehensive.tsx & element:SVG.Circle")
         .assert()
         .success()
@@ -136,13 +140,13 @@ fn test_negation_of_react_predicate() {
     let root = insane_test_bed();
     // Find files that are TSX but DO NOT define a 'ClassComponent'
     let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    cmd.arg("search")
+    let _assert = cmd
+        .arg("search")
         .arg("--root")
         .arg(root)
         .arg("--format=paths")
-        .arg("ext:tsx & !component:ClassComponent");
-
-    cmd.assert()
+        .arg("ext:tsx & !component:ClassComponent")
+        .assert()
         .success()
         .stdout(predicate::str::contains("react_comprehensive.tsx").not())
         // It should find App.tsx which is a .tsx file but doesn't define ClassComponent
@@ -152,7 +156,7 @@ fn test_negation_of_react_predicate() {
 #[test]
 fn test_find_component_with_specific_hook() {
     // Find a component that uses the `useMemo` hook.
-    rdump_search()
+    let _assert = rdump_search()
         .arg("path:react_comprehensive.tsx & component:MemoizedComponent & hook:useMemo")
         .assert()
         .success()
@@ -167,7 +171,7 @@ fn test_find_jsx_comment() {
     // Note: Tree-sitter grammars might parse JSX comments differently from regular comments.
     // This tests if the `comment` predicate is correctly configured for JSX contexts.
     // TSX grammar does not have a dedicated `jsx_comment` node, it's just `comment`.
-    rdump_search()
+    let _assert = rdump_search()
         .arg("path:react_comprehensive.tsx & comment:\"A JSX comment\"")
         .assert()
         .success()
@@ -176,7 +180,7 @@ fn test_find_jsx_comment() {
 
 #[test]
 fn test_find_prop_with_boolean_value() {
-    rdump_search()
+    let _assert = rdump_search()
         .arg("path:react_comprehensive.tsx & element:button & prop:disabled")
         .assert()
         .success()

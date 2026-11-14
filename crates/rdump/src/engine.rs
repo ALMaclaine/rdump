@@ -1,24 +1,34 @@
-use crate::backend::{DiscoveryRequest, SearchBackend, build_directory_hotspots};
+//! Streaming search engine: discovery, staged predicate evaluation, and raw results.
+
+use crate::backend::{
+    DiscoveryRequest, SearchBackend, build_directory_hotspots, saturating_millis,
+};
 use crate::evaluator::{Evaluator, FileContext, MatchResult};
 use crate::parser::{self, AstNode, PredicateKey};
 use crate::planner::resolve_effective_query;
 use crate::predicates::code_aware::CodeAwareSettings;
-use crate::predicates::{self, PredicateEvaluator};
+use crate::predicates::{self, PredicateRegistry};
 use crate::{
     FileSnapshot, PathResolution, RawSearchItem, SearchCancellationToken, SearchDiagnostic,
     SearchOptions, SearchStats,
 };
 use anyhow::{Result, anyhow};
-use std::collections::HashMap;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-#[allow(dead_code)]
 pub(crate) struct RawSearchReport {
     pub(crate) results: Vec<RawSearchItem>,
+    #[allow(
+        dead_code,
+        reason = "collected for callers; the CLI currently reads only results"
+    )]
     pub(crate) stats: SearchStats,
+    #[allow(
+        dead_code,
+        reason = "collected for callers; the CLI currently reads only results"
+    )]
     pub(crate) diagnostics: Vec<SearchDiagnostic>,
 }
 
@@ -40,7 +50,7 @@ pub(crate) struct SearchRawIterator {
     time_budget: Option<Duration>,
     metadata_evaluator: Evaluator,
     full_evaluator: Evaluator,
-    semantic_telemetry: Arc<crate::predicates::code_aware::SemanticTelemetry>,
+    semantic_telemetry: Arc<predicates::code_aware::SemanticTelemetry>,
     query_cache_hits_before: usize,
     query_cache_misses_before: usize,
     cancellation: Option<SearchCancellationToken>,
@@ -113,7 +123,7 @@ impl SearchRawIterator {
                     .map(|candidate| candidate.identity.clone())
                     .collect::<Vec<_>>(),
             ),
-            walk_millis: walk_started.elapsed().as_millis() as u64,
+            walk_millis: saturating_millis(walk_started.elapsed()),
             ..Default::default()
         };
 
@@ -122,9 +132,8 @@ impl SearchRawIterator {
             predicates::create_metadata_predicate_registry(),
         );
         let (query_cache_hits_before, query_cache_misses_before) =
-            crate::predicates::code_aware::query_cache_metrics_snapshot();
-        let semantic_telemetry =
-            Arc::new(crate::predicates::code_aware::SemanticTelemetry::default());
+            predicates::code_aware::query_cache_metrics_snapshot();
+        let semantic_telemetry = Arc::new(predicates::code_aware::SemanticTelemetry::default());
         let mut code_settings = CodeAwareSettings::default();
         if let Some(dialect) = options.sql_dialect {
             code_settings.sql_dialect = Some(dialect);
@@ -137,7 +146,7 @@ impl SearchRawIterator {
         code_settings.semantic_strict = options.semantic_strict;
         code_settings.language_debug = options.language_debug;
         code_settings.sql_trace = options.sql_trace;
-        code_settings.telemetry = Some(semantic_telemetry.clone());
+        code_settings.telemetry = Some(Arc::clone(&semantic_telemetry));
         let full_evaluator = Evaluator::new(
             ast,
             predicates::create_predicate_registry_with_settings(code_settings),
@@ -212,7 +221,7 @@ impl SearchRawIterator {
         self.stats.tree_cache_hits = self.semantic_telemetry.tree_cache_hits();
         self.stats.tree_cache_misses = self.semantic_telemetry.tree_cache_misses();
         let (cache_hits_after, cache_misses_after) =
-            crate::predicates::code_aware::query_cache_metrics_snapshot();
+            predicates::code_aware::query_cache_metrics_snapshot();
         self.stats.query_cache_hits = cache_hits_after.saturating_sub(self.query_cache_hits_before);
         self.stats.query_cache_misses =
             cache_misses_after.saturating_sub(self.query_cache_misses_before);
@@ -268,7 +277,10 @@ impl Iterator for SearchRawIterator {
 
             let prefilter_started = Instant::now();
             let prefilter = self.metadata_evaluator.evaluate(&mut context);
-            self.stats.prefilter_millis += prefilter_started.elapsed().as_millis() as u64;
+            self.stats.prefilter_millis = self
+                .stats
+                .prefilter_millis
+                .saturating_add(saturating_millis(prefilter_started.elapsed()));
             let prefilter_result = match prefilter {
                 Ok(result) => result,
                 Err(err) => {
@@ -293,7 +305,10 @@ impl Iterator for SearchRawIterator {
 
             let evaluate_started = Instant::now();
             let evaluation = self.full_evaluator.evaluate(&mut context);
-            self.stats.evaluate_millis += evaluate_started.elapsed().as_millis() as u64;
+            self.stats.evaluate_millis = self
+                .stats
+                .evaluate_millis
+                .saturating_add(saturating_millis(evaluate_started.elapsed()));
             self.stats.evaluated_files += 1;
 
             let path_diagnostics = context.take_diagnostics();
@@ -348,9 +363,8 @@ impl Iterator for SearchRawIterator {
                 },
                 Ok(MatchResult::Hunks(hunks)) => {
                     if hunks.is_empty() {
-                        if !path_diagnostics.is_empty() {
-                            self.diagnostics.extend(path_diagnostics);
-                        }
+                        // Extending with an empty Vec is a no-op, so no emptiness check is needed.
+                        self.diagnostics.extend(path_diagnostics);
                         self.refresh_runtime_stats();
                         continue;
                     }
@@ -403,38 +417,6 @@ impl Iterator for SearchRawIterator {
 
 impl std::iter::FusedIterator for SearchRawIterator {}
 
-pub(crate) fn search_raw_iter(
-    query: &str,
-    options: &SearchOptions,
-    cancellation: Option<SearchCancellationToken>,
-) -> Result<SearchRawIterator> {
-    SearchRawIterator::new(
-        Arc::new(crate::backend::RealFsSearchBackend),
-        query,
-        options,
-        cancellation,
-    )
-}
-
-#[allow(dead_code)]
-pub(crate) fn collect_raw_search(
-    query: &str,
-    options: &SearchOptions,
-    cancellation: Option<SearchCancellationToken>,
-) -> Result<RawSearchReport> {
-    let mut iter = search_raw_iter(query, options, cancellation)?;
-    let mut results = Vec::new();
-    while let Some(item) = iter.next() {
-        results.push(item?);
-    }
-
-    Ok(RawSearchReport {
-        results,
-        stats: iter.stats().clone(),
-        diagnostics: iter.diagnostics().to_vec(),
-    })
-}
-
 fn search_time_budget(options: &SearchOptions) -> Option<Duration> {
     if let Some(value) = options.execution_budget_ms.filter(|value| *value > 0) {
         return Some(Duration::from_millis(value));
@@ -473,10 +455,7 @@ pub(crate) fn attach_resolution_diagnostics(
     diagnostics
 }
 
-pub(crate) fn validate_ast_predicates(
-    node: &AstNode,
-    registry: &HashMap<PredicateKey, Box<dyn PredicateEvaluator + Send + Sync>>,
-) -> Result<()> {
+pub(crate) fn validate_ast_predicates(node: &AstNode, registry: &PredicateRegistry) -> Result<()> {
     match node {
         AstNode::Predicate(key, value) => {
             if !registry.contains_key(key) {

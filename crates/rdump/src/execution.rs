@@ -1,11 +1,24 @@
+//! Process-wide search execution policy and cooperative cancellation primitives.
+
 use std::sync::Arc;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Concurrency and cancellation settings shared by all searches in the process.
+///
+/// Each field is read once from the environment (positive integers only; anything else
+/// falls back to the default) and cached for the process lifetime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SearchExecutionPolicy {
+    /// Maximum searches run concurrently by the async API
+    /// (`RDUMP_MAX_CONCURRENT_SEARCHES`; default: available parallelism, or 4).
     pub max_concurrent_searches: usize,
+    /// Bounded result-channel capacity for async streams
+    /// (`RDUMP_SEARCH_CHANNEL_CAPACITY` or `RDUMP_ASYNC_CHANNEL_CAPACITY`; default 100).
     pub async_channel_capacity: usize,
+    /// Configured cancellation-check interval in candidates
+    /// (`RDUMP_CANCEL_CHECK_INTERVAL`; default 1). Reported by `config doctor`; the
+    /// engine currently checks cancellation before every candidate regardless.
     pub cancellation_check_interval: usize,
 }
 
@@ -23,25 +36,37 @@ impl Default for SearchExecutionPolicy {
     }
 }
 
+/// Shared, clonable flag used to request cooperative cancellation of a search.
+///
+/// Clones observe the same flag. Cancellation is one-way and is checked before each
+/// candidate file, so work already in progress for a file finishes first.
 #[derive(Debug, Clone, Default)]
 pub struct SearchCancellationToken {
     inner: Arc<AtomicBool>,
 }
 
 impl SearchCancellationToken {
+    /// Creates a token that is not cancelled.
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Requests cancellation for every clone of this token.
     pub fn cancel(&self) {
         self.inner.store(true, Ordering::SeqCst);
     }
 
+    /// Returns `true` once [`cancel`](Self::cancel) has been called on any clone.
+    #[must_use]
     pub fn is_cancelled(&self) -> bool {
         self.inner.load(Ordering::SeqCst)
     }
 }
 
+/// Guard that cancels its token when dropped unless [`disarm`](Self::disarm)ed.
+///
+/// Useful for tying a search's lifetime to a caller scope (e.g. a dropped future).
 #[derive(Debug)]
 pub struct CancelOnDrop {
     token: SearchCancellationToken,
@@ -49,10 +74,13 @@ pub struct CancelOnDrop {
 }
 
 impl CancelOnDrop {
+    /// Creates an armed guard for `token`.
+    #[must_use]
     pub fn new(token: SearchCancellationToken) -> Self {
         Self { token, armed: true }
     }
 
+    /// Prevents the guard from cancelling its token on drop.
     pub fn disarm(&mut self) {
         self.armed = false;
     }
@@ -69,10 +97,14 @@ impl Drop for CancelOnDrop {
 static EXECUTION_POLICY: LazyLock<SearchExecutionPolicy> =
     LazyLock::new(SearchExecutionPolicy::default);
 
+/// Returns the process-wide execution policy (read from the environment on first use).
+#[must_use]
 pub fn search_execution_policy() -> SearchExecutionPolicy {
-    EXECUTION_POLICY.clone()
+    *EXECUTION_POLICY
 }
 
+/// Returns [`SearchExecutionPolicy::max_concurrent_searches`] for this process.
+#[must_use]
 pub fn default_max_concurrent_searches() -> usize {
     EXECUTION_POLICY.max_concurrent_searches
 }
@@ -97,16 +129,25 @@ mod tests {
     #[test]
     fn cancellation_token_defaults_to_not_cancelled() {
         let token = SearchCancellationToken::new();
-        assert!(!token.is_cancelled());
+        assert!(!token.is_cancelled(), "new token starts uncancelled");
         token.cancel();
-        assert!(token.is_cancelled());
+        assert!(token.is_cancelled(), "cancel is observed");
     }
 
     #[test]
     fn search_execution_policy_has_positive_values() {
         let policy = search_execution_policy();
-        assert!(policy.max_concurrent_searches > 0);
-        assert!(policy.async_channel_capacity > 0);
-        assert!(policy.cancellation_check_interval > 0);
+        assert!(
+            policy.max_concurrent_searches > 0,
+            "concurrency is positive"
+        );
+        assert!(
+            policy.async_channel_capacity > 0,
+            "channel capacity is positive"
+        );
+        assert!(
+            policy.cancellation_check_interval > 0,
+            "check interval is positive"
+        );
     }
 }

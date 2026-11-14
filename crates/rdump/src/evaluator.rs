@@ -1,5 +1,7 @@
+//! Per-file query evaluation: lazily loaded file context and AST evaluation.
+
 use anyhow::{Context, Result, anyhow};
-use std::collections::HashMap;
+use std::fmt;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -11,22 +13,25 @@ use crate::content::{
     ContentState, LoadedContent, SearchDiagnostic, load_search_content_with_backend,
 };
 use crate::parser::{AstNode, LogicalOperator, PredicateKey};
-use crate::predicates::PredicateEvaluator;
+use crate::predicates::PredicateRegistry;
 
 /// The result of an evaluation for a single file.
 #[derive(Debug, Clone)]
 pub enum MatchResult {
-    // For simple, non-hunkable predicates like `ext:rs` or `size:>10kb`
+    /// Whole-file result for non-hunkable predicates like `ext:rs` or `size:>10kb`.
     Boolean(bool),
-    // For code-aware predicates that can identify specific code blocks.
+    /// Matching source ranges from code-aware predicates; empty means no match.
     Hunks(Vec<Range>),
 }
 
 /// Holds the context for a single file being evaluated.
 /// It lazily loads content and caches the tree-sitter AST.
 pub struct FileContext {
+    /// Backend-resolved path used for reads.
     pub path: PathBuf,
+    /// Normalized search root the file was found under.
     pub root: PathBuf,
+    /// Path shown to users in results and diagnostics.
     pub display_path: PathBuf,
     backend: Arc<dyn SearchBackend>,
     metadata: Option<BackendMetadata>,
@@ -41,11 +46,27 @@ pub struct FileContext {
     semantic_skip_reasons: Vec<SemanticSkipReason>,
 }
 
+impl fmt::Debug for FileContext {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FileContext")
+            .field("path", &self.path)
+            .field("root", &self.root)
+            .field("display_path", &self.display_path)
+            .field("content_loaded", &self.content.is_some())
+            .field("tree_language_key", &self.tree_language_key)
+            .finish_non_exhaustive()
+    }
+}
+
 impl FileContext {
+    /// Create a context for `path` under `root` using the real filesystem backend.
     pub fn new(path: PathBuf, root: PathBuf) -> Self {
         Self::with_backend(path, root, Arc::new(RealFsSearchBackend))
     }
 
+    /// Create a context that resolves and reads `path` through `backend`.
+    ///
+    /// If the backend cannot normalize the root or path, the given values are used as-is.
     pub fn with_backend(path: PathBuf, root: PathBuf, backend: Arc<dyn SearchBackend>) -> Self {
         let canonical_root = backend.normalize_root(&root).unwrap_or(root.clone());
         let identity = backend
@@ -71,78 +92,109 @@ impl FileContext {
         }
     }
 
+    /// The backend used for metadata and content reads.
     pub fn backend(&self) -> &Arc<dyn SearchBackend> {
         &self.backend
     }
 
+    /// The backend-resolved path of the file.
     pub fn resolved_path(&self) -> &Path {
         &self.path
     }
 
+    /// The normalized search root.
     pub fn root_path(&self) -> &Path {
         &self.root
     }
 
+    /// The file path relative to the root, or `None` if it lies outside the root.
     pub fn root_relative_path(&self) -> Option<&Path> {
         self.path.strip_prefix(&self.root).ok()
     }
 
+    /// File metadata, fetched from the backend on first use and cached.
+    ///
+    /// # Errors
+    ///
+    /// Returns the backend's error if the file cannot be stat-ed.
     pub fn metadata(&mut self) -> Result<&BackendMetadata> {
         if self.metadata.is_none() {
-            self.metadata = Some(self.backend.stat(&self.path)?);
+            let stat = self.backend.stat(&self.path)?;
+            return Ok(self.metadata.insert(stat));
         }
-        Ok(self.metadata.as_ref().unwrap())
+        self.metadata
+            .as_ref()
+            .ok_or_else(|| anyhow!("metadata cache unexpectedly empty"))
     }
 
+    /// Normalize `path` relative to this context's root through the backend.
+    ///
+    /// # Errors
+    ///
+    /// Returns the backend's error if the path cannot be normalized.
     pub fn normalized_path(&self, path: &Path) -> Result<crate::backend::BackendPathIdentity> {
         self.backend.normalize_path(&self.root, &self.root, path)
     }
 
+    /// Load the file content through the backend on first use and cache it.
+    fn loaded_content(&mut self) -> Result<&LoadedContent> {
+        if self.content.is_none() {
+            let loaded = load_search_content_with_backend(
+                self.backend.as_ref(),
+                &self.path,
+                &self.display_path,
+            )?;
+            return Ok(self.content.insert(loaded));
+        }
+        self.content
+            .as_ref()
+            .ok_or_else(|| anyhow!("content cache unexpectedly empty"))
+    }
+
+    /// The searchable file content (empty when the content was skipped).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the content cannot be read.
     pub fn get_content(&mut self) -> Result<&str> {
-        if self.content.is_none() {
-            self.content = Some(load_search_content_with_backend(
-                self.backend.as_ref(),
-                &self.path,
-                &self.display_path,
-            )?);
-        }
-        Ok(self.content.as_ref().unwrap().content.as_ref())
+        Ok(self.loaded_content()?.content.as_ref())
     }
 
+    /// The searchable file content as a shared string.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the content cannot be read.
     pub fn get_content_arc(&mut self) -> Result<Arc<str>> {
-        if self.content.is_none() {
-            self.content = Some(load_search_content_with_backend(
-                self.backend.as_ref(),
-                &self.path,
-                &self.display_path,
-            )?);
-        }
-        Ok(self.content.as_ref().unwrap().content.clone())
+        Ok(Arc::clone(&self.loaded_content()?.content))
     }
 
+    /// Whether the content was loaded, decoded lossily, or skipped.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the content cannot be read.
     pub fn content_state(&mut self) -> Result<ContentState> {
-        if self.content.is_none() {
-            self.content = Some(load_search_content_with_backend(
-                self.backend.as_ref(),
-                &self.path,
-                &self.display_path,
-            )?);
-        }
-        Ok(self.content.as_ref().unwrap().state.clone())
+        Ok(self.loaded_content()?.state)
     }
 
+    /// Diagnostics produced while loading the content.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the content cannot be read.
     pub fn content_diagnostics(&mut self) -> Result<Vec<SearchDiagnostic>> {
-        if self.content.is_none() {
-            self.content = Some(load_search_content_with_backend(
-                self.backend.as_ref(),
-                &self.path,
-                &self.display_path,
-            )?);
-        }
-        Ok(self.content.as_ref().unwrap().diagnostics.clone())
+        Ok(self.loaded_content()?.diagnostics.clone())
     }
 
-    // Lazily parses the file with tree-sitter and caches the result.
+    /// Parse the file with tree-sitter for `language_key`, caching the tree.
+    ///
+    /// The cached tree is reused only when it was built for the same language key.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the content cannot be read, the grammar cannot be loaded,
+    /// or tree-sitter fails to produce a tree.
     pub fn get_tree(
         &mut self,
         language_key: &str,
@@ -158,12 +210,15 @@ impl FileContext {
             let tree = parser
                 .parse(content, None)
                 .ok_or_else(|| anyhow!("Tree-sitter failed to parse {path_display}"))?;
-            self.tree = Some(tree);
             self.tree_language_key = Some(language_key.to_string());
+            return Ok(self.tree.insert(tree));
         }
-        Ok(self.tree.as_ref().unwrap())
+        self.tree
+            .as_ref()
+            .ok_or_else(|| anyhow!("syntax tree cache unexpectedly empty"))
     }
 
+    /// Whether a tree for `language_key` is already cached.
     pub fn has_tree_for(&self, language_key: &str) -> bool {
         self.tree.is_some() && self.tree_language_key.as_deref() == Some(language_key)
     }
@@ -178,10 +233,12 @@ impl FileContext {
         self.sql_profile_key = Some(key.to_string());
     }
 
+    /// Record a diagnostic to report with this file's result.
     pub fn push_diagnostic(&mut self, diagnostic: SearchDiagnostic) {
         self.diagnostics.push(diagnostic);
     }
 
+    /// Record that semantic evaluation was skipped, with a user-facing diagnostic.
     pub fn push_semantic_skip(&mut self, reason: SemanticSkipReason, message: impl Into<String>) {
         self.semantic_skip_reasons.push(reason);
         self.diagnostics.push(SearchDiagnostic::semantic_skip(
@@ -190,10 +247,12 @@ impl FileContext {
         ));
     }
 
+    /// Remove and return all recorded diagnostics.
     pub fn take_diagnostics(&mut self) -> Vec<SearchDiagnostic> {
         std::mem::take(&mut self.diagnostics)
     }
 
+    /// Remove and return all recorded semantic skip reasons.
     pub fn take_semantic_skip_reasons(&mut self) -> Vec<SemanticSkipReason> {
         std::mem::take(&mut self.semantic_skip_reasons)
     }
@@ -202,18 +261,29 @@ impl FileContext {
 /// The main evaluator struct. It holds the AST and the predicate registry.
 pub struct Evaluator {
     ast: AstNode,
-    registry: HashMap<PredicateKey, Box<dyn PredicateEvaluator + Send + Sync>>,
+    registry: PredicateRegistry,
+}
+
+impl fmt::Debug for Evaluator {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Evaluator")
+            .field("ast", &self.ast)
+            .field("registered_keys", &self.registry.keys().collect::<Vec<_>>())
+            .finish()
+    }
 }
 
 impl Evaluator {
-    pub fn new(
-        ast: AstNode,
-        registry: HashMap<PredicateKey, Box<dyn PredicateEvaluator + Send + Sync>>,
-    ) -> Self {
+    /// Create an evaluator for `ast`; predicates missing from `registry` evaluate as matches.
+    pub fn new(ast: AstNode, registry: PredicateRegistry) -> Self {
         Evaluator { ast, registry }
     }
 
     /// Evaluates the query for a given file path.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first error from a predicate evaluator.
     pub fn evaluate(&self, context: &mut FileContext) -> Result<MatchResult> {
         self.evaluate_node(&self.ast, context)
     }
@@ -231,10 +301,8 @@ impl Evaluator {
                 }
 
                 // Short-circuit OR if left is a full-file match
-                if *op == LogicalOperator::Or {
-                    if let MatchResult::Boolean(true) = left_res {
-                        return Ok(left_res);
-                    }
+                if *op == LogicalOperator::Or && matches!(left_res, MatchResult::Boolean(true)) {
+                    return Ok(left_res);
                 }
 
                 let right_res = self.evaluate_node(right, context)?;
@@ -244,10 +312,10 @@ impl Evaluator {
                 // If the inner predicate of a NOT is not in the registry (e.g., a content
                 // predicate during the metadata-only pass), we cannot definitively say the file
                 // *doesn't* match. We must assume it *could* match and let the full evaluator decide.
-                if let AstNode::Predicate(key, _) = &**inner_node {
-                    if !self.registry.contains_key(key) {
-                        return Ok(MatchResult::Boolean(true));
-                    }
+                if let AstNode::Predicate(key, _) = &**inner_node
+                    && !self.registry.contains_key(key)
+                {
+                    return Ok(MatchResult::Boolean(true));
                 }
                 let result = self.evaluate_node(inner_node, context)?;
                 Ok(MatchResult::Boolean(!result.is_match()))
@@ -307,8 +375,10 @@ impl MatchResult {
             (MatchResult::Boolean(true), h @ MatchResult::Hunks(_)) => h,
             // Both are full-file matches.
             (MatchResult::Boolean(true), MatchResult::Boolean(true)) => MatchResult::Boolean(true),
-            // Should be unreachable due to the initial `is_match` check.
-            _ => MatchResult::Boolean(false),
+            // Unreachable due to the initial `is_match` check.
+            (MatchResult::Boolean(false), _) | (_, MatchResult::Boolean(false)) => {
+                MatchResult::Boolean(false)
+            },
         }
     }
 
@@ -543,8 +613,8 @@ mod tests {
 
         if let MatchResult::Hunks(h) = combined {
             assert_eq!(h.len(), 2);
-            assert_eq!(h[0].start_byte, 10);
-            assert_eq!(h[1].start_byte, 30);
+            let starts: Vec<usize> = h.iter().map(|range| range.start_byte).collect();
+            assert_eq!(starts, vec![10, 30], "hunks must be sorted by start byte");
         } else {
             panic!("Expected Hunks result");
         }

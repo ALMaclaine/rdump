@@ -1,3 +1,5 @@
+//! `in:` — restricts matches to files under a directory (literal or glob).
+
 use anyhow::Result;
 use globset::Glob;
 use std::path::PathBuf;
@@ -74,21 +76,21 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
-    fn test_in_path_evaluator_exact() -> Result<()> {
+    fn test_in_path_evaluator_exact() {
         let evaluator = InPathEvaluator;
 
         // Create a temporary directory structure
-        let root_dir = tempdir()?;
+        let root_dir = tempdir().unwrap();
         let root_path = root_dir.path();
 
         let project_dir = root_path.join("project");
         let src_dir = project_dir.join("src");
         let other_project_dir = root_path.join("other_project");
-        fs::create_dir_all(&src_dir)?;
-        fs::create_dir_all(&other_project_dir)?;
+        fs::create_dir_all(&src_dir).unwrap();
+        fs::create_dir_all(&other_project_dir).unwrap();
 
         let main_rs_path = src_dir.join("main.rs");
-        fs::write(&main_rs_path, "fn main() {}")?;
+        fs::write(&main_rs_path, "fn main() {}").unwrap();
 
         // --- Test Cases ---
 
@@ -97,7 +99,8 @@ mod tests {
         // 1. Absolute Path: Exact parent directory. Should match.
         assert!(
             evaluator
-                .evaluate(&mut context, &PredicateKey::In, src_dir.to_str().unwrap())?
+                .evaluate(&mut context, &PredicateKey::In, src_dir.to_str().unwrap())
+                .unwrap()
                 .is_match()
         );
 
@@ -108,7 +111,8 @@ mod tests {
                     &mut context,
                     &PredicateKey::In,
                     project_dir.to_str().unwrap()
-                )?
+                )
+                .unwrap()
                 .is_match()
         );
 
@@ -119,28 +123,32 @@ mod tests {
                     &mut context,
                     &PredicateKey::In,
                     other_project_dir.to_str().unwrap()
-                )?
+                )
+                .unwrap()
                 .is_match()
         );
 
         // 4. Relative Path: from the root. Should match.
         assert!(
             evaluator
-                .evaluate(&mut context, &PredicateKey::In, "project/src")?
+                .evaluate(&mut context, &PredicateKey::In, "project/src")
+                .unwrap()
                 .is_match()
         );
 
         // 5. Relative Path: with dot-slash. Should match.
         assert!(
             evaluator
-                .evaluate(&mut context, &PredicateKey::In, "./project/src")?
+                .evaluate(&mut context, &PredicateKey::In, "./project/src")
+                .unwrap()
                 .is_match()
         );
 
         // 6. Relative Path: non-matching.
         assert!(
             !evaluator
-                .evaluate(&mut context, &PredicateKey::In, "other_project")?
+                .evaluate(&mut context, &PredicateKey::In, "other_project")
+                .unwrap()
                 .is_match()
         );
 
@@ -151,41 +159,41 @@ mod tests {
                     &mut context,
                     &PredicateKey::In,
                     main_rs_path.to_str().unwrap()
-                )?
+                )
+                .unwrap()
                 .is_match()
         );
 
         // 8. Non-existent directory should not error, just return false.
         assert!(
             !evaluator
-                .evaluate(&mut context, &PredicateKey::In, "non_existent_dir")?
+                .evaluate(&mut context, &PredicateKey::In, "non_existent_dir")
+                .unwrap()
                 .is_match()
         );
-
-        Ok(())
     }
 
     #[test]
-    fn test_in_path_evaluator_wildcard() -> Result<()> {
+    fn test_in_path_evaluator_wildcard() {
         let evaluator = InPathEvaluator;
 
         // Create a temporary directory structure
-        let root_dir = tempdir()?;
+        let root_dir = tempdir().unwrap();
         let root_path = root_dir.path();
 
         let project_a_src = root_path.join("project_a").join("src");
         let project_b_source = root_path.join("project_b").join("source");
         let other_src = root_path.join("other").join("src");
-        fs::create_dir_all(&project_a_src)?;
-        fs::create_dir_all(&project_b_source)?;
-        fs::create_dir_all(&other_src)?;
+        fs::create_dir_all(&project_a_src).unwrap();
+        fs::create_dir_all(&project_b_source).unwrap();
+        fs::create_dir_all(&other_src).unwrap();
 
         let file_a = project_a_src.join("main.rs");
-        fs::write(&file_a, "")?;
+        fs::write(&file_a, "").unwrap();
         let file_b = project_b_source.join("lib.rs");
-        fs::write(&file_b, "")?;
+        fs::write(&file_b, "").unwrap();
         let file_c = other_src.join("component.js");
-        fs::write(&file_c, "")?;
+        fs::write(&file_c, "").unwrap();
 
         let mut context_a = FileContext::new(file_a, root_path.to_path_buf());
         let mut context_b = FileContext::new(file_b, root_path.to_path_buf());
@@ -196,89 +204,99 @@ mod tests {
         // 1. `**/src` should match files in any `src` directory
         assert!(
             evaluator
-                .evaluate(&mut context_a, &PredicateKey::In, "**/src")?
+                .evaluate(&mut context_a, &PredicateKey::In, "**/src")
+                .unwrap()
                 .is_match()
         );
         assert!(
             !evaluator
-                .evaluate(&mut context_b, &PredicateKey::In, "**/src")?
+                .evaluate(&mut context_b, &PredicateKey::In, "**/src")
+                .unwrap()
                 .is_match()
         );
         assert!(
             evaluator
-                .evaluate(&mut context_c, &PredicateKey::In, "**/src")?
+                .evaluate(&mut context_c, &PredicateKey::In, "**/src")
+                .unwrap()
                 .is_match()
         );
 
         // 2. `project_*/src` glob should match relative to the root.
         assert!(
             evaluator
-                .evaluate(&mut context_a, &PredicateKey::In, "project_a/src")?
+                .evaluate(&mut context_a, &PredicateKey::In, "project_a/src")
+                .unwrap()
                 .is_match()
         );
         assert!(
             !evaluator
-                .evaluate(&mut context_b, &PredicateKey::In, "project_*/src")?
+                .evaluate(&mut context_b, &PredicateKey::In, "project_*/src")
+                .unwrap()
                 .is_match()
         );
         assert!(
             !evaluator
-                .evaluate(&mut context_c, &PredicateKey::In, "project_*/src")?
+                .evaluate(&mut context_c, &PredicateKey::In, "project_*/src")
+                .unwrap()
                 .is_match()
         );
 
         // 3. More specific glob `**/project_a/s?c`
         assert!(
             evaluator
-                .evaluate(&mut context_a, &PredicateKey::In, "**/project_a/s?c")?
+                .evaluate(&mut context_a, &PredicateKey::In, "**/project_a/s?c")
+                .unwrap()
                 .is_match()
         );
         assert!(
             !evaluator
-                .evaluate(&mut context_b, &PredicateKey::In, "**/project_a/s?c")?
+                .evaluate(&mut context_b, &PredicateKey::In, "**/project_a/s?c")
+                .unwrap()
                 .is_match()
         );
 
         // 4. Glob that should not match anything
         assert!(
             !evaluator
-                .evaluate(&mut context_a, &PredicateKey::In, "**/test")?
+                .evaluate(&mut context_a, &PredicateKey::In, "**/test")
+                .unwrap()
                 .is_match()
         );
 
         // 5. Glob matching a different directory `**/so*ce`
         assert!(
             !evaluator
-                .evaluate(&mut context_a, &PredicateKey::In, "**/so*ce")?
+                .evaluate(&mut context_a, &PredicateKey::In, "**/so*ce")
+                .unwrap()
                 .is_match()
         );
         assert!(
             evaluator
-                .evaluate(&mut context_b, &PredicateKey::In, "**/so*ce")?
+                .evaluate(&mut context_b, &PredicateKey::In, "**/so*ce")
+                .unwrap()
                 .is_match()
         );
         assert!(
             !evaluator
-                .evaluate(&mut context_c, &PredicateKey::In, "**/so*ce")?
+                .evaluate(&mut context_c, &PredicateKey::In, "**/so*ce")
+                .unwrap()
                 .is_match()
         );
-
-        Ok(())
     }
 
     #[test]
-    fn test_in_path_evaluator_relative_wildcard() -> Result<()> {
+    fn test_in_path_evaluator_relative_wildcard() {
         let evaluator = InPathEvaluator;
 
         // Create a temporary directory structure
-        let root_dir = tempdir()?;
+        let root_dir = tempdir().unwrap();
         let root_path = root_dir.path();
 
         let project_a_src = root_path.join("project_a").join("src");
-        fs::create_dir_all(&project_a_src)?;
+        fs::create_dir_all(&project_a_src).unwrap();
 
         let file_a = project_a_src.join("main.rs");
-        fs::write(&file_a, "")?;
+        fs::write(&file_a, "").unwrap();
 
         // The context's root is the temporary directory we created.
         let mut context_a = FileContext::new(file_a, root_path.to_path_buf());
@@ -287,31 +305,32 @@ mod tests {
         // It should match `.../project_a/src`
         assert!(
             evaluator
-                .evaluate(&mut context_a, &PredicateKey::In, "project_a/*")?
+                .evaluate(&mut context_a, &PredicateKey::In, "project_a/*")
+                .unwrap()
                 .is_match()
         );
 
         // This glob should not match.
         assert!(
             !evaluator
-                .evaluate(&mut context_a, &PredicateKey::In, "project_b/*")?
+                .evaluate(&mut context_a, &PredicateKey::In, "project_b/*")
+                .unwrap()
                 .is_match()
         );
 
         // This glob should also match.
         assert!(
             evaluator
-                .evaluate(&mut context_a, &PredicateKey::In, "project_a/s?c")?
+                .evaluate(&mut context_a, &PredicateKey::In, "project_a/s?c")
+                .unwrap()
                 .is_match()
         );
-
-        Ok(())
     }
 
     #[test]
-    fn test_in_path_evaluator_advanced_wildcards() -> Result<()> {
+    fn test_in_path_evaluator_advanced_wildcards() {
         let evaluator = InPathEvaluator;
-        let root_dir = tempdir()?;
+        let root_dir = tempdir().unwrap();
         let root_path = root_dir.path();
 
         // Structure:
@@ -323,19 +342,19 @@ mod tests {
         let src_db = root_path.join("src").join("db");
         let lib_auth = root_path.join("lib").join("auth");
         let lib_deep = root_path.join("lib").join("deep").join("down");
-        fs::create_dir_all(&src_api)?;
-        fs::create_dir_all(&src_db)?;
-        fs::create_dir_all(&lib_auth)?;
-        fs::create_dir_all(&lib_deep)?;
+        fs::create_dir_all(&src_api).unwrap();
+        fs::create_dir_all(&src_db).unwrap();
+        fs::create_dir_all(&lib_auth).unwrap();
+        fs::create_dir_all(&lib_deep).unwrap();
 
         let file_in_src_api = src_api.join("routes.js");
-        fs::write(&file_in_src_api, "")?;
+        fs::write(&file_in_src_api, "").unwrap();
         let file_in_src_db = src_db.join("connect.js");
-        fs::write(&file_in_src_db, "")?;
+        fs::write(&file_in_src_db, "").unwrap();
         let file_in_lib_auth = lib_auth.join("token.js");
-        fs::write(&file_in_lib_auth, "")?;
+        fs::write(&file_in_lib_auth, "").unwrap();
         let file_in_lib_deep = lib_deep.join("utils.js");
-        fs::write(&file_in_lib_deep, "")?;
+        fs::write(&file_in_lib_deep, "").unwrap();
 
         let mut ctx_api = FileContext::new(file_in_src_api, root_path.to_path_buf());
         let mut ctx_db = FileContext::new(file_in_src_db, root_path.to_path_buf());
@@ -345,56 +364,62 @@ mod tests {
         // Test single-level wildcard `in:'src/*'`
         assert!(
             evaluator
-                .evaluate(&mut ctx_api, &PredicateKey::In, "src/*")?
+                .evaluate(&mut ctx_api, &PredicateKey::In, "src/*")
+                .unwrap()
                 .is_match()
         );
         assert!(
             evaluator
-                .evaluate(&mut ctx_db, &PredicateKey::In, "src/*")?
+                .evaluate(&mut ctx_db, &PredicateKey::In, "src/*")
+                .unwrap()
                 .is_match()
         );
         assert!(
             !evaluator
-                .evaluate(&mut ctx_auth, &PredicateKey::In, "src/*")?
+                .evaluate(&mut ctx_auth, &PredicateKey::In, "src/*")
+                .unwrap()
                 .is_match()
         );
 
         // Test recursive globstar `in:'**/*'`
         assert!(
             evaluator
-                .evaluate(&mut ctx_deep, &PredicateKey::In, "lib/**")?
+                .evaluate(&mut ctx_deep, &PredicateKey::In, "lib/**")
+                .unwrap()
                 .is_match()
         );
         assert!(
             evaluator
-                .evaluate(&mut ctx_deep, &PredicateKey::In, "lib/d*p/**")?
+                .evaluate(&mut ctx_deep, &PredicateKey::In, "lib/d*p/**")
+                .unwrap()
                 .is_match()
         );
         assert!(
             evaluator
-                .evaluate(&mut ctx_auth, &PredicateKey::In, "lib/**")?
+                .evaluate(&mut ctx_auth, &PredicateKey::In, "lib/**")
+                .unwrap()
                 .is_match()
         );
         assert!(
             !evaluator
-                .evaluate(&mut ctx_api, &PredicateKey::In, "lib/**")?
+                .evaluate(&mut ctx_api, &PredicateKey::In, "lib/**")
+                .unwrap()
                 .is_match()
         );
 
         // Test non-matching wildcard
         assert!(
             !evaluator
-                .evaluate(&mut ctx_api, &PredicateKey::In, "dist/*")?
+                .evaluate(&mut ctx_api, &PredicateKey::In, "dist/*")
+                .unwrap()
                 .is_match()
         );
-
-        Ok(())
     }
 
     #[test]
-    fn test_in_path_evaluator_user_scenario() -> Result<()> {
+    fn test_in_path_evaluator_user_scenario() {
         let evaluator = InPathEvaluator;
-        let root_dir = tempdir()?;
+        let root_dir = tempdir().unwrap();
         let root_path = root_dir.path();
 
         // Structure:
@@ -406,13 +431,13 @@ mod tests {
             .join("dependency-tracer")
             .join("src");
         let other_src = root_path.join("libs").join("feature").join("other");
-        fs::create_dir_all(&tracer_src)?;
-        fs::create_dir_all(&other_src)?;
+        fs::create_dir_all(&tracer_src).unwrap();
+        fs::create_dir_all(&other_src).unwrap();
 
         let file_in_tracer = tracer_src.join("index.js");
-        fs::write(&file_in_tracer, "")?;
+        fs::write(&file_in_tracer, "").unwrap();
         let file_in_other = other_src.join("component.js");
-        fs::write(&file_in_other, "")?;
+        fs::write(&file_in_other, "").unwrap();
 
         let mut ctx_tracer = FileContext::new(file_in_tracer, root_path.to_path_buf());
         let mut ctx_other = FileContext::new(file_in_other, root_path.to_path_buf());
@@ -424,7 +449,8 @@ mod tests {
                     &mut ctx_tracer,
                     &PredicateKey::In,
                     "libs/**/dependency-tracer/**"
-                )?
+                )
+                .unwrap()
                 .is_match()
         );
 
@@ -435,7 +461,8 @@ mod tests {
                     &mut ctx_tracer,
                     &PredicateKey::In,
                     "libs/**/dependency-tracer/*"
-                )?
+                )
+                .unwrap()
                 .is_match()
         );
 
@@ -446,60 +473,61 @@ mod tests {
                     &mut ctx_other,
                     &PredicateKey::In,
                     "libs/**/dependency-tracer/**"
-                )?
+                )
+                .unwrap()
                 .is_match()
         );
-
-        Ok(())
     }
 
     #[test]
-    fn test_in_path_evaluator_root_file_no_parent() -> Result<()> {
+    fn test_in_path_evaluator_root_file_no_parent() {
         // This tests lines 34 and 63 - file at root with no real parent
         let evaluator = InPathEvaluator;
 
-        let root_dir = tempdir()?;
+        let root_dir = tempdir().unwrap();
         let root_path = root_dir.path();
 
         // Create a file directly in root
         let root_file = root_path.join("root_file.rs");
-        fs::write(&root_file, "fn main() {}")?;
+        fs::write(&root_file, "fn main() {}").unwrap();
 
         let mut context = FileContext::new(root_file.clone(), root_path.to_path_buf());
 
         // Test with wildcard pattern - should check parent which is root
-        let result = evaluator.evaluate(&mut context, &PredicateKey::In, "src/**")?;
+        let result = evaluator
+            .evaluate(&mut context, &PredicateKey::In, "src/**")
+            .unwrap();
         assert!(!result.is_match());
 
         // Test with exact path that doesn't exist
-        let result = evaluator.evaluate(&mut context, &PredicateKey::In, "nonexistent")?;
-        assert!(!result.is_match());
-
-        Ok(())
+        let missing_result = evaluator
+            .evaluate(&mut context, &PredicateKey::In, "nonexistent")
+            .unwrap();
+        assert!(!missing_result.is_match());
     }
 
     #[test]
-    fn test_in_path_evaluator_canonicalize_failure() -> Result<()> {
+    fn test_in_path_evaluator_canonicalize_failure() {
         // This tests lines 51 and 57 - canonicalize errors
         let evaluator = InPathEvaluator;
 
-        let root_dir = tempdir()?;
+        let root_dir = tempdir().unwrap();
         let root_path = root_dir.path();
 
         let src_dir = root_path.join("src");
-        fs::create_dir_all(&src_dir)?;
+        fs::create_dir_all(&src_dir).unwrap();
 
         let file = src_dir.join("main.rs");
-        fs::write(&file, "fn main() {}")?;
+        fs::write(&file, "fn main() {}").unwrap();
 
         let mut context = FileContext::new(file, root_path.to_path_buf());
 
         // Test with a path that exists but has issues (symlink loops, etc.)
         // Since we can't easily create canonicalize errors, test the normal path
         // which exercises the canonicalize success path
-        let result = evaluator.evaluate(&mut context, &PredicateKey::In, "src")?;
+        let result = evaluator
+            .evaluate(&mut context, &PredicateKey::In, "src")
+            .unwrap();
         assert!(result.is_match());
-
-        Ok(())
     }
 }

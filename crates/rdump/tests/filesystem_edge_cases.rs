@@ -1,3 +1,9 @@
+//! Filesystem edge cases: symlinks, invalid UTF-8, permissions, and special names.
+#![cfg(test)]
+
+#[path = "support/linked_deps.rs"]
+mod linked_deps;
+
 use predicates::prelude::*;
 use std::fs;
 use std::io::Write;
@@ -18,13 +24,15 @@ fn test_search_does_not_follow_symlinks_by_default() {
     symlink(&target_file, &symlink_path).unwrap();
 
     let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    cmd.current_dir(root);
-    cmd.arg("search")
+    let _cmd = cmd.current_dir(root);
+    let _cmd2 = cmd
+        .arg("search")
         .arg("--format=paths")
         .arg("contains:content");
 
     // The output should contain the real file but NOT the symlink.
-    cmd.assert()
+    let _assert = cmd
+        .assert()
         .success()
         .stdout(predicate::str::contains("target.txt"))
         .stdout(predicate::str::contains("link.txt").not());
@@ -42,12 +50,13 @@ fn test_search_handles_invalid_utf8_file_gracefully() {
         .unwrap();
 
     let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    cmd.current_dir(root);
+    let _cmd = cmd.current_dir(root);
     // This query forces the tool to read the file content.
-    cmd.arg("search").arg("contains:any");
+    let _cmd2 = cmd.arg("search").arg("contains:any");
 
     // The tool should complete without treating invalid UTF-8 as a hard error.
-    cmd.assert()
+    let _assert = cmd
+        .assert()
         .success()
         .stdout(predicate::str::is_empty())
         .stderr(predicate::str::is_empty());

@@ -1,3 +1,6 @@
+//! CLI semantic-predicate tests for CSS sources.
+#![cfg(test)]
+
 use predicates::prelude::*;
 mod common;
 use common::{setup_custom_project, setup_fixture};
@@ -9,7 +12,7 @@ use common::{setup_custom_project, setup_fixture};
 #[test]
 fn test_def_predicate_css() {
     let dir = setup_fixture("css_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("def:button")
@@ -21,7 +24,7 @@ fn test_def_predicate_css() {
 #[test]
 fn test_import_predicate_css() {
     let dir = setup_fixture("css_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("import:reset.css")
@@ -37,7 +40,7 @@ fn test_import_predicate_css() {
 #[test]
 fn test_css_def_and_import() {
     let dir = setup_fixture("css_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("def:button & import:reset.css")
@@ -49,7 +52,7 @@ fn test_css_def_and_import() {
 #[test]
 fn test_css_or_operations() {
     let dir = setup_fixture("css_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("def:button | def:header")
@@ -87,7 +90,7 @@ fn test_css_custom_flexbox() {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("def:container | def:row")
@@ -118,7 +121,7 @@ fn test_css_custom_grid() {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("def:grid-container & ext:css")
@@ -150,7 +153,7 @@ fn test_css_custom_media_query() {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("def:sidebar & ext:css")
@@ -188,7 +191,7 @@ fn test_css_custom_animation() {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("def:fade-in & ext:css")
@@ -220,7 +223,7 @@ fn test_css_custom_variables() {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("def:btn-primary | def:btn-secondary")
@@ -253,7 +256,7 @@ fn test_css_custom_pseudo() {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("def:link & ext:css")
@@ -283,7 +286,7 @@ fn test_css_format_paths() {
 #[test]
 fn test_css_format_markdown() {
     let dir = setup_fixture("css_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=markdown")
@@ -300,7 +303,7 @@ fn test_css_format_markdown() {
 #[test]
 fn test_css_not_found() {
     let dir = setup_fixture("css_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("def:nonexistent & ext:css")
@@ -312,7 +315,7 @@ fn test_css_not_found() {
 #[test]
 fn test_css_ext_filter() {
     let dir = setup_fixture("css_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("def:. & ext:css")

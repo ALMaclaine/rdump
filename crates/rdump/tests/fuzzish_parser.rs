@@ -1,3 +1,9 @@
+//! Deterministic pseudo-random RQL inputs that must parse or fail without panicking.
+#![cfg(test)]
+
+#[path = "support/linked_deps.rs"]
+mod linked_deps;
+
 use rdump::parser::parse_query;
 
 fn next_u64(state: &mut u64) -> u64 {
@@ -27,8 +33,12 @@ fn build_query(seed: &mut u64) -> String {
 
     let parts = (0..12)
         .map(|_| {
-            let index = (next_u64(seed) as usize) % TOKENS.len();
-            TOKENS[index]
+            let len = u64::try_from(TOKENS.len()).expect("token table length fits in u64");
+            let index = usize::try_from(next_u64(seed) % len).expect("index below table length");
+            TOKENS
+                .get(index)
+                .copied()
+                .expect("index is reduced modulo the table length")
         })
         .collect::<Vec<_>>();
 

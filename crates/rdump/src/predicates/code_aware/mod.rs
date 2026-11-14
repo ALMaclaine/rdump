@@ -1,3 +1,5 @@
+//! Semantic (tree-sitter) predicates such as `func:`, `class:`, and `call:`.
+
 use crate::evaluator::{FileContext, MatchResult};
 use crate::parser::PredicateKey;
 use crate::predicates::PredicateEvaluator;
@@ -5,27 +7,42 @@ use anyhow::Result;
 use rdump_contracts::SemanticMatchMode;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 mod cache;
 mod execution;
 pub mod profiles;
 mod selection;
 
+/// Options that control semantic (tree-sitter) predicate evaluation.
 #[derive(Debug, Clone, Default)]
 pub struct CodeAwareSettings {
+    /// Force a SQL dialect instead of detecting it from file content.
     pub sql_dialect: Option<SqlDialect>,
+    /// Skip SQL files whose dialect cannot be determined instead of falling back to generic SQL.
     pub sql_strict: bool,
+    /// Per-file time budget for semantic evaluation, in milliseconds.
     pub semantic_budget_ms: Option<u64>,
+    /// Stop collecting semantic matches in a file after this many.
     pub max_semantic_matches_per_file: Option<usize>,
+    /// Use this language profile key instead of the file extension.
     pub language_override: Option<String>,
+    /// How semantic predicate values are compared with captured names.
     pub semantic_match_mode: SemanticMatchMode,
+    /// Treat semantic parse failures as errors instead of skips.
     pub semantic_strict: bool,
+    /// Emit diagnostics describing language-profile selection.
     pub language_debug: bool,
+    /// Emit diagnostics describing SQL dialect detection.
     pub sql_trace: bool,
+    /// Optional sink for semantic evaluation counters.
     pub telemetry: Option<Arc<SemanticTelemetry>>,
 }
 
+/// Thread-safe counters describing semantic evaluation across a search.
+///
+/// Counters are recorded through `&self`; lock poisoning is ignored because each
+/// update is a single increment that cannot be left half-applied.
 #[derive(Debug, Default)]
 pub struct SemanticTelemetry {
     parse_failures_by_language: Mutex<BTreeMap<String, usize>>,
@@ -36,64 +53,82 @@ pub struct SemanticTelemetry {
 }
 
 impl SemanticTelemetry {
+    /// Count a tree-sitter parse failure for `profile_key`.
     pub fn record_parse_failure(&self, profile_key: &str) {
         let mut guard = self
             .parse_failures_by_language
             .lock()
-            .expect("semantic telemetry parse-failure lock poisoned");
-        *guard.entry(profile_key.to_string()).or_default() += 1;
+            .unwrap_or_else(PoisonError::into_inner);
+        let count = guard.entry(profile_key.to_string()).or_default();
+        *count = count.saturating_add(1);
     }
 
+    /// Count a file whose semantic time budget ran out.
     pub fn record_budget_exhaustion(&self) {
-        self.budget_exhaustions.fetch_add(1, Ordering::SeqCst);
+        let _previous = self.budget_exhaustions.fetch_add(1, Ordering::SeqCst);
     }
 
+    /// Count a file skipped because no language profile matched.
     pub fn record_unsupported_language(&self) {
-        self.unsupported_language_skips
+        let _previous = self
+            .unsupported_language_skips
             .fetch_add(1, Ordering::SeqCst);
     }
 
+    /// Count a reuse of an already parsed syntax tree.
     pub fn record_tree_cache_hit(&self) {
-        self.tree_cache_hits.fetch_add(1, Ordering::SeqCst);
+        let _previous = self.tree_cache_hits.fetch_add(1, Ordering::SeqCst);
     }
 
+    /// Count a syntax tree that had to be parsed.
     pub fn record_tree_cache_miss(&self) {
-        self.tree_cache_misses.fetch_add(1, Ordering::SeqCst);
+        let _previous = self.tree_cache_misses.fetch_add(1, Ordering::SeqCst);
     }
 
+    /// Parse failures per language profile key.
     pub fn parse_failures_by_language(&self) -> BTreeMap<String, usize> {
         self.parse_failures_by_language
             .lock()
-            .expect("semantic telemetry parse-failure lock poisoned")
+            .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
 
+    /// Parse failures summed over all languages.
     pub fn total_parse_failures(&self) -> usize {
         self.parse_failures_by_language().values().copied().sum()
     }
 
+    /// Number of files whose semantic time budget ran out.
     pub fn budget_exhaustions(&self) -> usize {
         self.budget_exhaustions.load(Ordering::SeqCst)
     }
 
+    /// Number of syntax-tree cache hits.
     pub fn tree_cache_hits(&self) -> usize {
         self.tree_cache_hits.load(Ordering::SeqCst)
     }
 
+    /// Number of syntax-tree cache misses.
     pub fn tree_cache_misses(&self) -> usize {
         self.tree_cache_misses.load(Ordering::SeqCst)
     }
 }
 
+/// SQL dialects with distinct tree-sitter query profiles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SqlDialect {
+    /// Dialect-neutral SQL.
     Generic,
+    /// PostgreSQL.
     Postgres,
+    /// MySQL / MariaDB.
     Mysql,
+    /// SQLite.
     Sqlite,
 }
 
 impl SqlDialect {
+    /// The language-profile key for this dialect (e.g. `sqlpg`).
     pub fn key(&self) -> &'static str {
         match self {
             SqlDialect::Generic => "sql",
@@ -111,6 +146,7 @@ pub struct CodeAwareEvaluator {
 }
 
 impl CodeAwareEvaluator {
+    /// Create an evaluator with the given semantic settings.
     pub fn new(settings: CodeAwareSettings) -> Self {
         Self { settings }
     }
@@ -119,7 +155,7 @@ impl CodeAwareEvaluator {
         &self,
         extension: &str,
         context: &mut FileContext,
-    ) -> Result<Option<(String, &'static profiles::LanguageProfile)>> {
+    ) -> Result<Option<selection::SelectedProfile>> {
         selection::select_language_profile(&self.settings, extension, context)
     }
 
@@ -134,19 +170,22 @@ impl CodeAwareEvaluator {
         profile: &'static profiles::LanguageProfile,
         key: &PredicateKey,
         query: &str,
-    ) -> Result<std::sync::Arc<tree_sitter::Query>> {
+    ) -> Result<Arc<tree_sitter::Query>> {
         cache::compiled_query(profile_key, profile, key, query)
     }
 }
 
+/// Cumulative (hits, misses) for the process-wide compiled-query cache.
 pub fn query_cache_metrics_snapshot() -> (usize, usize) {
     cache::cache_metrics_snapshot()
 }
 
+/// Detect the SQL dialect of `content`, or `None` when no dialect marker is found.
 pub fn detect_sql_dialect_for_debug(content: &str) -> Option<SqlDialect> {
     selection::detect_sql_dialect(content)
 }
 
+/// Detect the SQL dialect of `content` and return a human-readable detection trace.
 pub fn detect_sql_dialect_trace_for_debug(content: &str) -> (Option<SqlDialect>, String) {
     selection::detect_sql_dialect_with_trace(content)
 }
@@ -200,14 +239,19 @@ impl PredicateEvaluator for CodeAwareEvaluator {
             );
             return Ok(MatchResult::Boolean(false));
         }
-        let ts_query_str = match profile.queries.get(key) {
-            Some(q) if !q.is_empty() => q,
-            _ => return Ok(MatchResult::Boolean(false)),
+        let Some(ts_query_str) = profile.queries.get(key).filter(|q| !q.is_empty()) else {
+            return Ok(MatchResult::Boolean(false));
         };
         let query = self.compiled_query(&plan.profile_key, profile, key, ts_query_str)?;
 
         // 4. Execute the query and build match hunks.
-        execution::execute_captures(&plan.tree, &content, &query, key, value, &self.settings)
+        execution::execute_captures(
+            &plan.tree,
+            &content,
+            &query,
+            execution::CaptureTarget { key, value },
+            &self.settings,
+        )
     }
 }
 

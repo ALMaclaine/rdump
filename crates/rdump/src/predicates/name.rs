@@ -1,3 +1,5 @@
+//! `name:` — file-name glob match.
+
 use super::PredicateEvaluator;
 use crate::evaluator::{FileContext, MatchResult};
 use crate::parser::PredicateKey;

@@ -1,4 +1,6 @@
-use super::LanguageProfile;
+//! Tree-sitter language profile for `ruby` files.
+
+use super::{LanguageProfile, set_query};
 use crate::parser::PredicateKey;
 use std::collections::HashMap;
 
@@ -17,28 +19,39 @@ pub(super) fn create_ruby_profile() -> LanguageProfile {
     ]
     ";
 
-    queries.insert(
+    set_query(
+        &mut queries,
         PredicateKey::Def,
         [class_query, module_query, func_query].join("\n"),
     );
-    queries.insert(PredicateKey::Class, class_query.to_string());
-    queries.insert(PredicateKey::Type, module_query.to_string());
-    queries.insert(PredicateKey::Module, module_query.to_string());
-    queries.insert(PredicateKey::Func, func_query.to_string());
+    set_query(&mut queries, PredicateKey::Class, class_query.to_string());
+    set_query(&mut queries, PredicateKey::Type, module_query.to_string());
+    set_query(&mut queries, PredicateKey::Module, module_query.to_string());
+    set_query(&mut queries, PredicateKey::Func, func_query.to_string());
 
     // --- Imports ---
     // Ruby import-like statements (`require`, `require_relative`) are method calls; we approximate by matching identifiers.
-    queries.insert(PredicateKey::Import, "(identifier) @match".to_string());
+    set_query(
+        &mut queries,
+        PredicateKey::Import,
+        "(identifier) @match".to_string(),
+    );
 
     // --- Calls ---
-    queries.insert(
+    set_query(
+        &mut queries,
         PredicateKey::Call,
         "(call method: (identifier) @match)".to_string(),
     );
 
     // --- Comments / Strings ---
-    queries.insert(PredicateKey::Comment, "(comment) @match".to_string());
-    queries.insert(
+    set_query(
+        &mut queries,
+        PredicateKey::Comment,
+        "(comment) @match".to_string(),
+    );
+    set_query(
+        &mut queries,
         PredicateKey::Str,
         "[ (string) @match (heredoc_body) @match ]".to_string(),
     );

@@ -1,3 +1,5 @@
+//! CLI integration tests for Rust code-aware predicates.
+
 use predicates::prelude::*;
 mod common;
 use common::setup_test_project;
@@ -7,10 +9,10 @@ fn test_def_finds_struct_in_correct_file() {
     let dir = setup_test_project();
 
     let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    cmd.current_dir(dir.path());
-    cmd.arg("search").arg("def:Cli"); // Query for the Cli struct
+    let _cmd = cmd.current_dir(dir.path()).arg("search").arg("def:Cli"); // Query for the Cli struct
 
-    cmd.assert()
+    let _assert = cmd
+        .assert()
         .success()
         .stdout(predicate::str::contains("src/main.rs"))
         .stdout(predicate::str::contains("struct Cli"))
@@ -22,10 +24,10 @@ fn test_def_finds_enum_in_correct_file() {
     let dir = setup_test_project();
 
     let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    cmd.current_dir(dir.path());
-    cmd.arg("search").arg("def:Role"); // Query for the Role enum
+    let _cmd = cmd.current_dir(dir.path()).arg("search").arg("def:Role"); // Query for the Role enum
 
-    cmd.assert()
+    let _assert = cmd
+        .assert()
         .success()
         .stdout(predicate::str::contains("src/lib.rs"))
         .stdout(predicate::str::contains("pub enum Role"))
@@ -38,14 +40,16 @@ fn test_def_with_ext_predicate_and_paths_format() {
     let root = dir.path();
 
     let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    cmd.current_dir(root);
-    cmd.arg("search").arg("def:User & ext:rs");
-    cmd.arg("--format=paths");
-
+    let _cmd = cmd
+        .current_dir(root)
+        .arg("search")
+        .arg("def:User & ext:rs")
+        .arg("--format=paths");
     // Normalize path for cross-platform compatibility
     let expected_path_str = format!("src{}lib.rs", std::path::MAIN_SEPARATOR);
 
-    cmd.assert()
+    let _assert = cmd
+        .assert()
         .success()
         .stdout(predicate::str::contains(expected_path_str));
 }
@@ -55,11 +59,12 @@ fn test_def_returns_no_matches_for_non_existent_item() {
     let dir = setup_test_project();
 
     let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    cmd.current_dir(dir.path());
-    cmd.arg("search").arg("def:NonExistent");
-
+    let _cmd = cmd
+        .current_dir(dir.path())
+        .arg("search")
+        .arg("def:NonExistent");
     // Should succeed with no output
-    cmd.assert().success().stdout(predicate::str::is_empty());
+    let _assert = cmd.assert().success().stdout(predicate::str::is_empty());
 }
 
 #[test]
@@ -67,12 +72,13 @@ fn test_def_does_not_match_in_non_rust_files() {
     let dir = setup_test_project();
 
     let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    cmd.current_dir(dir.path());
+    let _cmd = cmd.current_dir(dir.path());
     // The README.md contains the words "Role" and "User"
-    cmd.arg("search").arg("def:Role | def:User");
+    let _cmd_2 = cmd.arg("search").arg("def:Role | def:User");
 
     // It should ONLY find src/lib.rs, not README.md
-    cmd.assert()
+    let _assert = cmd
+        .assert()
         .success()
         .stdout(predicate::str::contains("src/lib.rs"))
         .stdout(predicate::str::contains("README.md").not());
@@ -83,10 +89,11 @@ fn test_func_finds_standalone_function() {
     let dir = setup_test_project();
 
     let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    cmd.current_dir(dir.path());
-    cmd.arg("search").arg("func:main");
-
-    cmd.assert()
+    let _assert = cmd
+        .current_dir(dir.path())
+        .arg("search")
+        .arg("func:main")
+        .assert()
         .success()
         .stdout(predicate::str::contains("src/main.rs"))
         .stdout(predicate::str::contains("src/lib.rs").not());
@@ -97,10 +104,11 @@ fn test_func_finds_impl_method() {
     let dir = setup_test_project();
 
     let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    cmd.current_dir(dir.path());
-    cmd.arg("search").arg("func:new");
-
-    cmd.assert()
+    let _assert = cmd
+        .current_dir(dir.path())
+        .arg("search")
+        .arg("func:new")
+        .assert()
         .success()
         .stdout(predicate::str::contains("src/lib.rs"))
         .stdout(predicate::str::contains("src/main.rs"));
@@ -111,12 +119,12 @@ fn test_import_finds_use_statement() {
     let dir = setup_test_project();
 
     let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    cmd.current_dir(dir.path());
-    cmd.arg("search")
+    let _assert = cmd
+        .current_dir(dir.path())
+        .arg("search")
         .arg("--format=markdown")
-        .arg("import:serde");
-
-    cmd.assert()
+        .arg("import:serde")
+        .assert()
         .success()
         .stdout(predicate::str::contains("src/lib.rs"))
         .stdout(predicate::str::contains("```rs")) // Check for markdown code fence
@@ -128,10 +136,11 @@ fn test_logical_or_across_files() {
     let dir = setup_test_project();
 
     let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    cmd.current_dir(dir.path());
-    cmd.arg("search").arg("func:main | import:serde");
-
-    cmd.assert()
+    let _assert = cmd
+        .current_dir(dir.path())
+        .arg("search")
+        .arg("func:main | import:serde")
+        .assert()
         .success()
         .stdout(predicate::str::contains("src/main.rs"))
         .stdout(predicate::str::contains("src/lib.rs"));
@@ -140,7 +149,7 @@ fn test_logical_or_across_files() {
 #[test]
 fn test_comment_predicate_rust() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("comment:TODO")
@@ -153,7 +162,7 @@ fn test_comment_predicate_rust() {
 #[test]
 fn test_str_predicate_rust() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("str:\"Hello, world!\"")
@@ -165,7 +174,7 @@ fn test_str_predicate_rust() {
 #[test]
 fn test_type_and_struct_predicates_rust() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("type:UserId & struct:User")
@@ -178,7 +187,7 @@ fn test_type_and_struct_predicates_rust() {
 #[test]
 fn test_call_predicate_rust() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("call:println & ext:rs")
@@ -193,7 +202,7 @@ fn test_logical_operators_with_hunks() {
     let dir = setup_test_project();
     // Query: find the file that defines the `Cli` struct AND ALSO contains a `TODO` comment.
     // This should only match main.rs
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=hunks")
@@ -209,7 +218,7 @@ fn test_negation_with_hunks() {
     let dir = setup_test_project();
     // Query: find files with `User` struct but NOT containing `TODO`
     // This should only match lib.rs
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=hunks")
@@ -228,11 +237,11 @@ fn test_and_of_semantic_predicates() {
     // This should only match lib.rs (User struct, new function)
     // and main.rs (Cli struct, main function)
     let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    cmd.current_dir(dir.path());
-    cmd.arg("search");
-    cmd.arg("--format=paths");
-    cmd.arg("struct:. & func:. & ext:rs");
-
+    let _cmd = cmd
+        .current_dir(dir.path())
+        .arg("search")
+        .arg("--format=paths")
+        .arg("struct:. & func:. & ext:rs");
     let output = cmd.output().unwrap();
     let stdout = String::from_utf8(output.stdout).unwrap();
     let lines: Vec<&str> = stdout.lines().collect();
@@ -248,7 +257,7 @@ fn test_and_of_semantic_predicates() {
 #[test]
 fn test_func_not_found() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:non_existent_function")
@@ -264,7 +273,7 @@ fn test_func_not_found() {
 #[test]
 fn test_enum_predicate_rust() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("enum:Role")
@@ -295,7 +304,7 @@ impl Greet for Person {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("trait:Greet & struct:Person")
@@ -329,7 +338,7 @@ fn main() {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("macro:say_hello")
@@ -363,7 +372,7 @@ impl<T> Container<T> {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("struct:Container & func:new")
@@ -390,7 +399,7 @@ async fn process() {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:fetch_data | func:process")
@@ -418,7 +427,7 @@ pub fn read_file(path: &str) -> Result<String, AppError> {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("enum:AppError & func:read_file")
@@ -448,7 +457,7 @@ fn longest<'a>(x: &'a str, y: &'a str) -> &'a str {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("struct:Ref & func:longest")
@@ -478,7 +487,7 @@ pub enum Direction {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("struct:Point | enum:Direction")
@@ -511,7 +520,7 @@ fn main() {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("struct:InnerStruct & func:inner_function")
@@ -527,7 +536,7 @@ fn main() {
 #[test]
 fn test_rust_format_markdown() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=markdown")
@@ -558,7 +567,7 @@ fn test_rust_format_paths() {
 #[test]
 fn test_rust_complex_and_or() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("(struct:Cli | struct:User) & func:new")
@@ -571,7 +580,7 @@ fn test_rust_complex_and_or() {
 #[test]
 fn test_rust_negation_complex() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:new & !struct:Cli & ext:rs")
@@ -583,7 +592,7 @@ fn test_rust_negation_complex() {
 #[test]
 fn test_rust_ext_filter() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:. & ext:rs")

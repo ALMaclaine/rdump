@@ -1,8 +1,15 @@
+//! Translation of MCP `search` tool arguments into rdump search requests.
+
 use crate::types::{ErrorMode, SearchArgs, SearchRequest};
 use rdump::contracts::ProgressEvent;
 use rdump::request::format_search_text;
 use turbomcp::prelude::{McpError, McpResult};
 
+/// Converts `search` tool arguments into a [`SearchRequest`], applying MCP
+/// defaults (`skip_errors`, drift detection and match text on).
+///
+/// # Errors
+/// Returns `invalid_request` when neither a non-blank query nor a preset is given.
 pub fn build_search_request(args: SearchArgs) -> McpResult<SearchRequest> {
     let query = normalize_query(args.query, args.presets.as_ref())?;
     let error_mode = args
@@ -59,10 +66,18 @@ pub fn build_search_request(args: SearchArgs) -> McpResult<SearchRequest> {
     })
 }
 
+/// Runs a search on the host filesystem without cancellation or progress.
+///
+/// # Errors
+/// Returns `tool_execution_failed` when the search fails.
 pub fn run_search(params: SearchRequest) -> McpResult<rdump::contracts::SearchResponse> {
     run_search_with_runtime(params, rdump::SearchRuntime::real_fs())
 }
 
+/// Runs a search on `runtime` without cancellation or progress.
+///
+/// # Errors
+/// Returns `tool_execution_failed` when the search fails.
 pub fn run_search_with_runtime(
     params: SearchRequest,
     runtime: rdump::SearchRuntime,
@@ -70,6 +85,10 @@ pub fn run_search_with_runtime(
     run_search_with_runtime_and_cancellation(params, runtime, rdump::SearchCancellationToken::new())
 }
 
+/// Runs a search on the host filesystem that stops early when `cancellation` fires.
+///
+/// # Errors
+/// Returns `tool_execution_failed` when the search fails or is cancelled.
 pub fn run_search_with_cancellation(
     params: SearchRequest,
     cancellation: rdump::SearchCancellationToken,
@@ -77,6 +96,10 @@ pub fn run_search_with_cancellation(
     run_search_with_runtime_and_cancellation(params, rdump::SearchRuntime::real_fs(), cancellation)
 }
 
+/// Runs a search on `runtime` that stops early when `cancellation` fires.
+///
+/// # Errors
+/// Returns `tool_execution_failed` when the search fails or is cancelled.
 pub fn run_search_with_runtime_and_cancellation(
     params: SearchRequest,
     runtime: rdump::SearchRuntime,
@@ -85,6 +108,10 @@ pub fn run_search_with_runtime_and_cancellation(
     run_search_with_runtime_and_cancellation_and_progress(params, runtime, cancellation, |_| {})
 }
 
+/// Runs a cancellable host-filesystem search, calling `progress` for each event.
+///
+/// # Errors
+/// Returns `tool_execution_failed` when the search fails or is cancelled.
 pub fn run_search_with_cancellation_and_progress<F>(
     params: SearchRequest,
     cancellation: rdump::SearchCancellationToken,
@@ -101,6 +128,12 @@ where
     )
 }
 
+/// Runs a cancellable search on `runtime`, calling `progress` for each event.
+///
+/// The search runs synchronously on the calling thread.
+///
+/// # Errors
+/// Returns `tool_execution_failed` when the search fails or is cancelled.
 pub fn run_search_with_runtime_and_cancellation_and_progress<F>(
     params: SearchRequest,
     runtime: rdump::SearchRuntime,
@@ -120,6 +153,7 @@ where
     .map_err(|err| McpError::tool_execution_failed("search", err.to_string()))
 }
 
+/// Renders a search response as the human-readable text content of a tool result.
 pub fn format_search_response_text(response: &rdump::contracts::SearchResponse) -> String {
     format_search_text(response)
 }

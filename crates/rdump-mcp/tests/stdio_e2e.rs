@@ -1,124 +1,229 @@
+//! End-to-end tests of the rdump MCP server over child-process stdio.
+
 use std::collections::HashMap;
-use std::error::Error;
 use std::fs;
 use std::path::PathBuf;
 use std::process::Stdio;
 
+use anyhow::{Context, anyhow, ensure};
+// Dependencies used by other targets of this package (unused_crate_dependencies is forbidden).
+use rdump as _;
+use rdump_contracts as _;
+use rdump_mcp as _;
+use schemars as _;
+use serde as _;
 use serde_json::{Value as JsonValue, json};
 use tempfile::tempdir;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::time::{Duration, timeout};
+use turbomcp as _;
 use turbomcp_client::Client;
 use turbomcp_protocol::types::ResourceContent;
 use turbomcp_transport::{ChildProcessConfig, ChildProcessTransport};
 
 #[tokio::test]
-async fn e2e_search_tool_over_child_process_stdio() -> Result<(), Box<dyn Error>> {
+async fn e2e_search_tool_over_child_process_stdio() -> anyhow::Result<()> {
     let client = initialized_client().await?;
     let dir = tempdir()?;
     let file_path = dir.path().join("hello.txt");
     fs::write(&file_path, "hello world")?;
     let tools = client.list_tools().await?;
-    assert!(tools.iter().any(|tool| tool.name == "search"));
+    ensure!(
+        tools.iter().any(|tool| tool.name == "search"),
+        "assertion failed: tools.iter().any(|tool| tool.name == \"search\")"
+    );
 
     let mut args = HashMap::new();
-    args.insert("query".to_string(), json!("contains:hello"));
-    args.insert(
+    drop(args.insert("query".to_string(), json!("contains:hello")));
+    drop(args.insert(
         "root".to_string(),
         json!(dir.path().to_string_lossy().to_string()),
-    );
-    args.insert("output".to_string(), json!("paths"));
+    ));
+    drop(args.insert("output".to_string(), json!("paths")));
 
     let result = client.call_tool("search", Some(args), None).await?;
-    assert_ne!(result.is_error, Some(true));
-    assert!(!result.all_text().is_empty());
+    ensure!(
+        (result.is_error) != (Some(true)),
+        "assertion failed: result.is_error != Some(true)"
+    );
+    ensure!(
+        !result.all_text().is_empty(),
+        "assertion failed: !result.all_text().is_empty()"
+    );
     let value = extract_structured_content(&result)?;
     let results = value
         .get("results")
         .and_then(|v| v.as_array())
         .cloned()
         .unwrap_or_default();
-    assert!(!results.is_empty());
+    ensure!(!results.is_empty(), "assertion failed: !results.is_empty()");
 
     Ok(())
 }
 
 #[tokio::test]
-async fn e2e_language_tools_over_stdio() -> Result<(), Box<dyn Error>> {
+async fn e2e_language_tools_over_stdio() -> anyhow::Result<()> {
     let client = initialized_client().await?;
 
     let result = client.call_tool("list_languages", None, None).await?;
-    assert_ne!(result.is_error, Some(true));
-    assert!(!result.all_text().is_empty());
-    assert!(result.structured_content.is_some());
+    ensure!(
+        (result.is_error) != (Some(true)),
+        "assertion failed: result.is_error != Some(true)"
+    );
+    ensure!(
+        !result.all_text().is_empty(),
+        "assertion failed: !result.all_text().is_empty()"
+    );
+    ensure!(
+        result.structured_content.is_some(),
+        "assertion failed: result.structured_content.is_some()"
+    );
 
     let mut args = HashMap::new();
-    args.insert("language".to_string(), json!("rust"));
-    let result = client
+    drop(args.insert("language".to_string(), json!("rust")));
+    let described = client
         .call_tool("describe_language", Some(args), None)
         .await?;
-    assert_ne!(result.is_error, Some(true));
-    assert!(!result.all_text().is_empty());
-    assert!(result.structured_content.is_some());
+    ensure!(
+        (described.is_error) != (Some(true)),
+        "assertion failed: described.is_error != Some(true)"
+    );
+    ensure!(
+        !described.all_text().is_empty(),
+        "assertion failed: !described.all_text().is_empty()"
+    );
+    ensure!(
+        described.structured_content.is_some(),
+        "assertion failed: described.structured_content.is_some()"
+    );
 
     Ok(())
 }
 
 #[tokio::test]
-async fn e2e_reference_tools_and_resources_over_stdio() -> Result<(), Box<dyn Error>> {
+async fn e2e_reference_tools_and_resources_over_stdio() -> anyhow::Result<()> {
     let client = initialized_client().await?;
 
     let result = client.call_tool("rql_reference", None, None).await?;
-    assert_ne!(result.is_error, Some(true));
-    assert!(!result.all_text().is_empty());
-    assert!(result.structured_content.is_some());
+    ensure!(
+        (result.is_error) != (Some(true)),
+        "assertion failed: result.is_error != Some(true)"
+    );
+    ensure!(
+        !result.all_text().is_empty(),
+        "assertion failed: !result.all_text().is_empty()"
+    );
+    ensure!(
+        result.structured_content.is_some(),
+        "assertion failed: result.structured_content.is_some()"
+    );
 
-    let result = client.call_tool("sdk_reference", None, None).await?;
-    assert_ne!(result.is_error, Some(true));
-    assert!(!result.all_text().is_empty());
-    assert!(result.structured_content.is_some());
+    let sdk = client.call_tool("sdk_reference", None, None).await?;
+    ensure!(
+        (sdk.is_error) != (Some(true)),
+        "assertion failed: sdk.is_error != Some(true)"
+    );
+    ensure!(
+        !sdk.all_text().is_empty(),
+        "assertion failed: !sdk.all_text().is_empty()"
+    );
+    ensure!(
+        sdk.structured_content.is_some(),
+        "assertion failed: sdk.structured_content.is_some()"
+    );
 
     let resources = client.list_resources().await?;
     let uris: Vec<String> = resources.iter().map(|r| r.uri.clone()).collect();
-    assert!(uris.iter().any(|uri| uri == "rdump://docs/rql"));
-    assert!(uris.iter().any(|uri| uri == "rdump://docs/sdk"));
-    assert!(uris.iter().any(|uri| uri == "rdump://docs/languages"));
-    assert!(uris.iter().any(|uri| uri == "rdump://docs/examples"));
-    assert!(uris.iter().any(|uri| uri == "rdump://docs/runtime"));
-    assert!(uris.iter().any(|uri| uri == "rdump://docs/stdio"));
-    assert!(uris.iter().any(|uri| uri == "rdump://docs/stability"));
-    assert!(uris.iter().any(|uri| uri == "rdump://docs/capabilities"));
-    assert!(uris.iter().any(|uri| uri == "rdump://docs/predicates"));
-    assert!(uris.iter().any(|uri| uri == "rdump://docs/language-matrix"));
-    assert!(uris.iter().any(|uri| uri == "rdump://config/active"));
-    assert!(uris.iter().any(|uri| uri == "rdump://config/presets"));
+    ensure!(
+        uris.iter().any(|uri| uri == "rdump://docs/rql"),
+        "assertion failed: uris.iter().any(|uri| uri == \"rdump://docs/rql\")"
+    );
+    ensure!(
+        uris.iter().any(|uri| uri == "rdump://docs/sdk"),
+        "assertion failed: uris.iter().any(|uri| uri == \"rdump://docs/sdk\")"
+    );
+    ensure!(
+        uris.iter().any(|uri| uri == "rdump://docs/languages"),
+        "assertion failed: uris.iter().any(|uri| uri == \"rdump://docs/languages\")"
+    );
+    ensure!(
+        uris.iter().any(|uri| uri == "rdump://docs/examples"),
+        "assertion failed: uris.iter().any(|uri| uri == \"rdump://docs/examples\")"
+    );
+    ensure!(
+        uris.iter().any(|uri| uri == "rdump://docs/runtime"),
+        "assertion failed: uris.iter().any(|uri| uri == \"rdump://docs/runtime\")"
+    );
+    ensure!(
+        uris.iter().any(|uri| uri == "rdump://docs/stdio"),
+        "assertion failed: uris.iter().any(|uri| uri == \"rdump://docs/stdio\")"
+    );
+    ensure!(
+        uris.iter().any(|uri| uri == "rdump://docs/stability"),
+        "assertion failed: uris.iter().any(|uri| uri == \"rdump://docs/stability\")"
+    );
+    ensure!(
+        uris.iter().any(|uri| uri == "rdump://docs/capabilities"),
+        "assertion failed: uris.iter().any(|uri| uri == \"rdump://docs/capabilities\")"
+    );
+    ensure!(
+        uris.iter().any(|uri| uri == "rdump://docs/predicates"),
+        "assertion failed: uris.iter().any(|uri| uri == \"rdump://docs/predicates\")"
+    );
+    ensure!(
+        uris.iter().any(|uri| uri == "rdump://docs/language-matrix"),
+        "assertion failed: uris.iter().any(|uri| uri == \"rdump://docs/language-matrix\")"
+    );
+    ensure!(
+        uris.iter().any(|uri| uri == "rdump://config/active"),
+        "assertion failed: uris.iter().any(|uri| uri == \"rdump://config/active\")"
+    );
+    ensure!(
+        uris.iter().any(|uri| uri == "rdump://config/presets"),
+        "assertion failed: uris.iter().any(|uri| uri == \"rdump://config/presets\")"
+    );
 
     let rql_resource = client.read_resource("rdump://docs/rql").await?;
     let rql_text = collect_resource_text(&rql_resource.contents);
-    assert!(rql_text.contains("RQL"));
+    ensure!(
+        rql_text.contains("RQL"),
+        "assertion failed: rql_text.contains(\"RQL\")"
+    );
 
     let language_resource = client.read_resource("rdump://docs/languages").await?;
     let language_text = collect_resource_text(&language_resource.contents);
-    assert!(language_text.contains("Supported languages"));
+    ensure!(
+        language_text.contains("Supported languages"),
+        "assertion failed: language_text.contains(\"Supported languages\")"
+    );
 
     let capability_resource = client.read_resource("rdump://docs/capabilities").await?;
     let capability_text = collect_resource_text(&capability_resource.contents);
-    assert!(capability_text.contains("schema_version"));
+    ensure!(
+        capability_text.contains("schema_version"),
+        "assertion failed: capability_text.contains(\"schema_version\")"
+    );
 
     let predicate_resource = client.read_resource("rdump://docs/predicates").await?;
     let predicate_text = collect_resource_text(&predicate_resource.contents);
-    assert!(predicate_text.contains("contains"));
+    ensure!(
+        predicate_text.contains("contains"),
+        "assertion failed: predicate_text.contains(\"contains\")"
+    );
 
     let matrix_resource = client.read_resource("rdump://docs/language-matrix").await?;
     let matrix_text = collect_resource_text(&matrix_resource.contents);
-    assert!(matrix_text.contains("support_tier"));
+    ensure!(
+        matrix_text.contains("support_tier"),
+        "assertion failed: matrix_text.contains(\"support_tier\")"
+    );
 
     Ok(())
 }
 
 #[tokio::test]
-async fn e2e_list_tools_contains_expected() -> Result<(), Box<dyn Error>> {
+async fn e2e_list_tools_contains_expected() -> anyhow::Result<()> {
     let client = initialized_client().await?;
     let tools = client.list_tools().await?;
     let names: Vec<&str> = tools.iter().map(|tool| tool.name.as_str()).collect();
@@ -135,32 +240,35 @@ async fn e2e_list_tools_contains_expected() -> Result<(), Box<dyn Error>> {
         "predicate_catalog",
         "language_matrix",
     ] {
-        assert!(names.contains(&expected));
+        ensure!(
+            names.contains(&expected),
+            "assertion failed: names.contains(&expected)"
+        );
     }
 
     Ok(())
 }
 
 #[tokio::test]
-async fn e2e_search_full_output_truncates_content() -> Result<(), Box<dyn Error>> {
+async fn e2e_search_full_output_truncates_content() -> anyhow::Result<()> {
     let client = initialized_client().await?;
     let dir = tempdir()?;
     let file_path = dir.path().join("long.txt");
     fs::write(&file_path, "hello world hello world")?;
 
     let mut args = HashMap::new();
-    args.insert("query".to_string(), json!("contains:hello"));
-    args.insert(
+    drop(args.insert("query".to_string(), json!("contains:hello")));
+    drop(args.insert(
         "root".to_string(),
         json!(dir.path().to_string_lossy().to_string()),
-    );
-    args.insert("output".to_string(), json!("full"));
-    args.insert(
+    ));
+    drop(args.insert("output".to_string(), json!("full")));
+    drop(args.insert(
         "limits".to_string(),
         json!({
             "max_bytes_per_file": 5
         }),
-    );
+    ));
 
     let result = client.call_tool("search", Some(args), None).await?;
     let structured = extract_structured_content(&result)?;
@@ -169,55 +277,57 @@ async fn e2e_search_full_output_truncates_content() -> Result<(), Box<dyn Error>
         .and_then(|v| v.as_array())
         .cloned()
         .unwrap_or_default();
-    assert!(!results.is_empty());
-    let first = &results[0];
-    assert_eq!(first.get("kind").and_then(|v| v.as_str()), Some("full"));
-    assert_eq!(
-        first.get("content_truncated").and_then(|v| v.as_bool()),
-        Some(true)
+    ensure!(!results.is_empty(), "assertion failed: !results.is_empty()");
+    let first = results.first().context("expected at least one result")?;
+    ensure!(
+        (first.get("kind").and_then(|v| v.as_str())) == (Some("full")),
+        "assertion failed: first.get(\"kind\").and_then(|v| v.as_str()) == Some(\"full\")"
+    );
+    ensure!(
+        (first.get("content_truncated").and_then(|v| v.as_bool())) == (Some(true)),
+        "assertion failed: first.get(\"content_truncated\").and_then(|v| v.as_bool()) == Some(true)"
     );
 
     Ok(())
 }
 
 #[tokio::test]
-async fn e2e_search_max_results_truncates() -> Result<(), Box<dyn Error>> {
+async fn e2e_search_max_results_truncates() -> anyhow::Result<()> {
     let client = initialized_client().await?;
     let dir = tempdir()?;
     fs::write(dir.path().join("one.txt"), "hello one")?;
     fs::write(dir.path().join("two.txt"), "hello two")?;
 
     let mut args = HashMap::new();
-    args.insert("query".to_string(), json!("contains:hello"));
-    args.insert(
+    drop(args.insert("query".to_string(), json!("contains:hello")));
+    drop(args.insert(
         "root".to_string(),
         json!(dir.path().to_string_lossy().to_string()),
-    );
-    args.insert("output".to_string(), json!("paths"));
-    args.insert(
+    ));
+    drop(args.insert("output".to_string(), json!("paths")));
+    drop(args.insert(
         "limits".to_string(),
         json!({
             "max_results": 1
         }),
-    );
+    ));
 
     let result = client.call_tool("search", Some(args), None).await?;
     let structured = extract_structured_content(&result)?;
-    assert_eq!(
-        structured.get("truncated").and_then(|v| v.as_bool()),
-        Some(true)
+    ensure!(
+        (structured.get("truncated").and_then(|v| v.as_bool())) == (Some(true)),
+        "assertion failed: structured.get(\"truncated\").and_then(|v| v.as_bool()) == Some(true)"
     );
-    assert_eq!(
-        structured.get("truncation_reason").and_then(|v| v.as_str()),
-        Some("max_results")
+    ensure!(
+        (structured.get("truncation_reason").and_then(|v| v.as_str())) == (Some("max_results")),
+        "assertion failed: structured.get(\"truncation_reason\").and_then(|v| v.as_str()) == Some(\"max_results\")"
     );
 
     Ok(())
 }
 
 #[tokio::test]
-async fn e2e_search_continuation_token_pages_without_rerun_from_client()
--> Result<(), Box<dyn Error>> {
+async fn e2e_search_continuation_token_pages_without_rerun_from_client() -> anyhow::Result<()> {
     let client = initialized_client().await?;
     let dir = tempdir()?;
     fs::write(dir.path().join("one.txt"), "hello one")?;
@@ -225,18 +335,18 @@ async fn e2e_search_continuation_token_pages_without_rerun_from_client()
     fs::write(dir.path().join("three.txt"), "hello three")?;
 
     let mut args = HashMap::new();
-    args.insert("query".to_string(), json!("contains:hello"));
-    args.insert(
+    drop(args.insert("query".to_string(), json!("contains:hello")));
+    drop(args.insert(
         "root".to_string(),
         json!(dir.path().to_string_lossy().to_string()),
-    );
-    args.insert("output".to_string(), json!("paths"));
-    args.insert(
+    ));
+    drop(args.insert("output".to_string(), json!("paths")));
+    drop(args.insert(
         "limits".to_string(),
         json!({
             "max_results": 1
         }),
-    );
+    ));
 
     let first = client.call_tool("search", Some(args), None).await?;
     let first_structured = extract_structured_content(&first)?;
@@ -246,120 +356,151 @@ async fn e2e_search_continuation_token_pages_without_rerun_from_client()
         .expect("first page should contain continuation token");
 
     let mut continuation_args = HashMap::new();
-    continuation_args.insert("continuation_token".to_string(), json!(token));
+    drop(continuation_args.insert("continuation_token".to_string(), json!(token)));
     let second = client
         .call_tool("search", Some(continuation_args), None)
         .await?;
     let second_structured = extract_structured_content(&second)?;
-    assert_eq!(
-        second_structured
+    ensure!(
+        (second_structured
             .get("status")
-            .and_then(|value| value.as_str()),
-        Some("truncated_success")
+            .and_then(|value| value.as_str()))
+            == (Some("truncated_success")),
+        "assertion failed: second_structured .get(\"status\") .and_then(|value| value.as_str()) == Some(\"truncated_success\")"
     );
-    assert!(second_structured.get("results").is_some());
-    assert!(second_structured.get("continuation_token").is_some());
+    ensure!(
+        second_structured.get("results").is_some(),
+        "assertion failed: second_structured.get(\"results\").is_some()"
+    );
+    ensure!(
+        second_structured.get("continuation_token").is_some(),
+        "assertion failed: second_structured.get(\"continuation_token\").is_some()"
+    );
 
     Ok(())
 }
 
 #[tokio::test]
-async fn e2e_search_invalid_query_returns_error() -> Result<(), Box<dyn Error>> {
+async fn e2e_search_invalid_query_returns_error() -> anyhow::Result<()> {
     let client = initialized_client().await?;
     let mut args = HashMap::new();
-    args.insert("query".to_string(), json!("invalid((syntax"));
-    args.insert("output".to_string(), json!("paths"));
+    drop(args.insert("query".to_string(), json!("invalid((syntax")));
+    drop(args.insert("output".to_string(), json!("paths")));
     let result = client.call_tool("search", Some(args), None).await?;
-    assert_eq!(result.is_error, Some(true));
-    let structured = extract_structured_content(&result)?;
-    assert_eq!(
-        structured.get("status").and_then(|value| value.as_str()),
-        Some("invalid_query")
+    ensure!(
+        (result.is_error) == (Some(true)),
+        "assertion failed: result.is_error == Some(true)"
     );
-    assert!(structured.get("error").is_some());
-    assert!(
+    let structured = extract_structured_content(&result)?;
+    ensure!(
+        (structured.get("status").and_then(|value| value.as_str())) == (Some("invalid_query")),
+        "assertion failed: structured.get(\"status\").and_then(|value| value.as_str()) == Some(\"invalid_query\")"
+    );
+    ensure!(
+        structured.get("error").is_some(),
+        "assertion failed: structured.get(\"error\").is_some()"
+    );
+    ensure!(
         structured
             .get("error")
             .and_then(|value| value.get("code"))
-            .is_some()
+            .is_some(),
+        "assertion failed: structured .get(\"error\") .and_then(|value| value.get(\"code\")) .is_some()"
     );
     Ok(())
 }
 
 #[tokio::test]
-async fn e2e_validate_query_tool() -> Result<(), Box<dyn Error>> {
+async fn e2e_validate_query_tool() -> anyhow::Result<()> {
     let client = initialized_client().await?;
 
     let mut args = HashMap::new();
-    args.insert("query".to_string(), json!("contains:hello"));
+    drop(args.insert("query".to_string(), json!("contains:hello")));
     let result = client.call_tool("validate_query", Some(args), None).await?;
-    assert_ne!(result.is_error, Some(true));
-    let structured = extract_structured_content(&result)?;
-    assert_eq!(
-        structured.get("valid").and_then(|v| v.as_bool()),
-        Some(true)
+    ensure!(
+        (result.is_error) != (Some(true)),
+        "assertion failed: result.is_error != Some(true)"
     );
-    assert_eq!(
-        structured
+    let structured = extract_structured_content(&result)?;
+    ensure!(
+        (structured.get("valid").and_then(|v| v.as_bool())) == (Some(true)),
+        "assertion failed: structured.get(\"valid\").and_then(|v| v.as_bool()) == Some(true)"
+    );
+    ensure!(
+        (structured
             .get("schema_version")
-            .and_then(|value| value.as_str()),
-        Some("rdump.v1")
+            .and_then(|value| value.as_str()))
+            == (Some("rdump.v1")),
+        "assertion failed: structured .get(\"schema_version\") .and_then(|value| value.as_str()) == Some(\"rdump.v1\")"
     );
 
     Ok(())
 }
 
 #[tokio::test]
-async fn e2e_explain_query_tool() -> Result<(), Box<dyn Error>> {
+async fn e2e_explain_query_tool() -> anyhow::Result<()> {
     let client = initialized_client().await?;
 
     let mut args = HashMap::new();
-    args.insert("query".to_string(), json!("ext:rs & func:main"));
+    drop(args.insert("query".to_string(), json!("ext:rs & func:main")));
     let result = client.call_tool("explain_query", Some(args), None).await?;
-    assert_ne!(result.is_error, Some(true));
-    let structured = extract_structured_content(&result)?;
-    assert_eq!(
-        structured
-            .get("effective_query")
-            .and_then(|value| value.as_str()),
-        Some("ext:rs & func:main")
+    ensure!(
+        (result.is_error) != (Some(true)),
+        "assertion failed: result.is_error != Some(true)"
     );
-    assert!(structured.get("stages").is_some());
+    let structured = extract_structured_content(&result)?;
+    ensure!(
+        (structured
+            .get("effective_query")
+            .and_then(|value| value.as_str()))
+            == (Some("ext:rs & func:main")),
+        "assertion failed: structured .get(\"effective_query\") .and_then(|value| value.as_str()) == Some(\"ext:rs & func:main\")"
+    );
+    ensure!(
+        structured.get("stages").is_some(),
+        "assertion failed: structured.get(\"stages\").is_some()"
+    );
 
     Ok(())
 }
 
 #[tokio::test]
-async fn e2e_search_summary_output() -> Result<(), Box<dyn Error>> {
+async fn e2e_search_summary_output() -> anyhow::Result<()> {
     let client = initialized_client().await?;
     let dir = tempdir()?;
     fs::write(dir.path().join("hello.txt"), "hello world")?;
 
     let mut args = HashMap::new();
-    args.insert("query".to_string(), json!("contains:hello"));
-    args.insert(
+    drop(args.insert("query".to_string(), json!("contains:hello")));
+    drop(args.insert(
         "root".to_string(),
         json!(dir.path().to_string_lossy().to_string()),
-    );
-    args.insert("output".to_string(), json!("summary"));
+    ));
+    drop(args.insert("output".to_string(), json!("summary")));
 
     let result = client.call_tool("search", Some(args), None).await?;
-    assert_ne!(result.is_error, Some(true));
+    ensure!(
+        (result.is_error) != (Some(true)),
+        "assertion failed: result.is_error != Some(true)"
+    );
     let structured = extract_structured_content(&result)?;
     let results = structured
         .get("results")
         .and_then(|v| v.as_array())
         .cloned()
         .unwrap_or_default();
-    assert!(!results.is_empty());
-    let first = &results[0];
-    assert_eq!(first.get("kind").and_then(|v| v.as_str()), Some("summary"));
+    ensure!(!results.is_empty(), "assertion failed: !results.is_empty()");
+    let first = results.first().context("expected at least one result")?;
+    ensure!(
+        (first.get("kind").and_then(|v| v.as_str())) == (Some("summary")),
+        "assertion failed: first.get(\"kind\").and_then(|v| v.as_str()) == Some(\"summary\")"
+    );
 
     Ok(())
 }
 
 #[tokio::test]
-async fn e2e_search_snippets_preserve_line_endings() -> Result<(), Box<dyn Error>> {
+async fn e2e_search_snippets_preserve_line_endings() -> anyhow::Result<()> {
     let client = initialized_client().await?;
     let dir = tempdir()?;
     fs::write(
@@ -368,12 +509,12 @@ async fn e2e_search_snippets_preserve_line_endings() -> Result<(), Box<dyn Error
     )?;
 
     let mut args = HashMap::new();
-    args.insert("query".to_string(), json!("contains:hello"));
-    args.insert(
+    drop(args.insert("query".to_string(), json!("contains:hello")));
+    drop(args.insert(
         "root".to_string(),
         json!(dir.path().to_string_lossy().to_string()),
-    );
-    args.insert("output".to_string(), json!("snippets"));
+    ));
+    drop(args.insert("output".to_string(), json!("snippets")));
 
     let result = client.call_tool("search", Some(args), None).await?;
     let structured = extract_structured_content(&result)?;
@@ -385,18 +526,24 @@ async fn e2e_search_snippets_preserve_line_endings() -> Result<(), Box<dyn Error
         .and_then(|value| value.as_array())
         .cloned()
         .unwrap_or_default();
-    assert!(!snippets.is_empty());
-    assert_eq!(
-        snippets[0]
+    ensure!(
+        !snippets.is_empty(),
+        "assertion failed: !snippets.is_empty()"
+    );
+    ensure!(
+        (snippets
+            .first()
+            .context("expected a snippet")?
             .get("line_ending")
-            .and_then(|value| value.as_str()),
-        Some("crlf")
+            .and_then(|value| value.as_str()))
+            == (Some("crlf")),
+        "assertion failed: snippets.first() .get(\"line_ending\") .and_then(|value| value.as_str()) == Some(\"crlf\")"
     );
     Ok(())
 }
 
 #[tokio::test]
-async fn e2e_search_repeated_requests_soak() -> Result<(), Box<dyn Error>> {
+async fn e2e_search_repeated_requests_soak() -> anyhow::Result<()> {
     let client = initialized_client().await?;
     let dir = tempdir()?;
     for index in 0..8 {
@@ -408,19 +555,20 @@ async fn e2e_search_repeated_requests_soak() -> Result<(), Box<dyn Error>> {
 
     for _ in 0..12 {
         let mut args = HashMap::new();
-        args.insert("query".to_string(), json!("contains:hello"));
-        args.insert(
+        drop(args.insert("query".to_string(), json!("contains:hello")));
+        drop(args.insert(
             "root".to_string(),
             json!(dir.path().to_string_lossy().to_string()),
-        );
-        args.insert("output".to_string(), json!("summary"));
+        ));
+        drop(args.insert("output".to_string(), json!("summary")));
         let result = client.call_tool("search", Some(args), None).await?;
         let structured = extract_structured_content(&result)?;
-        assert_eq!(
-            structured
+        ensure!(
+            (structured
                 .get("schema_version")
-                .and_then(|value| value.as_str()),
-            Some("rdump.v1")
+                .and_then(|value| value.as_str()))
+                == (Some("rdump.v1")),
+            "assertion failed: structured .get(\"schema_version\") .and_then(|value| value.as_str()) == Some(\"rdump.v1\")"
         );
     }
 
@@ -428,8 +576,8 @@ async fn e2e_search_repeated_requests_soak() -> Result<(), Box<dyn Error>> {
 }
 
 #[tokio::test]
-async fn e2e_search_emits_progress_notifications_when_progress_token_present()
--> Result<(), Box<dyn Error>> {
+async fn e2e_search_emits_progress_notifications_when_progress_token_present() -> anyhow::Result<()>
+{
     let dir = tempdir()?;
     for index in 0..24 {
         fs::write(
@@ -439,9 +587,9 @@ async fn e2e_search_emits_progress_notifications_when_progress_token_present()
     }
 
     let mut child = spawn_raw_server()?;
-    let mut stdin = child.stdin.take().ok_or("missing stdin pipe")?;
-    let stdout = child.stdout.take().ok_or("missing stdout pipe")?;
-    let _stderr = child.stderr.take().ok_or("missing stderr pipe")?;
+    let mut stdin = child.stdin.take().context("missing stdin pipe")?;
+    let stdout = child.stdout.take().context("missing stdout pipe")?;
+    let _stderr = child.stderr.take().context("missing stderr pipe")?;
     let mut reader = BufReader::new(stdout);
 
     write_json_line(
@@ -463,8 +611,14 @@ async fn e2e_search_emits_progress_notifications_when_progress_token_present()
     .await?;
 
     let init = read_json_line(&mut reader).await?;
-    assert_eq!(init.get("id"), Some(&json!(1)));
-    assert!(init.get("result").is_some());
+    ensure!(
+        (init.get("id")) == (Some(&json!(1))),
+        "assertion failed: init.get(\"id\") == Some(&json!(1))"
+    );
+    ensure!(
+        init.get("result").is_some(),
+        "assertion failed: init.get(\"result\").is_some()"
+    );
 
     write_json_line(
         &mut stdin,
@@ -503,12 +657,13 @@ async fn e2e_search_emits_progress_notifications_when_progress_token_present()
         if message.get("method").and_then(|value| value.as_str()) == Some("notifications/progress")
         {
             saw_progress = true;
-            assert_eq!(
-                message
+            ensure!(
+                (message
                     .get("params")
                     .and_then(|value| value.get("progressToken"))
-                    .and_then(|value| value.as_str()),
-                Some("search-progress-1")
+                    .and_then(|value| value.as_str()))
+                    == (Some("search-progress-1")),
+                "assertion failed: message .get(\"params\") .and_then(|value| value.get(\"progressToken\")) .and_then(|value| value.as_str()) == Some(\"search-progress-1\")"
             );
             continue;
         }
@@ -519,19 +674,166 @@ async fn e2e_search_emits_progress_notifications_when_progress_token_present()
         }
     }
 
-    assert!(
+    ensure!(
         saw_progress,
         "expected at least one MCP progress notification"
     );
-    let final_response = final_response.ok_or("missing final tools/call response")?;
-    assert!(final_response.get("result").is_some());
+    let final_response = final_response.context("missing final tools/call response")?;
+    ensure!(
+        final_response.get("result").is_some(),
+        "assertion failed: final_response.get(\"result\").is_some()"
+    );
 
-    child.kill().await.ok();
-    let _ = child.wait().await;
+    shutdown_raw_server(child).await
+}
+
+/// Sends `initialize` + `notifications/initialized` on a raw server connection.
+async fn initialize_raw(
+    stdin: &mut ChildStdin,
+    reader: &mut BufReader<ChildStdout>,
+) -> anyhow::Result<()> {
+    write_json_line(
+        stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-11-25",
+                "clientInfo": { "name": "rdump-raw-test", "version": "1.0.0" },
+                "capabilities": {}
+            }
+        }),
+    )
+    .await?;
+    let init = read_json_line(reader).await?;
+    ensure!(
+        init.get("id") == Some(&json!(1)),
+        "initialize response id mismatch: {init}"
+    );
+    write_json_line(
+        stdin,
+        &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+    )
+    .await
+}
+
+/// Kills a raw server child and reaps it; the test has already asserted what it needs.
+async fn shutdown_raw_server(mut child: Child) -> anyhow::Result<()> {
+    // kill() errors only if the child already exited, which is fine here.
+    drop(child.kill().await);
+    let _status = child.wait().await?;
     Ok(())
 }
 
-async fn initialized_client() -> Result<Client<ChildProcessTransport>, Box<dyn Error>> {
+/// Rust-OE INPUT-1: an oversized line is rejected without being buffered, and
+/// the connection keeps serving requests afterwards.
+#[tokio::test]
+async fn e2e_oversized_line_is_rejected_and_session_continues() -> anyhow::Result<()> {
+    let mut child = spawn_raw_server()?;
+    let mut stdin = child.stdin.take().context("missing stdin pipe")?;
+    let stdout = child.stdout.take().context("missing stdout pipe")?;
+    let mut reader = BufReader::new(stdout);
+    initialize_raw(&mut stdin, &mut reader).await?;
+
+    let oversized = vec![b'x'; turbomcp_server::transport::MAX_MESSAGE_SIZE.saturating_add(1)];
+    stdin.write_all(&oversized).await?;
+    stdin.write_all(b"\n").await?;
+    stdin.flush().await?;
+    let rejection = read_json_line(&mut reader).await?;
+    let message = rejection
+        .pointer("/error/message")
+        .and_then(JsonValue::as_str)
+        .unwrap_or_default();
+    ensure!(
+        message.contains("exceeds maximum size"),
+        "expected size rejection, got {rejection}"
+    );
+
+    write_json_line(
+        &mut stdin,
+        &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+    )
+    .await?;
+    let listed = read_json_line(&mut reader).await?;
+    ensure!(
+        listed.get("id") == Some(&json!(2)),
+        "expected tools/list response, got {listed}"
+    );
+    ensure!(
+        listed.get("result").is_some(),
+        "tools/list should succeed after rejection"
+    );
+
+    drop(stdin);
+    shutdown_raw_server(child).await
+}
+
+/// Rust-OE ACTOR shutdown: closing stdin right after a request still delivers
+/// its response before the server exits.
+#[tokio::test]
+async fn e2e_in_flight_request_is_answered_after_stdin_closes() -> anyhow::Result<()> {
+    let dir = tempdir()?;
+    for index in 0..64 {
+        fs::write(
+            dir.path().join(format!("file{index}.txt")),
+            format!("hello from file {index}"),
+        )?;
+    }
+
+    let mut child = spawn_raw_server()?;
+    let mut stdin = child.stdin.take().context("missing stdin pipe")?;
+    let stdout = child.stdout.take().context("missing stdout pipe")?;
+    let mut reader = BufReader::new(stdout);
+    initialize_raw(&mut stdin, &mut reader).await?;
+
+    write_json_line(
+        &mut stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "tools/call",
+            "params": {
+                "name": "search",
+                "arguments": {
+                    "query": "contains:hello",
+                    "root": dir.path().to_string_lossy().to_string(),
+                    "output": "summary"
+                }
+            }
+        }),
+    )
+    .await?;
+    // Close stdin immediately: the server must drain the in-flight search.
+    drop(stdin);
+
+    let mut answered = false;
+    loop {
+        match read_json_line(&mut reader).await {
+            Ok(message) if message.get("id") == Some(&json!(7)) => {
+                ensure!(
+                    message.get("result").is_some(),
+                    "search should succeed: {message}"
+                );
+                answered = true;
+            },
+            Ok(_) => {},
+            Err(_closed) => break,
+        }
+    }
+    ensure!(
+        answered,
+        "response to the in-flight request was dropped at EOF"
+    );
+    let status = timeout(Duration::from_secs(10), child.wait()).await??;
+    ensure!(
+        status.success(),
+        "server should exit cleanly after draining: {status}"
+    );
+    Ok(())
+}
+
+async fn initialized_client() -> anyhow::Result<Client<ChildProcessTransport>> {
     let bin = locate_server_binary()?;
     let config = ChildProcessConfig {
         command: bin,
@@ -547,7 +849,7 @@ async fn initialized_client() -> Result<Client<ChildProcessTransport>, Box<dyn E
     Ok(client)
 }
 
-fn locate_server_binary() -> Result<String, Box<dyn Error>> {
+fn locate_server_binary() -> anyhow::Result<String> {
     if let Ok(path) = std::env::var("CARGO_BIN_EXE_rdump-mcp") {
         return Ok(path);
     }
@@ -556,16 +858,16 @@ fn locate_server_binary() -> Result<String, Box<dyn Error>> {
     let target_dir = exe
         .parent()
         .and_then(|p| p.parent())
-        .ok_or("failed to resolve target dir")?;
+        .context("failed to resolve target dir")?;
     let mut bin_path = PathBuf::from(target_dir);
     bin_path.push("rdump-mcp");
     if cfg!(windows) {
-        bin_path.set_extension("exe");
+        let _has_extension = bin_path.set_extension("exe");
     }
     Ok(bin_path.to_string_lossy().to_string())
 }
 
-fn spawn_raw_server() -> Result<Child, Box<dyn Error>> {
+fn spawn_raw_server() -> anyhow::Result<Child> {
     let bin = locate_server_binary()?;
     let child = Command::new(bin)
         .stdin(Stdio::piped())
@@ -590,15 +892,15 @@ fn collect_resource_text(contents: &[ResourceContent]) -> String {
 
 fn extract_structured_content(
     result: &turbomcp_protocol::types::CallToolResult,
-) -> Result<JsonValue, Box<dyn Error>> {
+) -> anyhow::Result<JsonValue> {
     if let Some(value) = result.structured_content.clone() {
         Ok(value)
     } else {
-        Err("missing structured content".into())
+        Err(anyhow!("missing structured content"))
     }
 }
 
-async fn write_json_line(stdin: &mut ChildStdin, value: &JsonValue) -> Result<(), Box<dyn Error>> {
+async fn write_json_line(stdin: &mut ChildStdin, value: &JsonValue) -> anyhow::Result<()> {
     let line = serde_json::to_string(value)?;
     stdin.write_all(line.as_bytes()).await?;
     stdin.write_all(b"\n").await?;
@@ -606,12 +908,12 @@ async fn write_json_line(stdin: &mut ChildStdin, value: &JsonValue) -> Result<()
     Ok(())
 }
 
-async fn read_json_line(reader: &mut BufReader<ChildStdout>) -> Result<JsonValue, Box<dyn Error>> {
+async fn read_json_line(reader: &mut BufReader<ChildStdout>) -> anyhow::Result<JsonValue> {
     loop {
         let mut line = String::new();
         let bytes_read = timeout(Duration::from_secs(10), reader.read_line(&mut line)).await??;
         if bytes_read == 0 {
-            return Err("server closed stdout".into());
+            return Err(anyhow!("server closed stdout"));
         }
         let trimmed = line.trim();
         if trimmed.is_empty() {

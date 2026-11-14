@@ -1,3 +1,6 @@
+//! CLI semantic-predicate tests for Go sources.
+#![cfg(test)]
+
 use predicates::prelude::*;
 mod common;
 use common::{setup_custom_project, setup_test_project};
@@ -9,7 +12,7 @@ use common::{setup_custom_project, setup_test_project};
 #[test]
 fn test_struct_predicate_go() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("struct:Server & ext:go")
@@ -22,7 +25,7 @@ fn test_struct_predicate_go() {
 #[test]
 fn test_func_and_call_predicates_go() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:NewServer | call:NewServer")
@@ -37,7 +40,7 @@ fn test_func_and_call_predicates_go() {
 #[test]
 fn test_import_and_comment_predicates_go() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("import:fmt & comment:\"HTTP server\"")
@@ -49,7 +52,7 @@ fn test_import_and_comment_predicates_go() {
 #[test]
 fn test_struct_not_found_go() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("struct:NonExistent & ext:go")
@@ -65,7 +68,7 @@ fn test_struct_not_found_go() {
 #[test]
 fn test_go_func_main() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:main & ext:go")
@@ -77,7 +80,7 @@ fn test_go_func_main() {
 #[test]
 fn test_go_func_newserver() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:NewServer")
@@ -89,7 +92,7 @@ fn test_go_func_newserver() {
 #[test]
 fn test_go_func_newserver_exists() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:NewServer & ext:go")
@@ -101,7 +104,7 @@ fn test_go_func_newserver_exists() {
 #[test]
 fn test_go_func_wildcard() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:. & ext:go")
@@ -116,7 +119,7 @@ fn test_go_func_wildcard() {
 #[test]
 fn test_go_type_predicate() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("type:Server & ext:go")
@@ -128,7 +131,7 @@ fn test_go_type_predicate() {
 #[test]
 fn test_go_struct_with_port() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("struct:Server & str::8080")
@@ -144,7 +147,7 @@ fn test_go_struct_with_port() {
 #[test]
 fn test_go_import_fmt() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("import:fmt & ext:go")
@@ -156,7 +159,7 @@ fn test_go_import_fmt() {
 #[test]
 fn test_go_import_not_found() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("import:nonexistent & ext:go")
@@ -172,7 +175,7 @@ fn test_go_import_not_found() {
 #[test]
 fn test_go_call_println() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("call:Println & ext:go")
@@ -184,7 +187,7 @@ fn test_go_call_println() {
 #[test]
 fn test_go_call_newserver() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("call:NewServer")
@@ -200,7 +203,7 @@ fn test_go_call_newserver() {
 #[test]
 fn test_go_comment_http() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("comment:HTTP & ext:go")
@@ -212,7 +215,7 @@ fn test_go_comment_http() {
 #[test]
 fn test_go_comment_represents() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("comment:represents & ext:go")
@@ -228,7 +231,7 @@ fn test_go_comment_represents() {
 #[test]
 fn test_go_str_port() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("str::8080 & ext:go")
@@ -240,7 +243,7 @@ fn test_go_str_port() {
 #[test]
 fn test_go_str_not_found() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("str:nonexistent_string_12345 & ext:go")
@@ -256,7 +259,7 @@ fn test_go_str_not_found() {
 #[test]
 fn test_go_struct_and_func() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("struct:Server & func:NewServer")
@@ -268,7 +271,7 @@ fn test_go_struct_and_func() {
 #[test]
 fn test_go_import_and_call() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("import:fmt & call:Println")
@@ -280,7 +283,7 @@ fn test_go_import_and_call() {
 #[test]
 fn test_go_func_and_comment() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:main & comment:HTTP")
@@ -292,7 +295,7 @@ fn test_go_func_and_comment() {
 #[test]
 fn test_go_struct_and_str() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("struct:Server & str::8080")
@@ -304,7 +307,7 @@ fn test_go_struct_and_str() {
 #[test]
 fn test_go_multiple_and() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("struct:Server & func:main & import:fmt")
@@ -320,7 +323,7 @@ fn test_go_multiple_and() {
 #[test]
 fn test_go_func_or_struct() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:main | struct:Server")
@@ -332,7 +335,7 @@ fn test_go_func_or_struct() {
 #[test]
 fn test_go_multiple_or() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:main | func:NewServer | struct:Server")
@@ -348,7 +351,7 @@ fn test_go_multiple_or() {
 #[test]
 fn test_go_struct_not_comment() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("struct:Server & !comment:TODO")
@@ -360,7 +363,7 @@ fn test_go_struct_not_comment() {
 #[test]
 fn test_go_func_not_call() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:NewServer & !call:Println & ext:go")
@@ -390,7 +393,7 @@ fn test_go_format_paths() {
 #[test]
 fn test_go_format_markdown() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=markdown")
@@ -403,7 +406,7 @@ fn test_go_format_markdown() {
 #[test]
 fn test_go_format_hunks() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=hunks")
@@ -420,7 +423,7 @@ fn test_go_format_hunks() {
 #[test]
 fn test_go_def_struct() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("def:Server & ext:go")
@@ -432,7 +435,7 @@ fn test_go_def_struct() {
 #[test]
 fn test_go_def_func() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("def:NewServer")
@@ -444,7 +447,7 @@ fn test_go_def_func() {
 #[test]
 fn test_go_def_regex() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("def:.*Server & ext:go")
@@ -478,7 +481,7 @@ type Response struct {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("interface:Handler")
@@ -544,7 +547,7 @@ func (c Counter) Value() int {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:Increment")
@@ -572,7 +575,7 @@ func handler(w http.ResponseWriter, r *http.Request) {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("import:json & call:Encode")
@@ -596,7 +599,7 @@ const Version = "1.0.0"
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("str:1.0.0")
@@ -624,7 +627,7 @@ func readFile(path string) error {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("call:Close & import:os")
@@ -654,7 +657,7 @@ func main() {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:worker & call:make")
@@ -680,7 +683,7 @@ type Extended struct {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("struct:Base | struct:Extended")
@@ -701,7 +704,7 @@ type Handler func(int) error
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("type:UserID")
@@ -729,7 +732,7 @@ func find(id int) error {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("import:errors & func:find")
@@ -745,7 +748,7 @@ func find(id int) error {
 #[test]
 fn test_go_complex_and_or() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("(func:main | func:NewServer) & import:fmt")
@@ -757,7 +760,7 @@ fn test_go_complex_and_or() {
 #[test]
 fn test_go_complex_nested() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("((struct:Server & func:NewServer) | func:main) & ext:go")
@@ -769,7 +772,7 @@ fn test_go_complex_nested() {
 #[test]
 fn test_go_complex_multiple_negations() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:. & !struct:NonExistent & !comment:TODO & ext:go")
@@ -784,7 +787,7 @@ fn test_go_complex_multiple_negations() {
 #[test]
 fn test_go_case_sensitive() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("struct:server & ext:go")
@@ -796,7 +799,7 @@ fn test_go_case_sensitive() {
 #[test]
 fn test_go_empty_result() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("interface:NonExistent & ext:go")
@@ -808,7 +811,7 @@ fn test_go_empty_result() {
 #[test]
 fn test_go_ext_filter_excludes_others() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:. & ext:go")

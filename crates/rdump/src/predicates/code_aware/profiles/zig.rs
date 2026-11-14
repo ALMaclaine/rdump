@@ -1,4 +1,6 @@
-use super::LanguageProfile;
+//! Tree-sitter language profile for `zig` files.
+
+use super::{LanguageProfile, set_query};
 use crate::parser::PredicateKey;
 use std::collections::HashMap;
 
@@ -10,24 +12,30 @@ pub(super) fn create_zig_profile() -> LanguageProfile {
     // Definitions
     let ident = "(identifier) @match";
 
-    queries.insert(PredicateKey::Def, ident.to_string());
-    queries.insert(PredicateKey::Func, ident.to_string());
-    queries.insert(PredicateKey::Struct, ident.to_string());
-    queries.insert(PredicateKey::Enum, ident.to_string());
-    queries.insert(PredicateKey::Type, ident.to_string());
+    set_query(&mut queries, PredicateKey::Def, ident.to_string());
+    set_query(&mut queries, PredicateKey::Func, ident.to_string());
+    set_query(&mut queries, PredicateKey::Struct, ident.to_string());
+    set_query(&mut queries, PredicateKey::Enum, ident.to_string());
+    set_query(&mut queries, PredicateKey::Type, ident.to_string());
 
     // Imports (@import).
-    queries.insert(
+    set_query(
+        &mut queries,
         PredicateKey::Import,
         "(builtin_identifier) @match".to_string(),
     );
 
     // Calls
-    queries.insert(PredicateKey::Call, ident.to_string());
+    set_query(&mut queries, PredicateKey::Call, ident.to_string());
 
     // Comments / Strings
-    queries.insert(PredicateKey::Comment, "(line_comment) @match".to_string());
-    queries.insert(
+    set_query(
+        &mut queries,
+        PredicateKey::Comment,
+        "(line_comment) @match".to_string(),
+    );
+    set_query(
+        &mut queries,
         PredicateKey::Str,
         "[(string) @match (multiline_string) @match]".to_string(),
     );

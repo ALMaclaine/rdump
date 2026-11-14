@@ -1,3 +1,5 @@
+//! Shared parsing helpers for size and time predicate values.
+
 use anyhow::{Result, anyhow};
 use chrono::{Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
 use serde::{Deserialize, Serialize};
@@ -111,8 +113,26 @@ pub(crate) fn parse_size_predicate(query: &str) -> Result<ParsedSizePredicate> {
         raw_value: query.to_string(),
         numeric_value,
         unit,
-        target_size_bytes: (numeric_value * multiplier) as u64,
+        target_size_bytes: size_in_bytes(numeric_value * multiplier)?,
     })
+}
+
+/// Convert a non-negative byte count computed in floating point to whole bytes.
+///
+/// Fractional bytes are truncated (`1.5b` is 1 byte); sizes that are not finite or do
+/// not fit in `u64` are rejected rather than silently saturated (Rust-OE INPUT-3).
+fn size_in_bytes(bytes: f64) -> Result<u64> {
+    // 2^64 is exactly representable; any finite value below it truncates into u64.
+    const U64_LIMIT: f64 = 1.844_674_407_370_955_2e19;
+    if !bytes.is_finite() || bytes < 0.0 || bytes >= U64_LIMIT {
+        return Err(anyhow!("Size value is out of range"));
+    }
+    #[expect(
+        clippy::as_conversions,
+        reason = "std has no f64->u64 TryFrom; the value is checked finite and in [0, 2^64) above"
+    )]
+    let truncated = bytes as u64;
+    Ok(truncated)
 }
 
 pub(crate) fn parse_modified_predicate(query: &str) -> Result<ParsedModifiedPredicate> {
@@ -120,11 +140,11 @@ pub(crate) fn parse_modified_predicate(query: &str) -> Result<ParsedModifiedPred
     let (operator, time_str) = parse_operator_prefix(query)?;
     let time_str = time_str.trim();
 
-    let value = if let Ok((duration, amount, unit)) = parse_relative_time(time_str) {
+    let value = if let Ok(relative) = parse_relative_time(time_str) {
         ParsedTimeValue::Relative {
-            amount,
-            unit,
-            seconds: duration.as_secs(),
+            amount: relative.amount,
+            unit: relative.unit,
+            seconds: relative.seconds,
         }
     } else if let Ok((datetime, granularity)) = parse_absolute_time(time_str) {
         ParsedTimeValue::Absolute {
@@ -132,8 +152,11 @@ pub(crate) fn parse_modified_predicate(query: &str) -> Result<ParsedModifiedPred
             granularity,
             unix_millis: datetime
                 .duration_since(UNIX_EPOCH)
-                .map(|duration| duration.as_millis() as i64)
-                .map_err(|_| anyhow!("Absolute date must not be before the unix epoch"))?,
+                .map_err(|err| anyhow!("Absolute date must not be before the unix epoch ({err})"))
+                .and_then(|duration| {
+                    i64::try_from(duration.as_millis())
+                        .map_err(|err| anyhow!("Absolute date is out of range: {err}"))
+                })?,
         }
     } else {
         return Err(anyhow!("Invalid date format: '{time_str}'"));
@@ -163,7 +186,17 @@ fn parse_operator_prefix(query: &str) -> Result<(PredicateOperator, &str)> {
     Ok((operator, remainder))
 }
 
-fn parse_relative_time(time_str: &str) -> Result<(Duration, u64, String)> {
+/// A parsed relative time such as `10d`.
+struct RelativeTime {
+    /// Number of units as written.
+    amount: u64,
+    /// Unit suffix (`s`, `m`, `h`, `d`, `w`, `y`).
+    unit: String,
+    /// Total span in seconds.
+    seconds: u64,
+}
+
+fn parse_relative_time(time_str: &str) -> Result<RelativeTime> {
     let (num_str, unit) = time_str.split_at(
         time_str
             .find(|c: char| !c.is_ascii_digit())
@@ -180,7 +213,14 @@ fn parse_relative_time(time_str: &str) -> Result<(Duration, u64, String)> {
         "y" => 86400 * 365,
         _ => return Err(anyhow!("Invalid time unit")),
     };
-    Ok((Duration::from_secs(amount * multiplier), amount, unit))
+    let seconds = amount
+        .checked_mul(multiplier)
+        .ok_or_else(|| anyhow!("Relative time is out of range"))?;
+    Ok(RelativeTime {
+        amount,
+        unit,
+        seconds,
+    })
 }
 
 fn parse_absolute_time(time_str: &str) -> Result<(SystemTime, String)> {
@@ -188,10 +228,7 @@ fn parse_absolute_time(time_str: &str) -> Result<(SystemTime, String)> {
         if let Ok(dt) = NaiveDateTime::parse_from_str(time_str, "%Y-%m-%d %H:%M:%S") {
             (dt, "datetime".to_string())
         } else if let Ok(date) = NaiveDate::parse_from_str(time_str, "%Y-%m-%d") {
-            (
-                date.and_time(NaiveTime::from_hms_opt(0, 0, 0).unwrap()),
-                "date".to_string(),
-            )
+            (date.and_time(NaiveTime::MIN), "date".to_string())
         } else {
             return Err(anyhow!("Invalid absolute date format"));
         };
@@ -211,9 +248,10 @@ fn threshold_system_time(value: &ParsedTimeValue) -> Result<SystemTime> {
         ParsedTimeValue::Relative { seconds, .. } => SystemTime::now()
             .checked_sub(Duration::from_secs(*seconds))
             .ok_or_else(|| anyhow!("Time calculation underflow"))?,
-        ParsedTimeValue::Absolute { unix_millis, .. } => {
-            UNIX_EPOCH + Duration::from_millis(*unix_millis as u64)
-        },
+        ParsedTimeValue::Absolute { unix_millis, .. } => u64::try_from(*unix_millis)
+            .ok()
+            .and_then(|millis| UNIX_EPOCH.checked_add(Duration::from_millis(millis)))
+            .ok_or_else(|| anyhow!("Absolute date is out of range"))?,
     })
 }
 
@@ -323,5 +361,31 @@ mod tests {
             },
             other => panic!("expected absolute time, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn test_relative_time_overflow_is_an_error() {
+        let err = parse_modified_predicate("<18446744073709551615y")
+            .expect_err("amount * unit seconds overflows u64");
+        assert!(
+            err.to_string().contains("Invalid date format"),
+            "overflow must surface as an invalid value: {err}"
+        );
+    }
+
+    #[test]
+    fn test_size_out_of_range_is_an_error() {
+        let huge = format!(">{}gb", "9".repeat(400));
+        assert!(
+            parse_size_predicate(&huge).is_err(),
+            "non-finite size must be rejected"
+        );
+        assert_eq!(
+            parse_size_predicate("=1.5b")
+                .expect("fractional bytes parse")
+                .target_size_bytes,
+            1,
+            "fractional bytes truncate"
+        );
     }
 }

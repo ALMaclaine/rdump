@@ -1,3 +1,6 @@
+//! CLI semantic-predicate tests for C sources.
+#![cfg(test)]
+
 use predicates::prelude::*;
 mod common;
 use common::{setup_custom_project, setup_fixture};
@@ -9,7 +12,7 @@ use common::{setup_custom_project, setup_fixture};
 #[test]
 fn test_struct_enum_and_type_predicates_c() {
     let dir = setup_fixture("c_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("struct:Server & enum:Status & type:user_id")
@@ -24,7 +27,7 @@ fn test_struct_enum_and_type_predicates_c() {
 #[test]
 fn test_func_and_call_predicates_c() {
     let dir = setup_fixture("c_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:add | call:log_message")
@@ -37,7 +40,7 @@ fn test_func_and_call_predicates_c() {
 #[test]
 fn test_union_matches_struct_predicate_c() {
     let dir = setup_fixture("c_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("struct:Packet")
@@ -49,7 +52,7 @@ fn test_union_matches_struct_predicate_c() {
 #[test]
 fn test_import_and_macro_predicates_c() {
     let dir = setup_fixture("c_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("import:stdio & macro:MAX_BUFFER")
@@ -62,7 +65,7 @@ fn test_import_and_macro_predicates_c() {
 #[test]
 fn test_comment_string_and_call_predicates_c() {
     let dir = setup_fixture("c_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("comment:TODO & str:adding & call:use_util")
@@ -76,7 +79,7 @@ fn test_comment_string_and_call_predicates_c() {
 #[test]
 fn test_function_like_macro_predicate_c() {
     let dir = setup_fixture("c_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("macro:LOG_INT")
@@ -90,7 +93,7 @@ fn test_function_like_macro_predicate_c() {
 #[test]
 fn test_malformed_c_file_is_skipped_gracefully() {
     let dir = setup_fixture("c_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("def:. & path:bad.c")
@@ -102,7 +105,7 @@ fn test_malformed_c_file_is_skipped_gracefully() {
 #[test]
 fn test_nonexistent_def_c() {
     let dir = setup_fixture("c_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("def:MissingThing & ext:c")
@@ -118,7 +121,7 @@ fn test_nonexistent_def_c() {
 #[test]
 fn test_c_struct_server() {
     let dir = setup_fixture("c_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("struct:Server")
@@ -130,7 +133,7 @@ fn test_c_struct_server() {
 #[test]
 fn test_c_struct_packet() {
     let dir = setup_fixture("c_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("struct:Packet")
@@ -146,7 +149,7 @@ fn test_c_struct_packet() {
 #[test]
 fn test_c_enum_status() {
     let dir = setup_fixture("c_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("enum:Status")
@@ -162,7 +165,7 @@ fn test_c_enum_status() {
 #[test]
 fn test_c_type_user_id() {
     let dir = setup_fixture("c_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("type:user_id")
@@ -174,7 +177,7 @@ fn test_c_type_user_id() {
 #[test]
 fn test_c_type_wildcard() {
     let dir = setup_fixture("c_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("type:. & ext:c")
@@ -190,7 +193,7 @@ fn test_c_type_wildcard() {
 #[test]
 fn test_c_func_main() {
     let dir = setup_fixture("c_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:main")
@@ -202,7 +205,7 @@ fn test_c_func_main() {
 #[test]
 fn test_c_func_add() {
     let dir = setup_fixture("c_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:add")
@@ -214,7 +217,7 @@ fn test_c_func_add() {
 #[test]
 fn test_c_func_log_message() {
     let dir = setup_fixture("c_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:log_message")
@@ -230,7 +233,7 @@ fn test_c_func_log_message() {
 #[test]
 fn test_c_macro_max_buffer() {
     let dir = setup_fixture("c_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("macro:MAX_BUFFER")
@@ -242,7 +245,7 @@ fn test_c_macro_max_buffer() {
 #[test]
 fn test_c_macro_log() {
     let dir = setup_fixture("c_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("macro:LOG")
@@ -258,7 +261,7 @@ fn test_c_macro_log() {
 #[test]
 fn test_c_import_stdio() {
     let dir = setup_fixture("c_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("import:stdio")
@@ -270,7 +273,7 @@ fn test_c_import_stdio() {
 #[test]
 fn test_c_import_util() {
     let dir = setup_fixture("c_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("import:util.h")
@@ -286,7 +289,7 @@ fn test_c_import_util() {
 #[test]
 fn test_c_call_printf() {
     let dir = setup_fixture("c_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("call:printf")
@@ -298,7 +301,7 @@ fn test_c_call_printf() {
 #[test]
 fn test_c_call_use_util() {
     let dir = setup_fixture("c_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("call:use_util")
@@ -314,7 +317,7 @@ fn test_c_call_use_util() {
 #[test]
 fn test_c_comment_todo() {
     let dir = setup_fixture("c_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("comment:TODO")
@@ -330,7 +333,7 @@ fn test_c_comment_todo() {
 #[test]
 fn test_c_str_hello() {
     let dir = setup_fixture("c_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("str:hello")
@@ -342,7 +345,7 @@ fn test_c_str_hello() {
 #[test]
 fn test_c_str_adding() {
     let dir = setup_fixture("c_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("str:adding")
@@ -358,7 +361,7 @@ fn test_c_str_adding() {
 #[test]
 fn test_c_struct_and_func() {
     let dir = setup_fixture("c_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("struct:Server & func:main")
@@ -370,7 +373,7 @@ fn test_c_struct_and_func() {
 #[test]
 fn test_c_macro_and_call() {
     let dir = setup_fixture("c_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("macro:LOG & call:log_message")
@@ -382,7 +385,7 @@ fn test_c_macro_and_call() {
 #[test]
 fn test_c_import_and_func() {
     let dir = setup_fixture("c_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("import:stdio & func:main")
@@ -394,7 +397,7 @@ fn test_c_import_and_func() {
 #[test]
 fn test_c_multiple_or() {
     let dir = setup_fixture("c_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:main | func:add | func:log_message")
@@ -424,7 +427,7 @@ fn test_c_format_paths() {
 #[test]
 fn test_c_format_markdown() {
     let dir = setup_fixture("c_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=markdown")
@@ -441,7 +444,7 @@ fn test_c_format_markdown() {
 #[test]
 fn test_c_def_matches_multiple() {
     let dir = setup_fixture("c_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("def:Server")
@@ -503,7 +506,7 @@ int get_user(user_id id) {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("type:user_id & func:get_user")
@@ -527,7 +530,7 @@ int public_func(int x) {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:helper & call:helper")
@@ -550,7 +553,7 @@ int main(void) {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("macro:DEBUG_MODE")
@@ -576,7 +579,7 @@ void log_format(const char* fmt, ...) {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:log_format & import:stdarg")
@@ -592,7 +595,7 @@ void log_format(const char* fmt, ...) {
 #[test]
 fn test_c_func_not_struct() {
     let dir = setup_fixture("c_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:add & !struct:Missing")
@@ -608,7 +611,7 @@ fn test_c_func_not_struct() {
 #[test]
 fn test_c_case_sensitive() {
     let dir = setup_fixture("c_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("struct:server")
@@ -620,7 +623,7 @@ fn test_c_case_sensitive() {
 #[test]
 fn test_c_ext_filter() {
     let dir = setup_fixture("c_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:. & ext:c")

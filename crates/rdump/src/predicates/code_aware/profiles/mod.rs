@@ -1,5 +1,8 @@
+//! Per-language profiles: grammar, extensions, and tree-sitter queries per predicate.
+
 use crate::parser::PredicateKey;
 use std::collections::{BTreeMap, HashMap};
+use std::fmt::{self, Write as _};
 use std::sync::LazyLock;
 
 use super::SqlDialect;
@@ -28,22 +31,39 @@ mod swift;
 mod typescript;
 mod zig;
 
+/// Set the tree-sitter query for `key`, replacing any query set earlier for that key.
+pub(super) fn set_query(
+    queries: &mut HashMap<PredicateKey, String>,
+    key: PredicateKey,
+    query: String,
+) {
+    let _replaced = queries.insert(key, query);
+}
+
 /// Defines the tree-sitter queries and metadata for a specific language.
 #[derive(Debug)]
 pub struct LanguageProfile {
+    /// Human-readable language name (e.g. `Rust`).
     pub name: &'static str,
+    /// File extensions (without the dot) this profile handles.
     pub extensions: Vec<&'static str>,
     pub(super) language: tree_sitter::Language,
+    /// Tree-sitter query per supported semantic predicate; each marks hits with `@match`.
     pub queries: HashMap<PredicateKey, String>,
 }
 
+/// One language in the deduplicated catalog, with every registry key that maps to it.
 #[derive(Debug, Clone)]
 pub struct CanonicalLanguageProfile {
+    /// Canonical registry key for the language (e.g. `rs`, `sqlpg`).
     pub id: &'static str,
+    /// The shared profile definition.
     pub profile: &'static LanguageProfile,
+    /// All registry keys (including `id`) that resolve to this profile, sorted.
     pub aliases: Vec<&'static str>,
 }
 
+/// The support tier advertised for a canonical language id.
 pub fn support_tier_for_id(id: &str) -> rdump_contracts::LanguageSupportTier {
     match id {
         "html" | "css" | "sql" => rdump_contracts::LanguageSupportTier::Partial,
@@ -54,45 +74,45 @@ pub fn support_tier_for_id(id: &str) -> rdump_contracts::LanguageSupportTier {
 
 pub(super) static LANGUAGE_PROFILES: LazyLock<HashMap<&'static str, LanguageProfile>> =
     LazyLock::new(|| {
-        let mut m = HashMap::new();
-        m.insert("c", c::create_c_profile());
-        m.insert("cpp", cpp::create_cpp_profile());
-        m.insert("cc", cpp::create_cpp_profile());
-        m.insert("cxx", cpp::create_cpp_profile());
-        m.insert("hpp", cpp::create_cpp_profile());
-        m.insert("hh", cpp::create_cpp_profile());
-        m.insert("hxx", cpp::create_cpp_profile());
-        m.insert("cs", csharp::create_csharp_profile());
-        m.insert("csx", csharp::create_csharp_profile());
-        m.insert("php", php::create_php_profile());
-        m.insert("rb", ruby::create_ruby_profile());
-        m.insert("sh", bash::create_bash_profile());
-        m.insert("bash", bash::create_bash_profile());
-        m.insert("css", css::create_css_profile());
-        m.insert("ex", elixir::create_elixir_profile());
-        m.insert("exs", elixir::create_elixir_profile());
-        m.insert("html", html::create_html_profile());
-        m.insert("lua", lua::create_lua_profile());
-        m.insert("ml", ocaml::create_ocaml_profile());
-        m.insert("mli", ocaml::create_ocaml_profile());
-        m.insert("zig", zig::create_zig_profile());
-        m.insert("hs", haskell::create_haskell_profile());
-        m.insert("lhs", haskell::create_haskell_profile());
-        m.insert("scala", scala::create_scala_profile());
-        m.insert("swift", swift::create_swift_profile());
-        m.insert("rs", rust::create_rust_profile());
-        m.insert("py", python::create_python_profile());
-        m.insert("go", go::create_go_profile());
-        m.insert("java", java::create_java_profile());
-        m.insert("ts", typescript::create_typescript_profile());
-        m.insert("js", javascript::create_javascript_profile());
-        m.insert("jsx", react::create_react_profile());
-        m.insert("tsx", react::create_react_profile());
-        m.insert(SqlDialect::Generic.key(), sql::create_generic_profile());
-        m.insert(SqlDialect::Postgres.key(), sql::create_postgres_profile());
-        m.insert(SqlDialect::Mysql.key(), sql::create_mysql_profile());
-        m.insert(SqlDialect::Sqlite.key(), sql::create_sqlite_profile());
-        m
+        HashMap::from([
+            ("c", c::create_c_profile()),
+            ("cpp", cpp::create_cpp_profile()),
+            ("cc", cpp::create_cpp_profile()),
+            ("cxx", cpp::create_cpp_profile()),
+            ("hpp", cpp::create_cpp_profile()),
+            ("hh", cpp::create_cpp_profile()),
+            ("hxx", cpp::create_cpp_profile()),
+            ("cs", csharp::create_csharp_profile()),
+            ("csx", csharp::create_csharp_profile()),
+            ("php", php::create_php_profile()),
+            ("rb", ruby::create_ruby_profile()),
+            ("sh", bash::create_bash_profile()),
+            ("bash", bash::create_bash_profile()),
+            ("css", css::create_css_profile()),
+            ("ex", elixir::create_elixir_profile()),
+            ("exs", elixir::create_elixir_profile()),
+            ("html", html::create_html_profile()),
+            ("lua", lua::create_lua_profile()),
+            ("ml", ocaml::create_ocaml_profile()),
+            ("mli", ocaml::create_ocaml_profile()),
+            ("zig", zig::create_zig_profile()),
+            ("hs", haskell::create_haskell_profile()),
+            ("lhs", haskell::create_haskell_profile()),
+            ("scala", scala::create_scala_profile()),
+            ("swift", swift::create_swift_profile()),
+            ("rs", rust::create_rust_profile()),
+            ("py", python::create_python_profile()),
+            ("go", go::create_go_profile()),
+            ("java", java::create_java_profile()),
+            ("ts", typescript::create_typescript_profile()),
+            ("js", javascript::create_javascript_profile()),
+            ("jsx", react::create_react_profile()),
+            ("tsx", react::create_react_profile()),
+            (SqlDialect::Generic.key(), sql::create_generic_profile()),
+            (SqlDialect::Postgres.key(), sql::create_postgres_profile()),
+            (SqlDialect::Mysql.key(), sql::create_mysql_profile()),
+            (SqlDialect::Sqlite.key(), sql::create_sqlite_profile()),
+        ])
     });
 
 /// Returns a list of all configured language profiles.
@@ -132,6 +152,7 @@ pub fn list_canonical_language_profiles() -> Vec<CanonicalLanguageProfile> {
     catalog
 }
 
+/// Find a catalog entry by id, language name, alias, or extension (case-insensitive).
 pub fn find_canonical_language_profile(query: &str) -> Option<CanonicalLanguageProfile> {
     let query = query.to_lowercase();
     list_canonical_language_profiles()
@@ -148,6 +169,9 @@ pub(super) fn get_profile(key: &str) -> Option<&'static LanguageProfile> {
     LANGUAGE_PROFILES.get(key)
 }
 
+/// Check profile consistency (alias drift, missing `@match`, capture naming).
+///
+/// Returns sorted, deduplicated human-readable issues; empty means the profiles are consistent.
 pub fn lint_language_profiles() -> Vec<String> {
     let mut issues = Vec::new();
 
@@ -195,7 +219,8 @@ pub fn lint_language_profiles() -> Vec<String> {
             let captures = query_capture_names(query);
             let mut seen = BTreeMap::<String, usize>::new();
             for capture in captures {
-                *seen.entry(capture).or_default() += 1;
+                let count = seen.entry(capture).or_default();
+                *count = count.saturating_add(1);
             }
             for (capture, count) in seen {
                 if count > 1 && capture != "match" && !capture.starts_with('_') {
@@ -225,11 +250,17 @@ pub fn lint_language_profiles() -> Vec<String> {
     issues
 }
 
+/// Render the Markdown language-profile reference published in `docs/generated`.
 pub fn render_language_profile_reference() -> String {
     let mut out = String::from(
         "# Language Semantic Profile Reference\n\nGenerated from live tree-sitter profiles. Capture convention: `@match`.\n\n",
     );
+    // Formatting into a `String` cannot fail.
+    let _infallible: fmt::Result = write_language_profile_reference(&mut out);
+    out
+}
 
+fn write_language_profile_reference(out: &mut String) -> fmt::Result {
     for entry in list_canonical_language_profiles() {
         let mut predicates: Vec<_> = entry
             .profile
@@ -240,7 +271,8 @@ pub fn render_language_profile_reference() -> String {
         predicates.sort_unstable();
         predicates.dedup();
 
-        out.push_str(&format!(
+        write!(
+            out,
             "## {} ({})\n\n- Support tier: `{}`\n- Aliases: `{}`\n- Extensions: `{}`\n- Semantic predicates: `{}`\n",
             entry.profile.name,
             entry.id,
@@ -248,7 +280,7 @@ pub fn render_language_profile_reference() -> String {
             entry.aliases.join(", "),
             entry.profile.extensions.join(", "),
             predicates.join(", "),
-        ));
+        )?;
 
         let caveats = semantic_caveats_for_id(entry.id);
         if caveats.is_empty() {
@@ -256,7 +288,7 @@ pub fn render_language_profile_reference() -> String {
         } else {
             out.push_str("- Caveats:\n");
             for caveat in caveats {
-                out.push_str(&format!("  - {caveat}\n"));
+                writeln!(out, "  - {caveat}")?;
             }
         }
 
@@ -264,18 +296,20 @@ pub fn render_language_profile_reference() -> String {
         let mut query_entries: Vec<_> = entry.profile.queries.iter().collect();
         query_entries.sort_by(|(left, _), (right, _)| left.as_ref().cmp(right.as_ref()));
         for (predicate, _) in query_entries {
-            out.push_str(&format!(
-                "- `{}`: {}\n",
+            writeln!(
+                out,
+                "- `{}`: {}",
                 predicate.as_ref(),
                 predicate_matching_rule(predicate)
-            ));
+            )?;
         }
         out.push('\n');
     }
 
-    out
+    Ok(())
 }
 
+/// A one-sentence description of how `predicate` values are compared with captured text.
 pub fn predicate_matching_rule(predicate: &PredicateKey) -> &'static str {
     match predicate {
         PredicateKey::Import | PredicateKey::Comment | PredicateKey::Str | PredicateKey::Call => {
@@ -284,12 +318,38 @@ pub fn predicate_matching_rule(predicate: &PredicateKey) -> &'static str {
         PredicateKey::Hook | PredicateKey::CustomHook => {
             "Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode=wildcard` enables shell-style `*` matching."
         },
-        _ => {
+        PredicateKey::Ext
+        | PredicateKey::Name
+        | PredicateKey::Path
+        | PredicateKey::PathExact
+        | PredicateKey::Contains
+        | PredicateKey::Matches
+        | PredicateKey::Size
+        | PredicateKey::Modified
+        | PredicateKey::In
+        | PredicateKey::Def
+        | PredicateKey::Func
+        | PredicateKey::Class
+        | PredicateKey::Struct
+        | PredicateKey::Enum
+        | PredicateKey::Interface
+        | PredicateKey::Trait
+        | PredicateKey::Type
+        | PredicateKey::Impl
+        | PredicateKey::Macro
+        | PredicateKey::Module
+        | PredicateKey::Object
+        | PredicateKey::Protocol
+        | PredicateKey::Component
+        | PredicateKey::Element
+        | PredicateKey::Prop
+        | PredicateKey::Other(_) => {
             "Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior."
         },
     }
 }
 
+/// Known coverage caveats for a canonical language id, for generated documentation.
 pub fn semantic_caveats_for_id(id: &str) -> Vec<&'static str> {
     let mut caveats = Vec::new();
     match id {
@@ -309,35 +369,19 @@ pub fn semantic_caveats_for_id(id: &str) -> Vec<&'static str> {
     caveats
 }
 
+/// Names of all `@capture` markers in a tree-sitter query, in order of appearance.
 fn query_capture_names(query: &str) -> Vec<String> {
-    let mut names = Vec::new();
-    let bytes = query.as_bytes();
-    let mut index = 0usize;
-    while index < bytes.len() {
-        if bytes[index] == b'@' {
-            let start = index + 1;
-            let mut end = start;
-            while end < bytes.len() {
-                let ch = bytes[end] as char;
-                if ch.is_ascii_lowercase()
-                    || ch.is_ascii_uppercase()
-                    || ch.is_ascii_digit()
-                    || ch == '_'
-                {
-                    end += 1;
-                } else {
-                    break;
-                }
-            }
-            if end > start {
-                names.push(query[start..end].to_string());
-            }
-            index = end;
-            continue;
-        }
-        index += 1;
-    }
-    names
+    query
+        .split('@')
+        .skip(1)
+        .filter_map(|rest| {
+            let name: String = rest
+                .chars()
+                .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
+                .collect();
+            (!name.is_empty()).then_some(name)
+        })
+        .collect()
 }
 
 fn canonical_profile_id(alias: &'static str, profile: &LanguageProfile) -> &'static str {

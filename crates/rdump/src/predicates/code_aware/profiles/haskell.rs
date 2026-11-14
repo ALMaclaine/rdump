@@ -1,4 +1,6 @@
-use super::LanguageProfile;
+//! Tree-sitter language profile for `haskell` files.
+
+use super::{LanguageProfile, set_query};
 use crate::parser::PredicateKey;
 use std::collections::HashMap;
 
@@ -9,22 +11,34 @@ pub(super) fn create_haskell_profile() -> LanguageProfile {
 
     // Definitions: use variable nodes to stay compatible across grammar versions.
     let var_query = "(variable) @match";
-    queries.insert(PredicateKey::Def, var_query.to_string());
-    queries.insert(PredicateKey::Func, var_query.to_string());
-    queries.insert(PredicateKey::Type, var_query.to_string());
+    set_query(&mut queries, PredicateKey::Def, var_query.to_string());
+    set_query(&mut queries, PredicateKey::Func, var_query.to_string());
+    set_query(&mut queries, PredicateKey::Type, var_query.to_string());
 
     // Imports: match variable nodes inside import statements (approximate).
-    queries.insert(PredicateKey::Import, var_query.to_string());
+    set_query(&mut queries, PredicateKey::Import, var_query.to_string());
 
     // Calls: approximate with variables.
-    queries.insert(PredicateKey::Call, var_query.to_string());
+    set_query(&mut queries, PredicateKey::Call, var_query.to_string());
 
     // Module declarations in Haskell
-    queries.insert(PredicateKey::Module, "(module) @match".to_string());
+    set_query(
+        &mut queries,
+        PredicateKey::Module,
+        "(module) @match".to_string(),
+    );
 
     // Comments / Strings.
-    queries.insert(PredicateKey::Comment, "(comment) @match".to_string());
-    queries.insert(PredicateKey::Str, "(string) @match".to_string());
+    set_query(
+        &mut queries,
+        PredicateKey::Comment,
+        "(comment) @match".to_string(),
+    );
+    set_query(
+        &mut queries,
+        PredicateKey::Str,
+        "(string) @match".to_string(),
+    );
 
     LanguageProfile {
         name: "Haskell",

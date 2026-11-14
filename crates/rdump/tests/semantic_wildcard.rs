@@ -1,20 +1,24 @@
+//! Integration tests for semantic predicates with wildcard values.
+
+#[path = "support/linked_deps.rs"]
+mod linked_deps;
+
 use predicates::prelude::*;
 use std::path::PathBuf;
 
 fn insane_test_bed() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join("insane_test_bed")
+    PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../insane_test_bed"
+    ))
 }
 
 #[test]
 fn test_semantic_wildcard_matches_any_struct() {
     let root = insane_test_bed();
     let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    cmd.arg("search")
+    let _cmd = cmd
+        .arg("search")
         .arg("--root")
         .arg(root)
         .arg("--format=paths")
@@ -22,7 +26,8 @@ fn test_semantic_wildcard_matches_any_struct() {
 
     // Should find code.rs (has MyStruct) but not files that only use it
     // or files without structs like calls.rs or enum.rs
-    cmd.assert()
+    let _assert = cmd
+        .assert()
         .success()
         .stdout(predicate::str::contains("code.rs"))
         .stdout(predicate::str::contains("complex_query.rs").not())
@@ -34,14 +39,16 @@ fn test_semantic_wildcard_matches_any_struct() {
 fn test_semantic_wildcard_matches_any_function() {
     let root = insane_test_bed();
     let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    cmd.arg("search")
+    let _cmd = cmd
+        .arg("search")
         .arg("--root")
         .arg(root)
         .arg("--format=paths")
         .arg("func:."); // Match any function
 
     // Should find all files with function definitions
-    cmd.assert()
+    let _assert = cmd
+        .assert()
         .success()
         .stdout(predicate::str::contains("calls.rs"))
         .stdout(predicate::str::contains("code.rs"))

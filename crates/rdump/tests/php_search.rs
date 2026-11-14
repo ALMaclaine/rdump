@@ -1,3 +1,5 @@
+//! CLI integration tests for PHP code-aware predicates.
+
 use predicates::prelude::*;
 mod common;
 use common::{setup_custom_project, setup_fixture};
@@ -9,7 +11,7 @@ use common::{setup_custom_project, setup_fixture};
 #[test]
 fn test_def_predicate_php() {
     let dir = setup_fixture("php_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("def:Greeter")
@@ -21,7 +23,7 @@ fn test_def_predicate_php() {
 #[test]
 fn test_func_predicate_php() {
     let dir = setup_fixture("php_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:add")
@@ -33,7 +35,7 @@ fn test_func_predicate_php() {
 #[test]
 fn test_import_predicate_php() {
     let dir = setup_fixture("php_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("import:Helper")
@@ -45,7 +47,7 @@ fn test_import_predicate_php() {
 #[test]
 fn test_call_predicate_php() {
     let dir = setup_fixture("php_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("call:greet")
@@ -57,7 +59,7 @@ fn test_call_predicate_php() {
 #[test]
 fn test_str_predicate_php() {
     let dir = setup_fixture("php_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("str:Hello")
@@ -73,7 +75,7 @@ fn test_str_predicate_php() {
 #[test]
 fn test_php_class_greeter() {
     let dir = setup_fixture("php_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("class:Greeter")
@@ -89,7 +91,7 @@ fn test_php_class_greeter() {
 #[test]
 fn test_php_class_and_str() {
     let dir = setup_fixture("php_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("class:Greeter & str:Hello")
@@ -101,7 +103,7 @@ fn test_php_class_and_str() {
 #[test]
 fn test_php_or_operations() {
     let dir = setup_fixture("php_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("func:add | func:greet")
@@ -131,7 +133,7 @@ class MyService implements ServiceInterface {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("interface:ServiceInterface & class:MyService")
@@ -157,7 +159,7 @@ class App {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("trait:Loggable & class:App")
@@ -181,7 +183,7 @@ class UserService {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("class:UserService & ext:php")
@@ -203,7 +205,7 @@ class Utils {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("class:Utils & ext:php")
@@ -219,7 +221,7 @@ class Utils {
 #[test]
 fn test_php_not_found() {
     let dir = setup_fixture("php_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
         .arg("search")
         .arg("class:NonExistent & ext:php")

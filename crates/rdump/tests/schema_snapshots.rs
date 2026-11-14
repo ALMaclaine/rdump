@@ -1,3 +1,8 @@
+//! Snapshot tests for the JSON output schemas of the rdump CLI.
+
+#[path = "support/linked_deps.rs"]
+mod linked_deps;
+
 use serde_json::Value as JsonValue;
 use std::path::PathBuf;
 
@@ -23,7 +28,7 @@ fn normalize_snapshot(value: &mut JsonValue) {
             "semaphore_wait_millis",
             "returned_bytes",
         ] {
-            stats.insert(key.to_string(), JsonValue::from(0));
+            let _previous = stats.insert(key.to_string(), JsonValue::from(0));
         }
     }
 
@@ -44,12 +49,12 @@ fn normalize_paths(value: &mut JsonValue, root: &str) {
                 normalize_paths(entry, root);
             }
         },
-        JsonValue::String(text) => {
-            if text.starts_with('/') && text.contains(root.trim_start_matches("./")) {
-                *text = text.replace(&fixture_root().display().to_string(), "<FIXTURE_ROOT>");
-            }
+        JsonValue::String(text)
+            if text.starts_with('/') && text.contains(root.trim_start_matches("./")) =>
+        {
+            *text = text.replace(&fixture_root().display().to_string(), "<FIXTURE_ROOT>");
         },
-        _ => {},
+        JsonValue::String(_) | JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) => {},
     }
 }
 
@@ -61,7 +66,7 @@ fn normalize_modified_times(value: &mut JsonValue) {
     match value {
         JsonValue::Object(map) => {
             if map.contains_key("modified_unix_millis") {
-                map.insert("modified_unix_millis".to_string(), JsonValue::from(0));
+                let _previous = map.insert("modified_unix_millis".to_string(), JsonValue::from(0));
             }
             for entry in map.values_mut() {
                 normalize_modified_times(entry);
@@ -72,7 +77,7 @@ fn normalize_modified_times(value: &mut JsonValue) {
                 normalize_modified_times(entry);
             }
         },
-        _ => {},
+        JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::String(_) => {},
     }
 }
 
@@ -80,7 +85,7 @@ fn normalize_fingerprints(value: &mut JsonValue) {
     match value {
         JsonValue::Object(map) => {
             if map.contains_key("fingerprint") {
-                map.insert(
+                let _previous = map.insert(
                     "fingerprint".to_string(),
                     JsonValue::String("<FINGERPRINT>".to_string()),
                 );
@@ -94,7 +99,7 @@ fn normalize_fingerprints(value: &mut JsonValue) {
                 normalize_fingerprints(entry);
             }
         },
-        _ => {},
+        JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::String(_) => {},
     }
 }
 
@@ -102,7 +107,7 @@ fn normalize_permissions(value: &mut JsonValue) {
     match value {
         JsonValue::Object(map) => {
             if map.contains_key("permissions_display") {
-                map.insert(
+                let _previous = map.insert(
                     "permissions_display".to_string(),
                     JsonValue::String("<PERMISSIONS>".to_string()),
                 );
@@ -116,63 +121,75 @@ fn normalize_permissions(value: &mut JsonValue) {
                 normalize_permissions(entry);
             }
         },
-        _ => {},
+        JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::String(_) => {},
     }
 }
 
 #[test]
-fn cli_full_json_snapshot_matches() -> Result<(), Box<dyn std::error::Error>> {
+fn cli_full_json_snapshot_matches() {
     let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
     let fixture_root = fixture_root();
     let output = cmd
         .args([
             "search",
             "--root",
-            fixture_root.to_str().unwrap(),
+            fixture_root.to_str().expect("fixture root is UTF-8"),
             "--format",
             "json",
             "path:src/main.rs",
         ])
-        .output()?;
-    assert!(output.status.success());
-    let mut json: JsonValue = serde_json::from_slice(&output.stdout)?;
+        .output()
+        .expect("run rdump search");
+    assert!(
+        output.status.success(),
+        "rdump search failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let mut json: JsonValue =
+        serde_json::from_slice(&output.stdout).expect("rdump stdout is valid JSON");
     normalize_snapshot(&mut json);
     let mut expected: JsonValue = serde_json::from_str(include_str!(
         "../../../docs/generated/cli-search-full.snapshot.json"
-    ))?;
+    ))
+    .expect("committed snapshot is valid JSON");
     normalize_snapshot(&mut expected);
     assert_eq!(
         json, expected,
         "normalized CLI JSON output diverged from the full snapshot"
     );
-    Ok(())
 }
 
 #[test]
-fn cli_find_json_snapshot_matches() -> Result<(), Box<dyn std::error::Error>> {
+fn cli_find_json_snapshot_matches() {
     let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
     let fixture_root = fixture_root();
     let output = cmd
         .args([
             "search",
             "--root",
-            fixture_root.to_str().unwrap(),
+            fixture_root.to_str().expect("fixture root is UTF-8"),
             "--find",
             "--format",
             "json",
             "path:src/main.rs",
         ])
-        .output()?;
-    assert!(output.status.success());
-    let mut json: JsonValue = serde_json::from_slice(&output.stdout)?;
+        .output()
+        .expect("run rdump search");
+    assert!(
+        output.status.success(),
+        "rdump search failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let mut json: JsonValue =
+        serde_json::from_slice(&output.stdout).expect("rdump stdout is valid JSON");
     normalize_snapshot(&mut json);
     let mut expected: JsonValue = serde_json::from_str(include_str!(
         "../../../docs/generated/cli-search-find.snapshot.json"
-    ))?;
+    ))
+    .expect("committed snapshot is valid JSON");
     normalize_snapshot(&mut expected);
     assert_eq!(
         json, expected,
         "normalized CLI JSON output diverged from the find snapshot"
     );
-    Ok(())
 }

@@ -1,62 +1,125 @@
+//! RQL (rdump Query Language) parsing: grammar entry point, AST, and canonical form.
+//!
+//! RQL strings arrive from CLI arguments, configuration presets, and MCP clients, so
+//! [`parse_query`] treats them as untrusted input (Rust-OE INPUT-1): it enforces
+//! [`MAX_QUERY_BYTES`], [`MAX_QUERY_NESTING`], and [`MAX_QUERY_PREDICATES`] before the
+//! recursive grammar, AST builder, and evaluator can exhaust the stack.
+
 use anyhow::{Result, anyhow};
 pub use pest::Parser;
 use pest::iterators::{Pair, Pairs};
 use pest::pratt_parser::{Assoc, Op, PrattParser};
-use pest_derive::Parser;
+use std::sync::LazyLock;
 
-#[derive(Parser)]
-#[grammar = "rql.pest"]
-pub struct RqlParser;
+pub use grammar::{RqlParser, Rule};
 
-static PRATT_PARSER: std::sync::LazyLock<PrattParser<Rule>> = std::sync::LazyLock::new(|| {
-    use Assoc::*;
-    use Rule::*;
+#[expect(
+    missing_docs,
+    reason = "pest_derive generates an undocumented `Rule::all_rules`; rule variants are documented in rql.pest"
+)]
+mod grammar {
+    use pest_derive::Parser;
 
+    /// Pest parser generated from `rql.pest`; use [`super::parse_query`] for validated parsing.
+    #[derive(Parser, Debug, Clone, Copy)]
+    #[grammar = "rql.pest"]
+    pub struct RqlParser;
+}
+
+/// Maximum accepted query length in bytes (64 KiB).
+///
+/// Longer queries are rejected with an `Invalid query syntax` error before parsing.
+pub const MAX_QUERY_BYTES: usize = 64 * 1024;
+
+/// Maximum parenthesis nesting depth accepted by [`parse_query`].
+///
+/// The grammar, AST builder, and evaluator recurse once per nesting level; without this
+/// bound roughly 1,000 nested `(` abort the process with a stack overflow on an 8 MiB main
+/// thread, and a few hundred suffice on the 2 MiB worker threads used by searches and the
+/// MCP server in debug builds. Parentheses inside quoted values are counted
+/// conservatively, so a value containing many unbalanced `(` can also hit this limit.
+pub const MAX_QUERY_NESTING: usize = 64;
+
+/// Maximum number of `key:value` predicates in one query.
+///
+/// Operator chains build an AST whose depth grows with the predicate count, and the
+/// recursive evaluator walks it on worker threads with small stacks.
+pub const MAX_QUERY_PREDICATES: usize = 1024;
+
+static PRATT_PARSER: LazyLock<PrattParser<Rule>> = LazyLock::new(|| {
     PrattParser::new()
-        .op(Op::infix(OR, Left))
-        .op(Op::infix(AND, Left))
+        .op(Op::infix(Rule::OR, Assoc::Left))
+        .op(Op::infix(Rule::AND, Assoc::Left))
 });
 
+/// The key of a `key:value` predicate, resolved from its textual name or alias.
 #[derive(Debug, PartialEq, Eq, Hash, Clone)]
 pub enum PredicateKey {
+    /// `ext:` — file extension without the leading dot.
     Ext,
+    /// `name:` — file name glob.
     Name,
+    /// `path:` — substring/glob match on the relative path.
     Path,
+    /// `path_exact:` — exact relative path match.
     PathExact,
+    /// `contains:` (aliases `c:`, `content:`) — literal content substring.
     Contains,
+    /// `matches:` (alias `m:`) — content regular expression.
     Matches,
+    /// `size:` — file size comparison such as `>10kb`.
     Size,
+    /// `modified:` — modification time comparison such as `<1d`.
     Modified,
+    /// `in:` — restrict to files under a directory.
     In,
     // --- SEMANTIC PREDICATES ---
-    // Generic
+    /// `def:` — any named definition (class, struct, enum, ...).
     Def,
+    /// `func:` — function or method definition.
     Func,
+    /// `import:` — import/use/include statement.
     Import,
-    // Granular Definitions
+    /// `class:` — class definition.
     Class,
+    /// `struct:` — struct definition.
     Struct,
+    /// `enum:` — enum definition.
     Enum,
+    /// `interface:` — interface definition.
     Interface,
+    /// `trait:` — trait definition.
     Trait,
+    /// `type:` — type alias or type definition.
     Type,
+    /// `impl:` — implementation block.
     Impl,
+    /// `macro:` — macro definition or invocation, per language profile.
     Macro,
+    /// `module:` — module/namespace definition.
     Module,
+    /// `object:` — object/singleton definition (e.g. Scala `object`).
     Object,
+    /// `protocol:` — protocol definition (e.g. Swift).
     Protocol,
-    // Syntactic Content
+    /// `comment:` — text inside comments.
     Comment,
+    /// `str:` — text inside string literals.
     Str,
-    // Usage
+    /// `call:` — function or method call site.
     Call,
     // --- React-specific Predicates ---
+    /// `component:` — React component definition.
     Component,
+    /// `element:` — JSX element name.
     Element,
+    /// `hook:` — React hook call.
     Hook,
+    /// `customhook:` — custom React hook definition.
     CustomHook,
+    /// `prop:` — JSX prop name.
     Prop,
-    // A key for testing or unknown predicates
+    /// Any unrecognized key, kept verbatim so validation can report it.
     Other(String),
 }
 
@@ -98,7 +161,6 @@ impl AsRef<str> for PredicateKey {
         }
     }
 }
-
 impl From<&str> for PredicateKey {
     fn from(s: &str) -> Self {
         match s {
@@ -144,20 +206,32 @@ impl From<&str> for PredicateKey {
     }
 }
 
+/// A parsed RQL expression tree.
 #[derive(Debug, PartialEq, Clone)]
 pub enum AstNode {
+    /// A `key:value` predicate; quoted values are unescaped.
     Predicate(PredicateKey, String),
+    /// A binary `&`/`|` (or `and`/`or`) combination of two sub-expressions.
     LogicalOp(LogicalOperator, Box<AstNode>, Box<AstNode>),
+    /// A negated sub-expression (`!` or `not`).
     Not(Box<AstNode>),
 }
 
-#[derive(Debug, PartialEq, Clone)]
+/// A binary logical operator in an [`AstNode::LogicalOp`].
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum LogicalOperator {
+    /// Both operands must match (`&`, `and`).
     And,
+    /// Either operand may match (`|`, `or`).
     Or,
 }
 
 impl AstNode {
+    /// Render the tree back to a canonical RQL string.
+    ///
+    /// Operators are rendered as `&`/`|`, values are quoted only when required, and
+    /// parentheses are added only where precedence needs them, so parsing the result
+    /// yields an equivalent tree.
     pub fn to_canonical_string(&self) -> String {
         match self {
             AstNode::Predicate(key, value) => {
@@ -170,40 +244,96 @@ impl AstNode {
                 };
                 format!(
                     "{} {symbol} {}",
-                    wrap_if_needed(left, op),
-                    wrap_if_needed(right, op)
+                    wrap_if_needed(left, *op),
+                    wrap_if_needed(right, *op)
                 )
             },
             AstNode::Not(inner) => match &**inner {
                 AstNode::Predicate(_, _) => format!("!{}", inner.to_canonical_string()),
-                _ => format!("!({})", inner.to_canonical_string()),
+                AstNode::LogicalOp(..) | AstNode::Not(_) => {
+                    format!("!({})", inner.to_canonical_string())
+                },
             },
         }
     }
 }
 
+/// Reject queries that exceed the length or nesting bounds before invoking the
+/// recursive grammar.
+fn check_query_bounds(query: &str) -> Result<()> {
+    if query.len() > MAX_QUERY_BYTES {
+        return Err(anyhow!(
+            "Invalid query syntax: query is {} bytes; the maximum is {MAX_QUERY_BYTES} bytes.",
+            query.len()
+        ));
+    }
+    let mut depth: usize = 0;
+    for byte in query.bytes() {
+        match byte {
+            b'(' => {
+                depth = depth.saturating_add(1);
+                if depth > MAX_QUERY_NESTING {
+                    return Err(anyhow!(
+                        "Invalid query syntax: parentheses nest deeper than {MAX_QUERY_NESTING} levels."
+                    ));
+                }
+            },
+            b')' => depth = depth.saturating_sub(1),
+            _ => {},
+        }
+    }
+    Ok(())
+}
+
+/// Parse an RQL query string into an [`AstNode`].
+///
+/// This is the single validated entry point for untrusted query text.
+///
+/// # Errors
+///
+/// Returns an error when the query is empty or whitespace, exceeds [`MAX_QUERY_BYTES`],
+/// nests parentheses deeper than [`MAX_QUERY_NESTING`], contains more than
+/// [`MAX_QUERY_PREDICATES`] predicates, or is syntactically invalid. Every error except
+/// the empty-query case starts with `Invalid query syntax`, which the CLI and MCP
+/// surfaces classify as a query-validation failure.
 pub fn parse_query(query: &str) -> Result<AstNode> {
     if query.trim().is_empty() {
         return Err(anyhow!("Query cannot be empty."));
     }
+    check_query_bounds(query)?;
 
-    match RqlParser::parse(Rule::query, query) {
-        Ok(mut pairs) => {
-            // Unpack query -> expression to get the token stream for the parser.
-            let expression = pairs.next().unwrap().into_inner().next().unwrap();
-            build_ast_from_expression_pairs(expression.into_inner())
-        },
-        Err(e) => Err(anyhow!("Invalid query syntax:\n{e}")),
+    let mut pairs =
+        RqlParser::parse(Rule::query, query).map_err(|e| anyhow!("Invalid query syntax:\n{e}"))?;
+    let predicate_count = pairs
+        .clone()
+        .flatten()
+        .filter(|pair| pair.as_rule() == Rule::predicate)
+        .count();
+    if predicate_count > MAX_QUERY_PREDICATES {
+        return Err(anyhow!(
+            "Invalid query syntax: query has {predicate_count} predicates; the maximum is {MAX_QUERY_PREDICATES}."
+        ));
     }
+    // Unpack query -> expression to get the token stream for the Pratt parser.
+    let expression = pairs
+        .next()
+        .and_then(|query_pair| query_pair.into_inner().next())
+        .ok_or_else(|| anyhow!("Invalid query syntax: missing expression."))?;
+    build_ast_from_expression_pairs(expression.into_inner())
 }
 
+/// Parse a query and render it in canonical form (see [`AstNode::to_canonical_string`]).
+///
+/// # Errors
+///
+/// Returns the same errors as [`parse_query`].
 pub fn normalize_query(query: &str) -> Result<String> {
     Ok(parse_query(query)?.to_canonical_string())
 }
 
 // This function is the heart of the parser, using the Pratt method. It consumes
 // the token stream for a single expression level.
-fn build_ast_from_expression_pairs(pairs: Pairs<Rule>) -> Result<AstNode> {
+fn build_ast_from_expression_pairs(pairs: Pairs<'_, Rule>) -> Result<AstNode> {
     if pairs
         .clone()
         .next()
@@ -216,7 +346,7 @@ fn build_ast_from_expression_pairs(pairs: Pairs<Rule>) -> Result<AstNode> {
 
     if pairs
         .clone()
-        .last()
+        .next_back()
         .is_some_and(|p| matches!(p.as_rule(), Rule::AND | Rule::OR))
     {
         return Err(anyhow!(
@@ -224,47 +354,89 @@ fn build_ast_from_expression_pairs(pairs: Pairs<Rule>) -> Result<AstNode> {
         ));
     }
 
-    // Check for implicit AND operators, which are not supported.
-    // This prevents a panic in the Pratt parser when two terms are adjacent.
-    let mut last_was_term = false;
+    // The token stream must strictly alternate term, operator, term, ... so the Pratt
+    // parser never sees a sequence it cannot reduce (it panics on those). Adjacent
+    // terms are implicit operators, which are not supported; adjacent operators
+    // (e.g. `a:1 & & b:2`, found by the `rql_parse` fuzz target) have no operand.
+    let mut last_was_term: Option<bool> = None;
     for pair in pairs.clone() {
         let current_is_term = matches!(pair.as_rule(), Rule::term);
-        if current_is_term && last_was_term {
-            return Err(anyhow!(
-                "Invalid query syntax: missing logical operator (like '&' or '|') between predicates. Implicit operators are not supported."
-            ));
+        match (last_was_term, current_is_term) {
+            (Some(true), true) => {
+                return Err(anyhow!(
+                    "Invalid query syntax: missing logical operator (like '&' or '|') between predicates. Implicit operators are not supported."
+                ));
+            },
+            (Some(false), false) => {
+                return Err(anyhow!(
+                    "Invalid query syntax: consecutive logical operators without a predicate between them."
+                ));
+            },
+            (None | Some(true), false) | (None | Some(false), true) => {},
         }
-        last_was_term = current_is_term;
+        last_was_term = Some(current_is_term);
     }
 
+    // The Pratt parser panics on token sequences it cannot reduce; the checks above
+    // reject the known cases and this guard turns any remaining one into an error.
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         PRATT_PARSER
-            .map_primary(|primary| build_ast_from_term(primary))
+            .map_primary(build_ast_from_term)
             .map_infix(|lhs, op, rhs| {
-                let op = match op.as_rule() {
-                    Rule::AND => LogicalOperator::And,
-                    Rule::OR => LogicalOperator::Or,
-                    _ => unreachable!(),
-                };
-                Ok(AstNode::LogicalOp(op, Box::new(lhs?), Box::new(rhs?)))
+                let rule = op.as_rule();
+                let operator = infix_operator(rule).ok_or_else(|| {
+                    anyhow!("Invalid query syntax: unexpected operator rule {rule:?}.")
+                })?;
+                Ok(AstNode::LogicalOp(operator, Box::new(lhs?), Box::new(rhs?)))
             })
             .parse(pairs)
     }))
-    .map_err(|_| anyhow!("Invalid query syntax: expression could not be parsed."))?
+    .map_err(|panic_payload| {
+        let detail = panic_payload
+            .downcast_ref::<&str>()
+            .map(|message| (*message).to_string())
+            .or_else(|| panic_payload.downcast_ref::<String>().cloned())
+            .unwrap_or_default();
+        anyhow!("Invalid query syntax: expression could not be parsed. {detail}")
+    })?
+}
+
+/// The logical operator for an infix token rule, if it is one.
+fn infix_operator(rule: Rule) -> Option<LogicalOperator> {
+    match rule {
+        Rule::AND => Some(LogicalOperator::And),
+        Rule::OR => Some(LogicalOperator::Or),
+        Rule::EOI
+        | Rule::query
+        | Rule::expression
+        | Rule::term
+        | Rule::factor
+        | Rule::predicate
+        | Rule::generic_predicate
+        | Rule::identifier
+        | Rule::value
+        | Rule::unquoted_value
+        | Rule::quoted_value
+        | Rule::single_quoted
+        | Rule::double_quoted
+        | Rule::NOT
+        | Rule::WHITESPACE => None,
+    }
 }
 
 // This function handles the "primary" parts of the grammar: predicates,
 // parenthesized expressions, and negation.
-fn build_ast_from_term(pair: Pair<Rule>) -> Result<AstNode> {
-    match pair.as_rule() {
+fn build_ast_from_term(pair: Pair<'_, Rule>) -> Result<AstNode> {
+    let rule = pair.as_rule();
+    match rule {
         Rule::predicate => {
             let mut inner = pair.into_inner();
             if let Some(inner_predicate) = inner.next() {
-                let rule = inner_predicate.as_rule(); // Get the rule before moving
+                let inner_rule = inner_predicate.as_rule(); // Get the rule before moving
                 let mut predicate_parts = inner_predicate.into_inner();
                 let key_pair = predicate_parts
                     .next()
-                    .ok_or_else(|| anyhow!("Missing key in predicate for rule {rule:?}"))?;
+                    .ok_or_else(|| anyhow!("Missing key in predicate for rule {inner_rule:?}"))?;
                 let value_pair = predicate_parts.next().ok_or_else(|| {
                     anyhow!("Missing value in predicate for key '{}'", key_pair.as_str())
                 })?;
@@ -281,26 +453,49 @@ fn build_ast_from_term(pair: Pair<Rule>) -> Result<AstNode> {
         },
         Rule::term => {
             let mut inner = pair.into_inner();
-            let first = inner.next().unwrap();
+            let first = inner
+                .next()
+                .ok_or_else(|| anyhow!("Invalid query syntax: empty term."))?;
             if first.as_rule() == Rule::NOT {
-                let factor = inner.next().unwrap();
+                let factor = inner
+                    .next()
+                    .ok_or_else(|| anyhow!("Invalid query syntax: negation without operand."))?;
                 let ast = build_ast_from_term(factor)?;
                 Ok(AstNode::Not(Box::new(ast)))
             } else {
                 build_ast_from_term(first)
             }
         },
-        Rule::factor => build_ast_from_term(pair.into_inner().next().unwrap()),
-        _ => Err(anyhow!("Unknown primary rule: {:?}", pair.as_rule())),
+        Rule::factor => {
+            let inner = pair
+                .into_inner()
+                .next()
+                .ok_or_else(|| anyhow!("Invalid query syntax: empty group."))?;
+            build_ast_from_term(inner)
+        },
+        Rule::EOI
+        | Rule::query
+        | Rule::generic_predicate
+        | Rule::identifier
+        | Rule::value
+        | Rule::unquoted_value
+        | Rule::quoted_value
+        | Rule::single_quoted
+        | Rule::double_quoted
+        | Rule::AND
+        | Rule::OR
+        | Rule::NOT
+        | Rule::WHITESPACE => Err(anyhow!("Unknown primary rule: {rule:?}")),
     }
 }
 
 fn unescape_value(value: &str) -> String {
-    let quote_char = value.chars().next();
-    if quote_char == Some('"') || quote_char == Some('\'') {
-        let inner = &value[1..value.len() - 1];
-        let mut unescaped = String::with_capacity(inner.len());
-        let mut chars = inner.chars();
+    let mut chars = value.chars();
+    let quote_char = chars.next();
+    if matches!(quote_char, Some('"' | '\'')) {
+        // Drop the closing quote; the grammar guarantees it matches the opening one.
+        let _closing_quote = chars.next_back();
+        let mut unescaped = String::with_capacity(value.len());
         while let Some(c) = chars.next() {
             if c == '\\' {
                 if let Some(next_c) = chars.next() {
@@ -317,24 +512,26 @@ fn unescape_value(value: &str) -> String {
 
 fn quote_if_needed(value: &str) -> String {
     if value.is_empty()
+        || value.starts_with(['"', '\''])
         || value.contains(char::is_whitespace)
         || value.contains('&')
         || value.contains('|')
         || value.contains('(')
         || value.contains(')')
     {
-        format!("\"{}\"", value.replace('"', "\\\""))
+        // Escape backslashes first so `unescape_value` restores the exact value.
+        format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
     } else {
         value.to_string()
     }
 }
 
-fn wrap_if_needed(node: &AstNode, parent: &LogicalOperator) -> String {
+fn wrap_if_needed(node: &AstNode, parent: LogicalOperator) -> String {
     match (parent, node) {
         (LogicalOperator::And, AstNode::LogicalOp(LogicalOperator::Or, _, _)) => {
             format!("({})", node.to_canonical_string())
         },
-        _ => node.to_canonical_string(),
+        (LogicalOperator::And | LogicalOperator::Or, _) => node.to_canonical_string(),
     }
 }
 
@@ -743,5 +940,115 @@ mod tests {
         // Value containing operator characters
         let ast = parse_query("contains:\"a & b | c\"").unwrap();
         assert_eq!(ast, *predicate(PredicateKey::Contains, "a & b | c"));
+    }
+
+    fn nested(depth: usize) -> String {
+        format!("{}ext:rs{}", "(".repeat(depth), ")".repeat(depth))
+    }
+
+    fn chain(predicates: usize) -> String {
+        vec!["ext:rs"; predicates].join(" & ")
+    }
+
+    #[test]
+    fn test_nesting_bound_accepts_limit_and_rejects_next_level() {
+        let accepted = parse_query(&nested(MAX_QUERY_NESTING));
+        assert!(
+            accepted.is_ok(),
+            "depth {MAX_QUERY_NESTING} must parse: {accepted:?}"
+        );
+        let rejected = parse_query(&nested(MAX_QUERY_NESTING + 1))
+            .expect_err("depth beyond the limit must be rejected");
+        assert!(
+            rejected.to_string().starts_with("Invalid query syntax"),
+            "unexpected error: {rejected}"
+        );
+    }
+
+    #[test]
+    fn test_deep_nesting_is_rejected_without_stack_overflow() {
+        // Previously ~1,000 levels (fewer on worker threads) aborted the process with a stack overflow.
+        let rejected = parse_query(&nested(10_000)).expect_err("deep nesting must be rejected");
+        assert!(
+            rejected.to_string().contains("nest deeper"),
+            "unexpected error: {rejected}"
+        );
+    }
+
+    #[test]
+    fn test_predicate_bound_accepts_limit_and_rejects_next() {
+        let accepted = parse_query(&chain(MAX_QUERY_PREDICATES));
+        assert!(
+            accepted.is_ok(),
+            "{MAX_QUERY_PREDICATES} predicates must parse: {accepted:?}"
+        );
+        let rejected = parse_query(&chain(MAX_QUERY_PREDICATES + 1))
+            .expect_err("too many predicates must be rejected");
+        assert!(
+            rejected.to_string().starts_with("Invalid query syntax")
+                && rejected.to_string().contains("predicates"),
+            "unexpected error: {rejected}"
+        );
+    }
+
+    #[test]
+    fn test_length_bound_accepts_limit_and_rejects_next_byte() {
+        let prefix = "contains:";
+        let at_limit = format!("{prefix}{}", "a".repeat(MAX_QUERY_BYTES - prefix.len()));
+        assert_eq!(
+            at_limit.len(),
+            MAX_QUERY_BYTES,
+            "fixture must be exactly at the limit"
+        );
+        let accepted = parse_query(&at_limit);
+        assert!(
+            accepted.is_ok(),
+            "query at the byte limit must parse: {accepted:?}"
+        );
+        let over_limit = format!("{at_limit}a");
+        let rejected = parse_query(&over_limit).expect_err("oversized query must be rejected");
+        assert!(
+            rejected.to_string().starts_with("Invalid query syntax")
+                && rejected.to_string().contains("bytes"),
+            "unexpected error: {rejected}"
+        );
+    }
+
+    #[test]
+    fn normalized_quoted_values_round_trip() {
+        // Regression for a `rql_parse` fuzz finding: an escaped quote at the end of a
+        // quoted value used to consume the closing quote, so normalization did not
+        // round-trip.
+        for query in [
+            r#"name:"a|\"\"""#,
+            r#"path:"C:\\dir\\""#,
+            r#"e:r|""#,
+            r#"name:"'abc""#,
+        ] {
+            let normalized = normalize_query(query).expect("query should parse");
+            let reparsed = normalize_query(&normalized).expect("normalized form should parse");
+            assert_eq!(
+                normalized, reparsed,
+                "normalization must be idempotent for {query:?}"
+            );
+        }
+    }
+
+    /// Regression for a `rql_parse` fuzz finding: consecutive operators used to reach a
+    /// Pratt-parser panic (caught by `catch_unwind`, but printed to stderr and fatal
+    /// under `panic = "abort"`). They must be rejected before Pratt parsing.
+    #[test]
+    fn consecutive_operators_are_rejected_without_panicking() {
+        for query in [
+            "!(ext:md) & &1z:skb",
+            "ext:rs & & ext:md",
+            "ext:rs | & ext:md",
+        ] {
+            let rejected = parse_query(query).expect_err("consecutive operators must fail");
+            assert!(
+                rejected.to_string().starts_with("Invalid query syntax"),
+                "unexpected error for {query:?}: {rejected}"
+            );
+        }
     }
 }

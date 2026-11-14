@@ -1,3 +1,9 @@
+//! Rendering of search results for the CLI and library callers.
+//!
+//! Every renderer writes to a caller-supplied [`std::io::Write`] and returns write
+//! failures instead of printing directly, so callers (the CLI's `main`) can classify
+//! them (Rust-OE CLI-1, CLI-5).
+
 #[path = "formatter/raw.rs"]
 mod raw;
 #[path = "formatter/report.rs"]
@@ -10,7 +16,7 @@ pub use report::{
     print_contract_path_items, print_path_output, print_path_output_with_backend,
     print_report_output,
 };
-pub(crate) use shared::format_mode;
+pub(crate) use shared::{format_mode, report_stderr_note};
 
 #[cfg(test)]
 pub(crate) use shared::get_contextual_line_ranges;
@@ -131,7 +137,7 @@ mod tests {
         }
 
         fn read_bytes(&self, path: &Path) -> Result<Vec<u8>> {
-            let _ = self.relative_key(path)?;
+            let _known_path = self.relative_key(path)?;
             Ok(b"placeholder".to_vec())
         }
     }
