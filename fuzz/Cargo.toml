@@ -1,0 +1,24 @@
+[package]
+name = "rdump-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+description = "cargo-fuzz harnesses for rdump untrusted-input boundaries (Rust-OE FUZZ)"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+rdump = { path = "../crates/rdump", default-features = false }
+
+# Not a member of the main workspace: built only by `cargo fuzz` on nightly.
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "rql_parse"
+path = "fuzz_targets/rql_parse.rs"
+test = false
+doc = false
+bench = false

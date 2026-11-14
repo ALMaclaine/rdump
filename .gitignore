@@ -23,3 +23,11 @@ insane_test_bed/hooks/
 
 # Partial outputs from scripts/regenerate-generated-docs.sh
 *.partial
+
+# cargo-fuzz build output and crash artifacts
+fuzz/target/
+fuzz/artifacts/
+fuzz/coverage/
+fuzz/corpus/*/*
+!fuzz/corpus/*/seed*
+!fuzz/corpus/*/regression-*
