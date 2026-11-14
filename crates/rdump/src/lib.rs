@@ -95,7 +95,6 @@ pub use rdump_contracts as contracts;
 use rdump_contracts::{ErrorMode, ExecutionProfile, SemanticMatchMode, SnippetMode};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -541,8 +540,9 @@ pub struct SearchResultMetadata {
     /// Path identity of the result file.
     pub file: FileIdentity,
     /// 16-hex-digit hash of path identity, result kind, snapshot, and skip reasons.
-    /// Intended for de-duplication within one rdump build; it is not a stable
-    /// cross-version identifier (it uses the standard library's default hasher).
+    /// FNV-1a over a fixed byte encoding, so it is reproducible across rdump builds, Rust
+    /// releases, and platforms for the same inputs; a deliberate encoding change is a
+    /// contract change recorded in the changelog.
     pub fingerprint: String,
     /// Whole-file or ranged match.
     pub result_kind: ResultKind,
@@ -1122,6 +1122,50 @@ impl Iterator for SearchResultIterator {
     }
 }
 
+/// 64-bit FNV-1a over an explicit byte encoding.
+///
+/// Unlike `DefaultHasher` (unspecified, may change between Rust releases) and std `Hash`
+/// impls (native-endian integers), the bytes fed here are fixed, so a fingerprint is
+/// reproducible across rdump builds, Rust releases, and platforms for the same inputs.
+#[derive(Debug, Clone, Copy)]
+struct StableFingerprint(u64);
+
+impl StableFingerprint {
+    const OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+    const PRIME: u64 = 0x0100_0000_01b3;
+
+    const fn new() -> Self {
+        Self(Self::OFFSET_BASIS)
+    }
+
+    fn bytes(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            self.0 = (self.0 ^ u64::from(*byte)).wrapping_mul(Self::PRIME);
+        }
+    }
+
+    /// Length-prefixed field, so adjacent fields cannot alias (`"ab","c"` ≠ `"a","bc"`).
+    fn field(&mut self, bytes: &[u8]) {
+        let len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        self.bytes(&len.to_le_bytes());
+        self.bytes(bytes);
+    }
+
+    fn optional(&mut self, bytes: Option<&[u8]>) {
+        match bytes {
+            Some(bytes) => {
+                self.bytes(&[1]);
+                self.field(bytes);
+            },
+            None => self.bytes(&[0]),
+        }
+    }
+}
+
+/// Opaque change-detection token for a result (see `SearchResultMetadata::fingerprint`).
+///
+/// Encodes paths as lossy UTF-8, enums by their `Debug` names, and integers
+/// little-endian; changing this encoding changes every fingerprint.
 fn result_fingerprint(
     display_path: &Path,
     resolved_path: &Path,
@@ -1129,23 +1173,45 @@ fn result_fingerprint(
     snapshot: Option<&FileSnapshot>,
     semantic_skip_reasons: &[SemanticSkipReason],
 ) -> String {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    display_path.hash(&mut hasher);
-    resolved_path.hash(&mut hasher);
-    result_kind.hash(&mut hasher);
-    if let Some(snapshot) = snapshot {
-        snapshot.len.hash(&mut hasher);
-        snapshot.modified_unix_millis.hash(&mut hasher);
-        snapshot.readonly.hash(&mut hasher);
-        snapshot.permissions_display.hash(&mut hasher);
-        snapshot.stable_token.hash(&mut hasher);
-        snapshot.device_id.hash(&mut hasher);
-        snapshot.inode.hash(&mut hasher);
+    let mut hasher = StableFingerprint::new();
+    hasher.field(display_path.to_string_lossy().as_bytes());
+    hasher.field(resolved_path.to_string_lossy().as_bytes());
+    hasher.field(format!("{result_kind:?}").as_bytes());
+    match snapshot {
+        Some(snapshot) => {
+            hasher.bytes(&[1]);
+            hasher.bytes(&snapshot.len.to_le_bytes());
+            hasher.optional(
+                snapshot
+                    .modified_unix_millis
+                    .map(i64::to_le_bytes)
+                    .as_ref()
+                    .map(<[u8; 8]>::as_slice),
+            );
+            hasher.bytes(&[u8::from(snapshot.readonly)]);
+            hasher.field(snapshot.permissions_display.as_bytes());
+            hasher.optional(snapshot.stable_token.as_deref().map(str::as_bytes));
+            hasher.optional(
+                snapshot
+                    .device_id
+                    .map(u64::to_le_bytes)
+                    .as_ref()
+                    .map(<[u8; 8]>::as_slice),
+            );
+            hasher.optional(
+                snapshot
+                    .inode
+                    .map(u64::to_le_bytes)
+                    .as_ref()
+                    .map(<[u8; 8]>::as_slice),
+            );
+        },
+        None => hasher.bytes(&[0]),
     }
     for reason in semantic_skip_reasons {
-        reason.hash(&mut hasher);
+        hasher.field(format!("{reason:?}").as_bytes());
     }
-    format!("{:016x}", hasher.finish())
+    format!("{:016x}", hasher.0)
 }
 
 impl std::iter::FusedIterator for SearchResultIterator {}
@@ -1993,6 +2059,33 @@ mod tests {
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     use tempfile::tempdir;
+
+    #[test]
+    fn result_fingerprint_is_a_fixed_function_of_its_inputs() {
+        let fingerprint = result_fingerprint(
+            Path::new("src/main.rs"),
+            Path::new("/repo/src/main.rs"),
+            ResultKind::WholeFile,
+            None,
+            &[],
+        );
+        // Golden value: a change here changes every published fingerprint.
+        assert_eq!(
+            fingerprint, "9604f2fb7497c2a7",
+            "fingerprint encoding changed"
+        );
+        assert_ne!(
+            fingerprint,
+            result_fingerprint(
+                Path::new("src/main.r"),
+                Path::new("s/repo/src/main.rs"),
+                ResultKind::WholeFile,
+                None,
+                &[],
+            ),
+            "length-prefixed fields do not alias across boundaries"
+        );
+    }
 
     fn sample_result(path: &str, content: &str, matches: Vec<Match>) -> SearchResult {
         SearchResult {

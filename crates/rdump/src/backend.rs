@@ -402,8 +402,12 @@ impl SearchBackend for RealFsSearchBackend {
         Ok(backend_metadata_from_std(&metadata))
     }
 
+    /// Reads at most [`MAX_FILE_SIZE`](crate::limits::MAX_FILE_SIZE) + 1 bytes, so a file
+    /// that grew after its metadata check is never materialized in full (Rust-OE INPUT-1);
+    /// the content loader treats an over-limit result as too large.
     fn read_bytes(&self, path: &Path) -> Result<Vec<u8>> {
-        std::fs::read(path).with_context(|| format!("Failed to read file {}", path.display()))
+        read_bounded(path, crate::limits::MAX_FILE_SIZE)
+            .with_context(|| format!("Failed to read file {}", path.display()))
     }
 }
 
@@ -738,9 +742,33 @@ fn path_has_hidden_component(path: &Path) -> bool {
     })
 }
 
+/// Largest root ignore file (`.rdumpignore`, `.gitignore`) whose patterns rdump applies
+/// itself. Larger files are treated as absent rather than read unbounded (Rust-OE INPUT-1).
+pub const MAX_IGNORE_FILE_BYTES: u64 = 1024 * 1024;
+
+/// Reads up to `limit + 1` bytes of `path`; callers compare the length with `limit`.
+fn read_bounded(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
+    use std::io::Read as _;
+    let mut bytes = Vec::new();
+    let _read = std::fs::File::open(path)?
+        .take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// Reads a root ignore file as UTF-8 text, or `None` when it is missing, unreadable,
+/// not UTF-8, or larger than [`MAX_IGNORE_FILE_BYTES`].
+fn read_ignore_file(path: &Path) -> Option<String> {
+    let bytes = read_bounded(path, MAX_IGNORE_FILE_BYTES).ok()?;
+    if u64::try_from(bytes.len()).map_or(true, |len| len > MAX_IGNORE_FILE_BYTES) {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
+}
+
 fn load_root_unignore_set(root: &Path) -> Option<GlobSet> {
     let ignore_path = root.join(".rdumpignore");
-    let contents = std::fs::read_to_string(ignore_path).ok()?;
+    let contents = read_ignore_file(&ignore_path)?;
 
     let mut builder = GlobSetBuilder::new();
     let mut added_any = false;
@@ -775,7 +803,7 @@ fn load_root_unignore_set(root: &Path) -> Option<GlobSet> {
 
 fn load_root_ignore_patterns(root: &Path, filename: &'static str) -> RootIgnorePatterns {
     let path = root.join(filename);
-    let Ok(contents) = std::fs::read_to_string(path) else {
+    let Some(contents) = read_ignore_file(&path) else {
         return RootIgnorePatterns {
             source: filename,
             ..RootIgnorePatterns::default()
@@ -868,6 +896,30 @@ impl RootIgnorePatterns {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ignore_files_over_the_limit_are_treated_as_absent() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let limit = usize::try_from(MAX_IGNORE_FILE_BYTES).expect("limit fits usize");
+        let path = dir.path().join(".rdumpignore");
+
+        let mut at_limit = "x".repeat(limit - 1);
+        at_limit.push('\n');
+        std::fs::write(&path, &at_limit).expect("write ignore file");
+        assert_eq!(
+            read_ignore_file(&path).map(|text| text.len()),
+            Some(limit),
+            "an ignore file exactly at the limit is read"
+        );
+
+        at_limit.push('y');
+        std::fs::write(&path, &at_limit).expect("write ignore file");
+        assert_eq!(
+            read_ignore_file(&path),
+            None,
+            "one byte over the limit is ignored"
+        );
+    }
 
     #[test]
     fn default_ignore_set_compiles() {

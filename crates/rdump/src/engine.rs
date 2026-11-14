@@ -79,7 +79,9 @@ impl SearchRawIterator {
         let canonical_root = backend.normalize_root(&options.root)?;
         let query_to_parse = resolve_effective_query(query, options)?;
         let ast = crate::planner::optimize_ast(parser::parse_query(&query_to_parse)?);
-        validate_ast_predicates(&ast, &predicates::create_predicate_registry())?;
+        validate_ast_predicates(&ast, &predicates::create_predicate_registry()).map_err(|err| {
+            crate::request::classify_as(rdump_contracts::ErrorCode::QueryValidation, err)
+        })?;
 
         let walk_started = Instant::now();
         let discovery = backend.discover(&DiscoveryRequest {
@@ -435,10 +437,13 @@ fn budget_error(started: Instant, budget: Option<Duration>) -> Option<anyhow::Er
         return None;
     }
 
-    Some(anyhow!(
-        "Search exceeded configured time budget of {}ms",
-        budget.as_millis()
-    ))
+    Some(anyhow::Error::new(crate::request::ClassifiedError::new(
+        rdump_contracts::ErrorCode::SearchBudgetExceeded,
+        format!(
+            "Search exceeded configured time budget of {}ms",
+            budget.as_millis()
+        ),
+    )))
 }
 
 pub(crate) fn attach_resolution_diagnostics(

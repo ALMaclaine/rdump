@@ -79,8 +79,8 @@ fn main() -> ExitCode {
         Err(err) => {
             // Nowhere else to report a failure to write the error itself.
             drop(writeln!(io::stderr().lock(), "{err:#}"));
-            // Classification keeps its historical input: the outermost message.
-            exit_code_for(rdump::request::classify_error_message(&err.to_string()).code)
+            // CLI-2: explicit classes first, then I/O, then the legacy message heuristic.
+            exit_code_for(rdump::request::classify_error(&err).code)
         },
     }
 }

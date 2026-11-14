@@ -849,6 +849,87 @@ async fn initialized_client() -> anyhow::Result<Client<ChildProcessTransport>> {
     Ok(client)
 }
 
+/// Rust-OE INPUT-5: with `RDUMP_MCP_ALLOWED_ROOTS` set, a search root outside the
+/// allow-list is rejected and one inside it is served.
+#[tokio::test]
+async fn e2e_search_root_outside_allow_list_is_rejected() -> anyhow::Result<()> {
+    let allowed = tempdir()?;
+    let outside = tempdir()?;
+    fs::write(allowed.path().join("a.txt"), "hello")?;
+    fs::write(outside.path().join("b.txt"), "hello")?;
+
+    let mut child =
+        spawn_raw_server_with_env(&[("RDUMP_MCP_ALLOWED_ROOTS", allowed.path().as_os_str())])?;
+    let mut stdin = child.stdin.take().context("missing stdin pipe")?;
+    let stdout = child.stdout.take().context("missing stdout pipe")?;
+    let _stderr = child.stderr.take().context("missing stderr pipe")?;
+    let mut reader = BufReader::new(stdout);
+
+    write_json_line(
+        &mut stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-11-25",
+                "clientInfo": { "name": "rdump-allow-list-test", "version": "1.0.0" },
+                "capabilities": {}
+            }
+        }),
+    )
+    .await?;
+    let _init = read_json_line(&mut reader).await?;
+    write_json_line(
+        &mut stdin,
+        &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+    )
+    .await?;
+
+    for (id, root, expect_error) in [(2, outside.path(), true), (3, allowed.path(), false)] {
+        write_json_line(
+            &mut stdin,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": "tools/call",
+                "params": {
+                    "name": "search",
+                    "arguments": {
+                        "query": "contains:hello",
+                        "root": root.to_string_lossy().to_string(),
+                        "output": "paths"
+                    }
+                }
+            }),
+        )
+        .await?;
+        let response = read_json_line(&mut reader).await?;
+        let text = response.to_string();
+        let rejected = response.get("error").is_some()
+            || response
+                .get("result")
+                .and_then(|result| result.get("isError"))
+                .and_then(JsonValue::as_bool)
+                == Some(true);
+        ensure!(
+            rejected == expect_error,
+            "root {} expected rejected={expect_error}, got: {text}",
+            root.display()
+        );
+        if expect_error {
+            ensure!(
+                text.contains("RDUMP_MCP_ALLOWED_ROOTS"),
+                "rejection should name the allow-list: {text}"
+            );
+        }
+    }
+
+    drop(stdin);
+    let _status = child.wait().await?;
+    Ok(())
+}
+
 fn locate_server_binary() -> anyhow::Result<String> {
     if let Ok(path) = std::env::var("CARGO_BIN_EXE_rdump-mcp") {
         return Ok(path);
@@ -868,8 +949,13 @@ fn locate_server_binary() -> anyhow::Result<String> {
 }
 
 fn spawn_raw_server() -> anyhow::Result<Child> {
+    spawn_raw_server_with_env(&[])
+}
+
+fn spawn_raw_server_with_env(vars: &[(&str, &std::ffi::OsStr)]) -> anyhow::Result<Child> {
     let bin = locate_server_binary()?;
     let child = Command::new(bin)
+        .envs(vars.iter().copied())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

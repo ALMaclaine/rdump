@@ -615,7 +615,7 @@ pub struct SearchResponse {
 /// One result item; the `kind` tag matches the requested [`OutputMode`].
 ///
 /// Common fields: `path` (rendered per `path_display`), `file` (identity),
-/// `fingerprint` (opaque change-detection token for the file), `result_kind`,
+/// `fingerprint` (opaque change-detection token for the file, reproducible across rdump builds and platforms for the same path and metadata), `result_kind`,
 /// and `item_truncated` (whether this item was shortened by limits).
 /// `content_state` describes whether content was loaded or withheld by policy
 /// (absent when not applicable); `semantic_skip_reasons` lists why semantic

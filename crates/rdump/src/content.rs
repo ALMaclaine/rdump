@@ -298,11 +298,31 @@ pub fn load_search_content(path: &Path) -> Result<LoadedContent> {
     load_search_content_with_backend(&RealFsSearchBackend, path, path)
 }
 
+/// The skip result for content larger than [`MAX_FILE_SIZE`].
+fn too_large(display_path: &Path) -> LoadedContent {
+    LoadedContent {
+        content: Arc::<str>::from(""),
+        state: ContentState::Skipped {
+            reason: ContentSkipReason::TooLarge,
+        },
+        diagnostics: vec![SearchDiagnostic::content_skipped(
+            display_path.to_path_buf(),
+            ContentSkipReason::TooLarge,
+            format!(
+                "Skipping {} because it exceeds the max file size of {} bytes",
+                display_path.display(),
+                MAX_FILE_SIZE
+            ),
+        )],
+    }
+}
+
 /// Loads `resolved_path` through `backend` under the content policy (see module docs).
 ///
-/// Policy skips are returned as `Ok` with [`ContentState::Skipped`]. The size check uses
-/// backend metadata taken before the read; [`SearchBackend::read_bytes`] itself is not
-/// byte-bounded, so a file that grows between the two calls is read in full.
+/// Policy skips are returned as `Ok` with [`ContentState::Skipped`]. The size limit is
+/// checked against backend metadata before the read and again against the bytes read, so
+/// a file that grows between the two calls is skipped as too large. The real-filesystem
+/// backend never reads more than the limit plus one byte.
 ///
 /// # Errors
 /// Fails if metadata or bytes cannot be read; messages use `display_path`.
@@ -316,26 +336,15 @@ pub fn load_search_content_with_backend(
         .with_context(|| format!("Failed to read metadata for {}", display_path.display()))?;
 
     if metadata.size_bytes > MAX_FILE_SIZE {
-        return Ok(LoadedContent {
-            content: Arc::<str>::from(""),
-            state: ContentState::Skipped {
-                reason: ContentSkipReason::TooLarge,
-            },
-            diagnostics: vec![SearchDiagnostic::content_skipped(
-                display_path.to_path_buf(),
-                ContentSkipReason::TooLarge,
-                format!(
-                    "Skipping {} because it exceeds the max file size of {} bytes",
-                    display_path.display(),
-                    MAX_FILE_SIZE
-                ),
-            )],
-        });
+        return Ok(too_large(display_path));
     }
 
     let bytes = backend
         .read_bytes(resolved_path)
         .with_context(|| format!("Failed to read file {}", display_path.display()))?;
+    if u64::try_from(bytes.len()).map_or(true, |len| len > MAX_FILE_SIZE) {
+        return Ok(too_large(display_path));
+    }
     let check_len = bytes.len().min(8192);
 
     if is_probably_binary(bytes.get(..check_len).unwrap_or(&bytes)) {
@@ -416,7 +425,80 @@ pub fn load_search_content_with_backend(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::{
+        BackendFileType, BackendMetadata, BackendPathIdentity, DiscoveryReport, DiscoveryRequest,
+        SearchBackend,
+    };
+    use std::path::PathBuf;
     use tempfile::tempdir;
+
+    /// Backend whose metadata reports a small file but whose read returns `len` bytes,
+    /// modelling a file that grew between `stat` and `read_bytes`.
+    #[derive(Debug)]
+    struct GrowingFileBackend {
+        len: usize,
+    }
+
+    impl SearchBackend for GrowingFileBackend {
+        fn normalize_root(&self, root: &Path) -> Result<PathBuf> {
+            Ok(root.to_path_buf())
+        }
+
+        fn discover(&self, _request: &DiscoveryRequest) -> Result<DiscoveryReport> {
+            Err(anyhow::anyhow!("not used"))
+        }
+
+        fn normalize_path(
+            &self,
+            _root: &Path,
+            _display_root: &Path,
+            _path: &Path,
+        ) -> Result<BackendPathIdentity> {
+            Err(anyhow::anyhow!("not used"))
+        }
+
+        fn stat(&self, _path: &Path) -> Result<BackendMetadata> {
+            Ok(BackendMetadata {
+                size_bytes: 1,
+                modified_unix_millis: None,
+                readonly: false,
+                permissions_display: String::new(),
+                file_type: BackendFileType::File,
+                stable_token: None,
+                device_id: None,
+                inode: None,
+            })
+        }
+
+        fn read_bytes(&self, _path: &Path) -> Result<Vec<u8>> {
+            Ok(vec![b'a'; self.len])
+        }
+    }
+
+    #[test]
+    fn content_that_grew_past_the_limit_after_stat_is_skipped() {
+        let limit = usize::try_from(MAX_FILE_SIZE).expect("limit fits usize");
+        let path = Path::new("grown.txt");
+
+        let at_limit =
+            load_search_content_with_backend(&GrowingFileBackend { len: limit }, path, path)
+                .expect("load at limit");
+        assert!(
+            at_limit.state.is_loaded(),
+            "a file exactly at the limit is loaded"
+        );
+
+        let over =
+            load_search_content_with_backend(&GrowingFileBackend { len: limit + 1 }, path, path)
+                .expect("load over limit");
+        assert_eq!(
+            over.state,
+            ContentState::Skipped {
+                reason: ContentSkipReason::TooLarge
+            },
+            "one byte over the limit is skipped as too large"
+        );
+    }
 
     #[test]
     fn loads_utf8_content() {

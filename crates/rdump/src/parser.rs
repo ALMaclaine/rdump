@@ -297,6 +297,13 @@ fn check_query_bounds(query: &str) -> Result<()> {
 /// the empty-query case starts with `Invalid query syntax`, which the CLI and MCP
 /// surfaces classify as a query-validation failure.
 pub fn parse_query(query: &str) -> Result<AstNode> {
+    parse_query_unclassified(query).map_err(|err| {
+        crate::request::classify_as(rdump_contracts::ErrorCode::QueryValidation, err)
+    })
+}
+
+/// [`parse_query`] without the explicit `QueryValidation` classification.
+fn parse_query_unclassified(query: &str) -> Result<AstNode> {
     if query.trim().is_empty() {
         return Err(anyhow!("Query cannot be empty."));
     }

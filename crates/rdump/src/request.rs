@@ -1623,27 +1623,65 @@ pub fn error_envelope(error: ContractError, status: SearchStatus) -> ErrorEnvelo
     }
 }
 
-/// Classifies an error message into a [`ContractError`] code by keyword heuristics:
-/// mentions of "query"/"predicate"/"syntax" → `QueryValidation`, "time budget" →
-/// `SearchBudgetExceeded`, "cancel" → `SearchCancelled`, else `SearchExecution`.
+/// An error that carries its contract [`ErrorCode`] explicitly (Rust-OE CLI-2).
 ///
-/// This is substring matching on the message text, so unrelated text containing those
-/// words (for example a path) can be misclassified.
+/// Producers that know an error's class (query parsing and predicate validation,
+/// execution budgets) return it so that [`classify_error`] does not have to guess from
+/// message text. Its `Display` is the original message, so wrapping does not change
+/// user-visible output.
+#[derive(Debug)]
+pub struct ClassifiedError {
+    code: ErrorCode,
+    message: String,
+}
+
+impl ClassifiedError {
+    /// Creates an error classified as `code` with the user-facing `message`.
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+
+    /// The contract classification of this error.
+    #[must_use]
+    pub const fn code(&self) -> ErrorCode {
+        self.code
+    }
+}
+
+impl std::fmt::Display for ClassifiedError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for ClassifiedError {}
+
+/// Re-wraps `err` as a [`ClassifiedError`] with `code`, keeping its full context chain
+/// (`{err:#}`) as the message. An error that is already classified keeps its class.
 #[must_use]
-pub fn classify_error_message(message: &str) -> ContractError {
-    let lower = message.to_ascii_lowercase();
-    if lower.contains("query") || lower.contains("predicate") || lower.contains("syntax") {
-        return contract_error(
-            ErrorCode::QueryValidation,
+pub fn classify_as(code: ErrorCode, err: anyhow::Error) -> anyhow::Error {
+    if err.chain().any(|cause| cause.is::<ClassifiedError>()) {
+        return err;
+    }
+    anyhow::Error::new(ClassifiedError::new(code, format!("{err:#}")))
+}
+
+/// Builds the contract error (remediation, retryability) for a known `code`.
+#[must_use]
+pub fn contract_error_for_code(code: ErrorCode, message: &str) -> ContractError {
+    match code {
+        ErrorCode::QuerySyntax | ErrorCode::QueryValidation => contract_error(
+            code,
             message.to_string(),
             None,
             false,
             Some("Run `rdump query explain` or `validate_query` to inspect the query.".to_string()),
-        );
-    }
-    if lower.contains("time budget") {
-        return contract_error(
-            ErrorCode::SearchBudgetExceeded,
+        ),
+        ErrorCode::SearchBudgetExceeded => contract_error(
+            code,
             message.to_string(),
             None,
             true,
@@ -1651,28 +1689,111 @@ pub fn classify_error_message(message: &str) -> ContractError {
                 "Increase execution_budget_ms or narrow the query with ext:/preset filters."
                     .to_string(),
             ),
-        );
-    }
-    if lower.contains("cancel") {
-        return contract_error(
-            ErrorCode::SearchCancelled,
+        ),
+        ErrorCode::SearchCancelled => contract_error(
+            code,
             message.to_string(),
             None,
             true,
             Some("Retry the search or increase the host timeout.".to_string()),
-        );
+        ),
+        ErrorCode::InvalidRequest
+        | ErrorCode::Config
+        | ErrorCode::SearchExecution
+        | ErrorCode::AsyncJoin
+        | ErrorCode::UnsupportedLanguage
+        | ErrorCode::Internal => contract_error(
+            code,
+            message.to_string(),
+            None,
+            false,
+            Some("Review diagnostics and try --fail-fast for the first failing file.".to_string()),
+        ),
     }
-    contract_error(
-        ErrorCode::SearchExecution,
-        message.to_string(),
-        None,
-        false,
-        Some("Review diagnostics and try --fail-fast for the first failing file.".to_string()),
-    )
 }
 
-/// [`classify_error_message`] applied to the error's top-level message.
+/// Classifies an error message into a [`ContractError`] code by keyword heuristics:
+/// mentions of "query"/"predicate"/"syntax" → `QueryValidation`, "time budget" →
+/// `SearchBudgetExceeded`, "cancel" → `SearchCancelled`, else `SearchExecution`.
+///
+/// This is substring matching on the message text, so unrelated text containing those
+/// words (for example a path) can be misclassified. Prefer [`classify_error`], which
+/// uses explicit [`ClassifiedError`] classes first.
+#[must_use]
+pub fn classify_error_message(message: &str) -> ContractError {
+    let lower = message.to_ascii_lowercase();
+    let code = if lower.contains("query") || lower.contains("predicate") || lower.contains("syntax")
+    {
+        ErrorCode::QueryValidation
+    } else if lower.contains("time budget") {
+        ErrorCode::SearchBudgetExceeded
+    } else if lower.contains("cancel") {
+        ErrorCode::SearchCancelled
+    } else {
+        ErrorCode::SearchExecution
+    };
+    contract_error_for_code(code, message)
+}
+
+/// Classifies `err` into a [`ContractError`] (Rust-OE CLI-2).
+///
+/// Uses, in order: an explicit [`ClassifiedError`] anywhere in the chain; then any
+/// `std::io::Error` in the chain → `SearchExecution` (operational failure, so a path that
+/// merely contains "query" is not reported as a query problem); otherwise the legacy
+/// [`classify_error_message`] heuristic on the top-level message.
 #[must_use]
 pub fn classify_error(err: &anyhow::Error) -> ContractError {
-    classify_error_message(&err.to_string())
+    let message = err.to_string();
+    if let Some(classified) = err
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<ClassifiedError>())
+    {
+        return contract_error_for_code(classified.code(), &message);
+    }
+    if err.chain().any(|cause| cause.is::<std::io::Error>()) {
+        return contract_error_for_code(ErrorCode::SearchExecution, &message);
+    }
+    classify_error_message(&message)
+}
+
+#[cfg(test)]
+mod classification_tests {
+    use super::*;
+
+    #[test]
+    fn classify_error_prefers_explicit_classes_over_message_text() {
+        let io_error = anyhow::Error::new(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "denied",
+        ))
+        .context("Failed to read file src/query.rs");
+        assert_eq!(
+            classify_error(&io_error).code,
+            ErrorCode::SearchExecution,
+            "an I/O failure on a path containing 'query' is operational, not a query error"
+        );
+
+        let parse_error = crate::parser::parse_query("ext:rs & &").expect_err("invalid query");
+        let wrapped = parse_error.context("Failed to plan search");
+        assert_eq!(
+            classify_error(&wrapped).code,
+            ErrorCode::QueryValidation,
+            "a parser error stays a query error under added context"
+        );
+
+        let budget = anyhow::Error::new(ClassifiedError::new(
+            ErrorCode::SearchBudgetExceeded,
+            "Search exceeded configured time budget of 5ms",
+        ));
+        let contract = classify_error(&budget);
+        assert_eq!(
+            contract.code,
+            ErrorCode::SearchBudgetExceeded,
+            "explicit class wins"
+        );
+        assert!(
+            contract.remediation.retryable,
+            "budget errors are retryable"
+        );
+    }
 }
