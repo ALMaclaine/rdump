@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Engineering baseline (Rust-OE adoption; see docs/rust-oe-decisions.md)
+
+- Edition 2024, resolver 3, MSRV and pinned toolchain Rust 1.98.1; strict workspace lints; `cargo xtask ci`.
+- cargo-deny policy; security updates for anyhow, crossbeam-epoch, and tokio; syntect no longer pulls yaml-rust/quick-xml.
+- RQL parser rejects queries over 64 KiB, nested deeper than 64, or with more than 1,024 predicates (exit 2) instead of overflowing the stack.
+- RQL quoted values: a backslash escapes the next character (`\"`, `\\`); consecutive operators are a syntax error instead of an internal panic.
+- CLI: a closed stdout pipe exits 0 quietly; `--output` publishes through `PATH.partial` + rename.
+- Config files larger than 1 MiB are rejected before parsing.
+- MCP stdio: bounded line reads, at most 64 in-flight requests, bounded progress queue, responses drained on stdin EOF.
+- New cargo-fuzz target `fuzz/rql_parse`.
+
 ### Contract surface
 
 - Added stable search statuses, coordinate semantics, result kinds, file identity metadata, and semantic skip reasons across SDK and MCP payloads.
