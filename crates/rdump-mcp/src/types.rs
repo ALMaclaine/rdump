@@ -16,7 +16,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// Arguments of the `search` tool; mirrors [`SearchRequest`] with every field optional.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 pub struct SearchArgs {
     /// RQL query string. Optional when `presets` supplies the query.
     pub query: Option<String>,

@@ -11,6 +11,7 @@ use turbomcp::prelude::{McpError, McpResult};
 /// # Errors
 /// Returns `invalid_request` when neither a non-blank query nor a preset is given.
 pub fn build_search_request(args: SearchArgs) -> McpResult<SearchRequest> {
+    check_field_bounds(&args)?;
     let query = normalize_query(args.query, args.presets.as_ref())?;
     check_root_allowed(args.root.as_deref())?;
     let error_mode = args
@@ -207,6 +208,62 @@ pub fn format_search_response_text(response: &rdump::contracts::SearchResponse) 
     format_search_text(response)
 }
 
+/// Largest accepted `root` path, in bytes (well above common `PATH_MAX` values).
+pub const MAX_ROOT_BYTES: usize = 16 * 1024;
+/// Most presets one search may name.
+pub const MAX_PRESETS: usize = 64;
+/// Largest accepted preset name, in bytes.
+pub const MAX_PRESET_NAME_BYTES: usize = 256;
+/// Largest accepted `continuation_token` or `language_override`, in bytes.
+pub const MAX_TOKEN_BYTES: usize = 512;
+
+/// Bounds the open-schema string/collection fields of `search` independently of the
+/// 10 MiB message cap (Rust-OE INPUT-6). The query itself is bounded by the RQL parser
+/// (`rdump::parser::MAX_QUERY_BYTES`).
+///
+/// # Errors
+/// Returns `invalid_request` naming the first field over its bound.
+fn check_field_bounds(args: &SearchArgs) -> McpResult<()> {
+    let too_long = |field: &str, limit: usize| {
+        McpError::invalid_request(format!("{field} exceeds the maximum of {limit} bytes"))
+    };
+    if args
+        .root
+        .as_ref()
+        .is_some_and(|root| root.len() > MAX_ROOT_BYTES)
+    {
+        return Err(too_long("root", MAX_ROOT_BYTES));
+    }
+    if let Some(presets) = &args.presets {
+        if presets.len() > MAX_PRESETS {
+            return Err(McpError::invalid_request(format!(
+                "presets names more than the maximum of {MAX_PRESETS} presets"
+            )));
+        }
+        if presets
+            .iter()
+            .any(|name| name.len() > MAX_PRESET_NAME_BYTES)
+        {
+            return Err(too_long("a preset name", MAX_PRESET_NAME_BYTES));
+        }
+    }
+    if args
+        .continuation_token
+        .as_ref()
+        .is_some_and(|token| token.len() > MAX_TOKEN_BYTES)
+    {
+        return Err(too_long("continuation_token", MAX_TOKEN_BYTES));
+    }
+    if args
+        .language_override
+        .as_ref()
+        .is_some_and(|language| language.len() > MAX_TOKEN_BYTES)
+    {
+        return Err(too_long("language_override", MAX_TOKEN_BYTES));
+    }
+    Ok(())
+}
+
 fn normalize_query(query: Option<String>, presets: Option<&Vec<String>>) -> McpResult<String> {
     match query {
         Some(query) if !query.trim().is_empty() => Ok(query),
@@ -224,6 +281,50 @@ fn parse_continuation_offset(token: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_field_bounds_accept_the_limit_and_reject_one_more() {
+        let at_limit = SearchArgs {
+            root: Some("r".repeat(MAX_ROOT_BYTES)),
+            presets: Some(vec!["p".repeat(MAX_PRESET_NAME_BYTES); MAX_PRESETS]),
+            continuation_token: Some("t".repeat(MAX_TOKEN_BYTES)),
+            language_override: Some("l".repeat(MAX_TOKEN_BYTES)),
+            ..SearchArgs::default()
+        };
+        assert!(
+            check_field_bounds(&at_limit).is_ok(),
+            "values at each bound are accepted"
+        );
+
+        let cases = [
+            SearchArgs {
+                root: Some("r".repeat(MAX_ROOT_BYTES + 1)),
+                ..SearchArgs::default()
+            },
+            SearchArgs {
+                presets: Some(vec![String::new(); MAX_PRESETS + 1]),
+                ..SearchArgs::default()
+            },
+            SearchArgs {
+                presets: Some(vec!["p".repeat(MAX_PRESET_NAME_BYTES + 1)]),
+                ..SearchArgs::default()
+            },
+            SearchArgs {
+                continuation_token: Some("t".repeat(MAX_TOKEN_BYTES + 1)),
+                ..SearchArgs::default()
+            },
+            SearchArgs {
+                language_override: Some("l".repeat(MAX_TOKEN_BYTES + 1)),
+                ..SearchArgs::default()
+            },
+        ];
+        for args in &cases {
+            assert!(
+                check_field_bounds(args).is_err(),
+                "one past a bound is rejected: {args:?}"
+            );
+        }
+    }
 
     #[test]
     fn root_allow_list_accepts_descendants_and_rejects_siblings() {
