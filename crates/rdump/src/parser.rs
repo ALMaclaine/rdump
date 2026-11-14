@@ -1058,4 +1058,36 @@ mod tests {
             );
         }
     }
+
+    /// Mutation-pilot findings (TEST-5): pin canonical output and quoting rules, which
+    /// the idempotence test alone cannot distinguish from an empty result.
+    #[test]
+    fn normalize_query_produces_canonical_quoting() {
+        let cases = [
+            ("ext:rs", "ext:rs"),
+            (r#"name:"a b""#, r#"name:"a b""#),
+            (r#"contains:"x&y""#, r#"contains:"x&y""#),
+            (r#"contains:"x|y""#, r#"contains:"x|y""#),
+            (r#"contains:"f(x""#, r#"contains:"f(x""#),
+            (r#"contains:"x)""#, r#"contains:"x)""#),
+            (r#"name:"plain""#, "name:plain"),
+        ];
+        for (query, expected) in cases {
+            assert_eq!(
+                normalize_query(query).expect("query should parse"),
+                expected,
+                "canonical form of {query:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn sequential_groups_at_shallow_depth_are_within_the_nesting_bound() {
+        let groups = vec!["(ext:rs)"; MAX_QUERY_NESTING + 1].join(" | ");
+        assert!(
+            check_query_bounds(&groups).is_ok(),
+            "closing parentheses must reduce depth; {} sibling groups are depth 1",
+            MAX_QUERY_NESTING + 1
+        );
+    }
 }

@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+### Compatibility classification (Rust-OE CI-7)
+
+cargo-semver-checks 0.51.0 against `main`: the only API break is `copy_impl_added` (public
+types now derive `Copy`, required by the workspace `missing_copy_implementations` lint):
+`rdump::{ConfigArgs, ColorChoice, Format}`, `rdump_contracts::{Limits, ErrorCode}`,
+`rdump_mcp::limits::ResolvedLimits`. Together with the behavior changes below, release this
+as **0.2.0** for `rdump`, `rdump-contracts`, and `rdump-mcp` (0.x minor = breaking). The
+crates.io baseline for `rdump-mcp` is still 0.1.0, which reports older removals as well.
+
+### Behavior changes
+
+- Result `fingerprint` values change once: they are now FNV-1a over a fixed encoding and stay
+  reproducible across rdump builds, Rust releases, and platforms.
+- MCP: `null` limits mean the server maximum (`SERVER_MAX_*`), not unbounded; long string
+  fields are rejected; `RDUMP_MCP_ALLOWED_ROOTS` optionally restricts search roots.
+- Errors are classified from explicit types first: an I/O error on a path containing
+  "query" now exits 1, and query errors wrapped in context still exit 2.
+- Files that grow past 10 MiB between metadata and read are skipped as too large; root
+  `.gitignore`/`.rdumpignore` files over 1 MiB are ignored.
+- Release assets: `release.yml` removed; only the `publish` job's archives are produced.
+
 ### Engineering baseline (Rust-OE adoption; see docs/rust-oe-decisions.md)
 
 - Edition 2024, resolver 3, MSRV and pinned toolchain Rust 1.98.1; strict workspace lints; `cargo xtask ci`.

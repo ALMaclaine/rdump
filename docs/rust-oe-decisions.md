@@ -21,8 +21,8 @@ exceptions, and gaps live here.
 | INPUT, FUZZ | yes | RQL queries, config files, searched files, MCP stdio |
 | CLI | yes | `rdump` CLI stdout/`--output`, `scripts/regenerate-generated-docs.sh` |
 | ACTOR, ASYNC | yes | `rdump-mcp` stdio transport, `rdump` `async` feature |
-| DEPS | partly | cargo-deny adopted; cargo-vet deferred (see gaps) |
-| TEST | partly | test baseline adopted; mutation/coverage lanes deferred |
+| DEPS | yes | cargo-deny gate; cargo-vet store with public audit imports (informational lane) |
+| TEST | yes | test baseline; coverage/CRAP baseline and worklist applied; scoped mutation pilot |
 | PERF | partly | existing ignored perf harnesses (`perf_smoke`, `highlight_perf`) only |
 | SAFE, FFI | policy only | rdump is safe-only (`unsafe_code = "forbid"`); no FFI of its own |
 | BUILD | no change | project-local `target/`; no shared cache committed |
@@ -84,7 +84,8 @@ because `unused_crate_dependencies` is forbidden and each test file is its own c
 | `test` | required | `cargo xtask ci` on Linux / 1.98.1: fmt, check, features, clippy, test, doctest, deny, doc, generated-docs drift |
 | `platforms` | required (macOS), informational (Windows) | `cargo test --workspace --all-targets --all-features --locked`. Release binaries ship for both (CI-6); Windows becomes required after a green baseline run |
 | `smoke` | required | release build, `--help` smoke, `cargo publish --dry-run` for `rdump-contracts` |
-| `semver` | informational | cargo-semver-checks 0.51.0 vs latest crates.io releases (CI-7); not piloted locally (local 0.48 cannot read rustdoc JSON v60) |
+| `semver` | informational | cargo-semver-checks 0.51.0 vs latest crates.io releases (CI-7). Piloted locally against `main` (via `--baseline-root`; `--baseline-rev` fails on the `/non/existent/file` test-fixture symlink): only `copy_impl_added` → release as 0.2.0 (see CHANGELOG) |
+| `vet` | informational | `cargo vet --locked --no-minimize-exemptions` (cargo-vet 0.10.2) |
 | `fresh-deps` | informational, weekly | `cargo update` on stable with `CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=allow` (CI-4) |
 | `perf-review` | tags/manual | existing ignored perf harnesses with env budgets |
 | `fuzz-smoke` | manual | 60 s `rql_parse` run on nightly-2026-10-19, crash artifacts kept 7 days |
@@ -150,17 +151,29 @@ themselves in a child process with `Command::env` (`tests/common.rs` `run_in_chi
 **Windows build.** `lib.rs`/`request.rs` imported `PathBuf` only under `cfg(unix)` while using it
 unconditionally; fixed.
 
+## Second pass (gaps closed)
+
+| Former gap | Rule | Resolution |
+| --- | --- | --- |
+| Searched content read unbounded after a metadata check; root ignore files unbounded | INPUT-1 | Real-fs reads stop at `MAX_FILE_SIZE` + 1 and over-limit bytes are skipped as too large; ignore files read through `MAX_IGNORE_FILE_BYTES` (1 MiB), larger treated as absent. Boundary tests in `content.rs`/`backend.rs` |
+| Substring error classification | CLI-2 | `request::ClassifiedError` marks parser, predicate-validation, and budget errors at their source; `classify_error` uses explicit classes, then I/O → `SearchExecution`, then the legacy heuristic. CLI and MCP use it |
+| MCP `null` limits = unbounded output | INPUT-1 | `limits::cap_limits` applies `SERVER_MAX_*` ceilings (8 MiB total bytes, 10,000 results, …); unset keeps defaults |
+| MCP filesystem reach | INPUT-5 | Opt-in `RDUMP_MCP_ALLOWED_ROOTS` (canonical-path prefix check, e2e tested). Default remains the process's own access; documented in SECURITY.md and the threat model |
+| Open MCP schemas with unbounded strings | INPUT-6 | Schemas stay **open** (deliberate: MCP clients add fields across protocol versions); `root`, `presets`, `continuation_token`, `language_override` have independent bounds; `query` is bounded by the parser |
+| Unstable fingerprint | API-8 | FNV-1a over a fixed byte encoding with a golden test (independently recomputed). The in-memory MCP session checksum still uses `DefaultHasher`: it never leaves the process |
+| No coverage/complexity evidence | TEST-2/3 | Baseline 82.7% regions / 83.0% lines; worklist: `run_query` CRAP 1788 → 14 (split per action + contract tests), formatter paths 0% → 70–85%, MCP dispatch → 100%. After: 85.4% regions / 85.8% lines; summed CRAP 5,207 → 2,781. No threshold gate selected |
+| No mutation evidence | TEST-4/5 | Pilot: cargo-mutants 27.1.0 on `parser.rs` with lib tests, isolated copies, one job, 60 s per mutant (~4 min): first run 29 caught / **7 missed** / 6 unviable. Triage: all 7 were missing observable assertions (canonical `normalize_query` output, `quote_if_needed` quoting rules, depth decrement on `)`); contract tests added; re-run **36 caught / 0 missed**. No PR mutation lane yet (budget not measured beyond this file) |
+| cargo-vet not adopted | DEPS | Store in `supply-chain/`; imports: bytecode-alliance, embark-studios, google, isrg, mozilla, zcash. Result: 114 fully audited, 3 partially, **292 exemptions** (inventory generated by `cargo vet init`, then `prune`d — these are *not* audits). Owner reviews them over time; never add exemptions to make CI pass |
+| No security policy | standards §8 | `SECURITY.md` (GitHub private vulnerability reporting, latest 0.1.x/0.2.x supported) |
+| No threat model / owners | standards §10 | `docs/threat-model.md`; `.github/CODEOWNERS` (routing only until a ruleset requires it) |
+
 ## Open gaps and accepted risks
 
 | Gap | Rule | Owner decision needed |
 | --- | --- | --- |
-| MCP clients get the server process's full filesystem read access (any `root`), and may pass `null` limits for unlimited output | INPUT-5/-6, standards §9 | decide confinement/allow-list and maximum output caps |
-| MCP request types are open schemas (no `deny_unknown_fields`); `query`/`root`/`presets` only bounded by the 10 MiB message cap | INPUT-6 | choose closed vs open wire contract per type |
-| Searched file content: size checked from metadata, then read unbounded (TOCTOU if the file grows); `.gitignore`/`.rdumpignore` read unbounded | INPUT-1 | bounded read in `content.rs` |
-| `classify_error_message` classifies by message substring (a path containing "query" can exit 2) | CLI-2 | typed error classification |
-| `SearchResultMetadata.fingerprint` uses `DefaultHasher` (not stable across Rust releases) | API-8 | documented; choose a stable hash if persisted |
-| cargo-vet not adopted | DEPS | audit criteria, imports, exemptions owner |
-| Mutation/coverage/CRAP lanes not adopted (`cargo xtask mutants/coverage/crap` exist) | TEST | name a module scope and budget first |
-| semver lane not piloted locally; Windows lane informational | CI-6/-7 | first CI runs establish baselines |
+| 292 cargo-vet exemptions are unaudited | DEPS | review/replace with audits or imports; decide when `vet` becomes required |
+| Windows test lane informational; macOS/Windows/`/dev/full` tests not run in CI yet | CI-6 | promote after the first green runs |
+| MCP root confinement is opt-in and lexical (canonical prefix), not race-free | INPUT-5 | set `RDUMP_MCP_ALLOWED_ROOTS` in deployments; OS sandboxing if stronger isolation is needed |
 | `rust-oe check` not in GitHub CI (rust-oe-cli is on the private Kellnr registry) | TOOLS | run `cargo xtask guidance` locally before release |
-| Private vulnerability reporting route / SECURITY.md absent | standards §8 | select a route and supported-version policy |
+| Branch protection / required reviews not verifiable from the repo | CI, standards §10 | configure rulesets for `test`, `platforms (macos-latest)`, `smoke`, code owners |
+| Version bump to 0.2.0 not performed | CI-7 | do it in the release commit (scripts/release.sh) |
