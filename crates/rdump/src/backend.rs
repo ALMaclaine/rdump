@@ -590,9 +590,10 @@ impl SearchBackend for RealFsSearchBackend {
     /// A path whose last component is a symlink is not read (Rust-OE INPUT-5): the walk never
     /// yields symlinks and searches read canonical paths, so a symlink here means the tree
     /// changed after discovery, for example a file swapped for a link to a file outside the
-    /// root. The open is re-checked by identity, so a swap between the check and the open is
-    /// rejected too. Symlinked directories above the file are not covered (no descriptor-based
-    /// confinement; see `docs/threat-model.md`).
+    /// root. On Unix the open is re-checked by identity, so a swap between the check and the
+    /// open is rejected too; on Windows only a symlink already in place is (no stable file
+    /// identity in `std`). Symlinked directories above the file are not covered (no
+    /// descriptor-based confinement; see `docs/threat-model.md`).
     fn read_bytes(&self, path: &Path) -> Result<Vec<u8>> {
         Ok(read_bounded(path, crate::limits::MAX_FILE_SIZE)?)
     }

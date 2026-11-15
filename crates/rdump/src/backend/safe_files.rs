@@ -8,6 +8,12 @@
 //! never blocks (`O_NONBLOCK` where the platform defines it), and the opened file must still be
 //! the same regular file. The `ignore` crate's own ignore-file reading is disabled; this module
 //! rebuilds its per-directory rules from files read this way ([`IgnoreTree`]).
+//!
+//! Platform coverage: on Unix the post-open check compares device and inode. On Windows `std`
+//! exposes no stable file identity and `File::open` follows symlinks, so only the pre-open
+//! check applies: a symlink (or any non-regular file) already in place is rejected, but a swap
+//! between that check and the open is not detected. Windows has no FIFOs in the file
+//! namespace, so the non-blocking open is not needed there.
 
 use ignore::Match;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
@@ -36,9 +42,10 @@ pub const MAX_TOTAL_IGNORE_BYTES: u64 = 2 * 1024 * 1024;
 pub const MAX_TOTAL_IGNORE_RULES: usize = 10_000;
 
 /// Flag that makes `open(2)` return immediately on a FIFO without a writer. `std` exposes no
-/// constant and rdump has no `libc` dependency, so the per-platform values are spelled out;
-/// on other Unix targets the post-open checks still reject a non-regular file, but a FIFO
-/// swapped in between the check and the open can block.
+/// constant and rdump has no `libc` dependency, so the per-platform values are spelled out
+/// (each checked against `libc` 0.2.191's `O_NONBLOCK` for that target); on Unix targets not
+/// listed here the post-open checks still reject a non-regular file, but a FIFO swapped in
+/// between the check and the open can block.
 #[cfg(any(
     target_vendor = "apple",
     target_os = "freebsd",
@@ -62,18 +69,36 @@ const O_NONBLOCK: i32 = 0x80;
     any(target_arch = "sparc", target_arch = "sparc64")
 ))]
 const O_NONBLOCK: i32 = 0x4000;
-#[cfg(all(
-    any(target_os = "linux", target_os = "android"),
-    not(any(
-        target_arch = "mips",
-        target_arch = "mips64",
-        target_arch = "mips32r6",
-        target_arch = "mips64r6",
-        target_arch = "sparc",
-        target_arch = "sparc64"
-    ))
+#[cfg(any(
+    target_os = "emscripten",
+    all(
+        any(target_os = "linux", target_os = "android"),
+        not(any(
+            target_arch = "mips",
+            target_arch = "mips64",
+            target_arch = "mips32r6",
+            target_arch = "mips64r6",
+            target_arch = "sparc",
+            target_arch = "sparc64"
+        ))
+    )
 ))]
 const O_NONBLOCK: i32 = 0o4000;
+#[cfg(any(
+    target_os = "illumos",
+    target_os = "solaris",
+    target_os = "haiku",
+    target_os = "nto"
+))]
+const O_NONBLOCK: i32 = 0x80;
+#[cfg(target_os = "aix")]
+const O_NONBLOCK: i32 = 0x4;
+#[cfg(target_os = "hurd")]
+const O_NONBLOCK: i32 = 0x8;
+#[cfg(target_os = "cygwin")]
+const O_NONBLOCK: i32 = 0x4000;
+#[cfg(target_os = "redox")]
+const O_NONBLOCK: i32 = 0x4_0000;
 #[cfg(all(
     unix,
     not(any(
@@ -83,7 +108,16 @@ const O_NONBLOCK: i32 = 0o4000;
         target_os = "openbsd",
         target_os = "dragonfly",
         target_os = "linux",
-        target_os = "android"
+        target_os = "android",
+        target_os = "emscripten",
+        target_os = "illumos",
+        target_os = "solaris",
+        target_os = "haiku",
+        target_os = "nto",
+        target_os = "aix",
+        target_os = "hurd",
+        target_os = "cygwin",
+        target_os = "redox"
     ))
 ))]
 const O_NONBLOCK: i32 = 0;
@@ -111,8 +145,9 @@ pub(crate) enum RegularRead<T> {
 /// Opens `path` only if it is a regular file, without blocking.
 ///
 /// With `follow_symlinks == false` the path itself must be a regular file (a symlink is
-/// [`RegularRead::NotRegular`]). The opened file must be the same file that was checked
-/// (same device and inode on Unix), so a swap between the check and the open is rejected.
+/// [`RegularRead::NotRegular`]). On Unix the opened file must be the same file that was
+/// checked (same device and inode), so a swap between the check and the open is rejected; on
+/// other platforms only the opened file's type is re-checked (see the module docs).
 ///
 /// # Errors
 /// I/O errors other than the path being absent.
@@ -190,6 +225,8 @@ fn same_file(checked: &Metadata, opened: &Metadata) -> bool {
     checked.dev() == opened.dev() && checked.ino() == opened.ino()
 }
 
+/// No stable file identity in `std` outside Unix (`windows_by_handle` is unstable); the
+/// caller still requires the opened file to be a regular file.
 #[cfg(not(unix))]
 fn same_file(_checked: &Metadata, _opened: &Metadata) -> bool {
     true
@@ -498,6 +535,29 @@ mod tests {
         fs::write(&target, b"x").expect("write");
         let link = dir.path().join("link");
         std::os::unix::fs::symlink(&target, &link).expect("symlink");
+        assert!(matches!(
+            read_regular_bounded(&link, false, 10).expect("read"),
+            RegularRead::NotRegular
+        ));
+        assert!(matches!(
+            read_regular_bounded(&link, true, 10).expect("read"),
+            RegularRead::Regular(_)
+        ));
+    }
+
+    /// The pre-open check rejects a symlink on Windows as well (Windows CI lane). Creating a
+    /// symlink needs Developer Mode or an elevated token there, so the test returns early when
+    /// the platform refuses it.
+    #[cfg(windows)]
+    #[test]
+    fn symlinks_are_rejected_unless_followed_on_windows() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = dir.path().join("target");
+        fs::write(&target, b"x").expect("write");
+        let link = dir.path().join("link");
+        if std::os::windows::fs::symlink_file(&target, &link).is_err() {
+            return; // no symlink privilege on this host
+        }
         assert!(matches!(
             read_regular_bounded(&link, false, 10).expect("read"),
             RegularRead::NotRegular

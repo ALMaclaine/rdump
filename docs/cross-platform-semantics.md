@@ -23,6 +23,13 @@ This document records the portability rules that machine consumers should rely o
 - Path-ordering is stable and lexicographic by display path, then resolved path.
 - `resolution=canonical` means the backend supplied its preferred normalized identity path; it does not require a host-filesystem canonical path.
 
+## Reading files from an untrusted tree
+
+- Searched files, config files and ignore files are read only if they are regular files when checked; a symlink as the last path component is not read (except the user's own global config, which may be a symlink), and a FIFO or device is skipped.
+- Unix: the open does not block (`O_NONBLOCK` on Linux, Android, Apple, the BSDs, illumos, Solaris, Haiku, QNX, AIX, Hurd, Cygwin, Redox and Emscripten), and the opened file must have the device and inode that were checked, so a swap between the check and the open is rejected.
+- Windows: `std` has no stable file identity and `File::open` follows symlinks, so a file swapped for a symlink *between* the check and the open is read through the link. A symlink already in place is still rejected.
+- Directory swaps above a file are not confined on any platform.
+
 ## Snapshot identity
 
 - Result snapshots may include `stable_token` when a backend has stronger content/version identity than size and mtime alone.
