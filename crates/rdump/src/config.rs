@@ -368,14 +368,23 @@ fn check_candidate(path: &Path, scope: ConfigScope) -> Result<CandidateCheck> {
 
 /// Whether `metadata` belongs to the current user (Unix); always `true` elsewhere or when
 /// the current user cannot be determined.
-#[cfg(unix)]
 fn owned_by_current_user(metadata: &fs::Metadata) -> bool {
+    #[cfg(unix)]
+    let uid = current_uid();
+    #[cfg(not(unix))]
+    let uid = None;
+    owned_by(metadata, uid)
+}
+
+/// Whether `metadata` is owned by `uid` (`None`: the user is unknown, so nothing is rejected).
+#[cfg(unix)]
+fn owned_by(metadata: &fs::Metadata, uid: Option<u32>) -> bool {
     use std::os::unix::fs::MetadataExt;
-    current_uid().is_none_or(|uid| metadata.uid() == uid)
+    uid.is_none_or(|uid| metadata.uid() == uid)
 }
 
 #[cfg(not(unix))]
-fn owned_by_current_user(_metadata: &fs::Metadata) -> bool {
+fn owned_by(_metadata: &fs::Metadata, _uid: Option<u32>) -> bool {
     true
 }
 
@@ -437,6 +446,31 @@ pub fn load_config_report_for_dir(start_dir: &Path) -> Result<ConfigReport> {
         .diagnostics
         .extend(legacy_global_config_diagnostic(global_path.as_deref()));
     Ok(report)
+}
+
+/// Loads and resolves configuration for `start_dir` with an explicit global file instead of
+/// the user's own (`None`: no global layer), so the result depends only on the arguments.
+///
+/// For callers that must be deterministic (tests, the `preset_expansion` fuzz harness) or
+/// that manage their own global layer.
+///
+/// # Errors
+/// Same as [`load_config_report_for_dir`].
+pub fn load_config_report_for_dir_with_global(
+    start_dir: &Path,
+    global_path: Option<&Path>,
+) -> Result<ConfigReport> {
+    load_config_report_with_global(start_dir, global_path).map_err(classify_config_error)
+}
+
+/// Joins the resolved queries of `names` from `report` as `(q1) & (q2) & ...`, under the
+/// same bounds as [`resolve_named_presets_for_dir`].
+///
+/// # Errors
+/// Fails if a name is not a resolved preset of `report` or the joined query exceeds the
+/// query bounds.
+pub fn join_report_presets(names: &[String], report: &ConfigReport) -> Result<NamedPresetQuery> {
+    join_named_presets(names, &report.resolved_presets)
 }
 
 /// Classify a configuration-loading failure as [`ErrorCode::Config`] at its source.
@@ -663,7 +697,7 @@ fn save_config_to(config: &Config, path: &Path) -> Result<()> {
 /// current user (it is checked before being opened, so a FIFO does not block).
 pub fn load_config_file(path: &Path) -> Result<Config> {
     match check_candidate(path, ConfigScope::Global)? {
-        CandidateCheck::Readable => parse_config_file(path),
+        CandidateCheck::Readable => parse_config_file(path, ConfigScope::Global),
         CandidateCheck::Missing => Err(anyhow!("Config at {} does not exist", path.display())),
         CandidateCheck::Ignored(diagnostic) => Err(anyhow!(diagnostic.message)),
     }
@@ -672,7 +706,7 @@ pub fn load_config_file(path: &Path) -> Result<Config> {
 /// [`load_config_file`]'s checks and bounded read, returning the raw text.
 fn load_config_text(path: &Path) -> Result<String> {
     match check_candidate(path, ConfigScope::Global)? {
-        CandidateCheck::Readable => read_bounded_config(path),
+        CandidateCheck::Readable => read_bounded_config(path, ConfigScope::Global),
         CandidateCheck::Missing => Err(anyhow!("Config at {} does not exist", path.display())),
         CandidateCheck::Ignored(diagnostic) => Err(anyhow!(diagnostic.message)),
     }
@@ -742,7 +776,10 @@ fn load_layers_for_dir(start_dir: &Path, global_path: Option<&Path>) -> Result<L
             CandidateCheck::Missing => {},
             CandidateCheck::Ignored(diagnostic) => diagnostics.push(diagnostic),
             CandidateCheck::Readable => {
-                layers.push((parse_config_file(&path)?, ConfigSource { scope, path }));
+                layers.push((
+                    parse_config_file(&path, scope)?,
+                    ConfigSource { scope, path },
+                ));
             },
         }
     }
@@ -750,8 +787,8 @@ fn load_layers_for_dir(start_dir: &Path, global_path: Option<&Path>) -> Result<L
     Ok((layers, diagnostics))
 }
 
-fn parse_config_file(path: &Path) -> Result<Config> {
-    let text = read_bounded_config(path)?;
+fn parse_config_file(path: &Path, scope: ConfigScope) -> Result<Config> {
+    let text = read_bounded_config(path, scope)?;
     let config: Config =
         toml::from_str(&text).with_context(|| format!("Invalid TOML in {}", path.display()))?;
     Ok(config)
@@ -759,18 +796,30 @@ fn parse_config_file(path: &Path) -> Result<Config> {
 
 /// Reads at most [`MAX_CONFIG_FILE_BYTES`] bytes, rejecting larger files before parsing.
 ///
-/// The opened file is checked to be a regular file before reading (guarding a swap between
-/// [`check_candidate`] and the open; the open itself still follows the path).
-fn read_bounded_config(path: &Path) -> Result<String> {
-    let file =
-        fs::File::open(path).with_context(|| format!("Failed to read config at {path:?}"))?;
-    let is_file = file
-        .metadata()
+/// The open never blocks (a FIFO swapped in after [`check_candidate`] is rejected, not waited
+/// on), and the opened file must be the same regular file that was checked (same device and
+/// inode, so a local file swapped for a symlink is rejected) and still owned by the current
+/// user.
+fn read_bounded_config(path: &Path, scope: ConfigScope) -> Result<String> {
+    use crate::backend::RegularRead;
+    let follow_symlinks = matches!(scope, ConfigScope::Global);
+    let (file, metadata) = match crate::backend::open_regular_file(path, follow_symlinks)
         .with_context(|| format!("Failed to read config at {path:?}"))?
-        .is_file();
-    if !is_file {
+    {
+        RegularRead::Regular(opened) => opened,
+        RegularRead::Missing => {
+            return Err(anyhow!("Config at {} does not exist", path.display()));
+        },
+        RegularRead::NotRegular | RegularRead::TooLarge => {
+            return Err(anyhow!(
+                "Config at {} is not a regular file (or changed while it was opened)",
+                path.display()
+            ));
+        },
+    };
+    if !owned_by_current_user(&metadata) {
         return Err(anyhow!(
-            "Config at {} is not a regular file",
+            "Config at {} is owned by another user",
             path.display()
         ));
     }
@@ -1196,7 +1245,7 @@ mod tests {
             !PathBuf::from(partial).exists(),
             "partial file must be renamed away"
         );
-        let saved = parse_config_file(&path).unwrap();
+        let saved = parse_config_file(&path, ConfigScope::Local).unwrap();
         assert_eq!(
             saved.schema_version, CONFIG_SCHEMA_VERSION,
             "schema version stamped"
@@ -1219,7 +1268,7 @@ mod tests {
         let at_limit = temp.path().join("at_limit.toml");
         fs::write(&at_limit, &accepted).unwrap();
         assert!(
-            parse_config_file(&at_limit).is_ok(),
+            parse_config_file(&at_limit, ConfigScope::Local).is_ok(),
             "file at the limit is accepted"
         );
 
@@ -1227,7 +1276,7 @@ mod tests {
         accepted.push(' ');
         let over_limit = temp.path().join("over_limit.toml");
         fs::write(&over_limit, &accepted).unwrap();
-        let err = parse_config_file(&over_limit).unwrap_err();
+        let err = parse_config_file(&over_limit, ConfigScope::Local).unwrap_err();
         assert!(
             err.to_string().contains("exceeds the maximum size"),
             "oversized config is rejected before parsing: {err:#}"
@@ -1599,5 +1648,97 @@ rust = "ext:rs"
             fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o600
         );
+    }
+
+    /// The owner check compares the file's uid with the current user's, and an unknown
+    /// current user rejects nothing (fifth-pass audit: the check had no test).
+    #[cfg(unix)]
+    #[test]
+    fn owner_check_compares_uids() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("f");
+        fs::write(&path, "x").unwrap();
+        let metadata = fs::metadata(&path).unwrap();
+        assert!(owned_by(&metadata, Some(metadata.uid())));
+        assert!(!owned_by(&metadata, Some(metadata.uid().wrapping_add(1))));
+        assert!(owned_by(&metadata, None));
+    }
+
+    /// `current_uid` (derived without libc) must agree with the owner of a file this process
+    /// just created; otherwise every local config would be ignored as foreign.
+    #[cfg(unix)]
+    #[test]
+    fn current_uid_is_the_owner_of_new_files() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("mine");
+        fs::write(&path, "x").unwrap();
+        assert_eq!(current_uid(), Some(fs::metadata(&path).unwrap().uid()));
+        assert!(owned_by_current_user(&fs::metadata(&path).unwrap()));
+    }
+
+    /// An absent candidate is `Missing`; any other metadata failure is an error, not silently
+    /// treated as absent.
+    #[cfg(unix)]
+    #[test]
+    fn absent_candidates_are_missing_and_other_failures_are_errors() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempdir().unwrap();
+        assert!(matches!(
+            check_candidate(&dir.path().join(LOCAL_CONFIG_FILE_NAME), ConfigScope::Local),
+            Ok(CandidateCheck::Missing)
+        ));
+        // A file below a non-directory fails with ENOTDIR, not NotFound.
+        let file = dir.path().join("plain");
+        fs::write(&file, "x").unwrap();
+        assert!(check_candidate(&file.join(LOCAL_CONFIG_FILE_NAME), ConfigScope::Local).is_err());
+        let locked = dir.path().join("locked");
+        fs::create_dir(&locked).unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        let denied = check_candidate(&locked.join(LOCAL_CONFIG_FILE_NAME), ConfigScope::Local);
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        // Running as root bypasses permissions; the ENOTDIR case above still covers the guard.
+        if current_uid() != Some(0) {
+            assert!(denied.is_err(), "{:?}", denied.map(|_| ()));
+        }
+    }
+
+    /// A FIFO swapped in after the candidate check must be rejected by the read itself
+    /// without blocking (the old check-after-open blocked inside `open`).
+    #[cfg(unix)]
+    #[test]
+    fn reading_a_fifo_config_fails_without_blocking() {
+        let dir = tempdir().unwrap();
+        let fifo = dir.path().join(LOCAL_CONFIG_FILE_NAME);
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _reader = std::thread::spawn(move || {
+            let _sent = tx.send(read_bounded_config(&fifo, ConfigScope::Local).is_err());
+        });
+        let rejected = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("reading a FIFO config blocked");
+        assert!(rejected);
+    }
+
+    /// The read re-checks the no-symlink rule for local files: a symlink swapped in after the
+    /// check is rejected even though it points at a regular file.
+    #[cfg(unix)]
+    #[test]
+    fn reading_a_local_config_rejects_a_symlink() {
+        let dir = tempdir().unwrap();
+        let target = dir.path().join("elsewhere.toml");
+        fs::write(&target, "[presets]\nx = \"ext:rs\"\n").unwrap();
+        let link = dir.path().join(LOCAL_CONFIG_FILE_NAME);
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(read_bounded_config(&link, ConfigScope::Local).is_err());
+        assert!(read_bounded_config(&link, ConfigScope::Global).is_ok());
     }
 }

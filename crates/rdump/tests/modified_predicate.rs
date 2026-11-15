@@ -4,6 +4,12 @@
 //! seconds), so the tests neither sleep nor depend on scheduler latency, local midnight, or
 //! the host timezone.
 
+#[path = "support/isolated.rs"]
+#[allow(
+    dead_code,
+    reason = "each test crate uses a subset of the spawn helpers"
+)]
+mod isolated;
 #[path = "support/linked_deps.rs"]
 mod linked_deps;
 
@@ -57,7 +63,7 @@ fn local_noon(year: i32, month: u32, day: u32) -> SystemTime {
 }
 
 fn search(root: &Path, query: &str) -> assert_cmd::assert::Assert {
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    isolated::rdump()
         .current_dir(root)
         .args(["search", "--format", "paths", query])
         .assert()

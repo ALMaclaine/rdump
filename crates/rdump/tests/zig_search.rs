@@ -1,5 +1,11 @@
 //! CLI integration tests for Zig code-aware predicates.
 
+#[path = "support/isolated.rs"]
+#[allow(
+    dead_code,
+    reason = "each test crate uses a subset of the spawn helpers"
+)]
+mod isolated;
 use predicates::prelude::*;
 mod common;
 use common::{setup_custom_project, setup_fixture};
@@ -11,7 +17,7 @@ use common::{setup_custom_project, setup_fixture};
 #[test]
 fn test_def_predicate_zig() {
     let dir = setup_fixture("zig_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("def:greet")
@@ -23,7 +29,7 @@ fn test_def_predicate_zig() {
 #[test]
 fn test_func_predicate_zig() {
     let dir = setup_fixture("zig_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:add")
@@ -35,7 +41,7 @@ fn test_func_predicate_zig() {
 #[test]
 fn test_import_predicate_zig() {
     let dir = setup_fixture("zig_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("import:@import")
@@ -47,7 +53,7 @@ fn test_import_predicate_zig() {
 #[test]
 fn test_call_predicate_zig() {
     let dir = setup_fixture("zig_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("call:greet")
@@ -63,7 +69,7 @@ fn test_call_predicate_zig() {
 #[test]
 fn test_zig_func_and_call() {
     let dir = setup_fixture("zig_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:greet & call:greet")
@@ -75,7 +81,7 @@ fn test_zig_func_and_call() {
 #[test]
 fn test_zig_or_operations() {
     let dir = setup_fixture("zig_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:add | func:greet")
@@ -115,7 +121,7 @@ const Point = struct {
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("struct:Point & func:distance")
@@ -145,7 +151,7 @@ const Color = enum {
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("enum:Color & func:toRgb")
@@ -182,7 +188,7 @@ fn safeDivide(a: u32, b: u32) !u32 {
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:parseNumber | func:safeDivide")
@@ -212,7 +218,7 @@ pub fn freeList(list: *std.ArrayList(u32)) void {
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:createList & func:freeList")
@@ -243,7 +249,7 @@ fn GenericMax(comptime T: type) type {
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:fibonacci | func:GenericMax")
@@ -270,7 +276,7 @@ fn getOrDefault(optional: ?u32, default: u32) u32 {
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:findIndex & func:getOrDefault")
@@ -286,7 +292,7 @@ fn getOrDefault(optional: ?u32, default: u32) u32 {
 #[test]
 fn test_zig_format_paths() {
     let dir = setup_fixture("zig_project");
-    let output = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let output = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=paths")
@@ -300,7 +306,7 @@ fn test_zig_format_paths() {
 #[test]
 fn test_zig_format_markdown() {
     let dir = setup_fixture("zig_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=markdown")
@@ -317,7 +323,7 @@ fn test_zig_format_markdown() {
 #[test]
 fn test_zig_not_found() {
     let dir = setup_fixture("zig_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:nonexistent & ext:zig")
@@ -329,7 +335,7 @@ fn test_zig_not_found() {
 #[test]
 fn test_zig_ext_filter() {
     let dir = setup_fixture("zig_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:. & ext:zig")

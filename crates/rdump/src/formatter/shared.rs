@@ -86,12 +86,29 @@ pub(crate) fn report_stderr_note(note: std::fmt::Arguments<'_>) {
     drop(writeln!(stderr, "{text}"));
 }
 
-/// Escapes terminal control characters other than newline and tab as `\u{..}`, for
-/// diagnostics that may embed untrusted names but legitimately span lines.
+/// Whether `ch` reorders or breaks displayed text without being a control character: the
+/// Unicode `Bidi_Control` set (an embedded U+202E RIGHT-TO-LEFT OVERRIDE shows `txt.exe` as
+/// `exe.txt`) and the line/paragraph separators U+2028/U+2029.
+pub(crate) const fn is_display_spoofing(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{061c}'
+            | '\u{200e}'
+            | '\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{2028}'
+            | '\u{2029}'
+    )
+}
+
+/// Escapes terminal control characters other than newline and tab, and display-spoofing
+/// characters ([`is_display_spoofing`]), as `\u{..}`, for diagnostics that may embed
+/// untrusted names but legitimately span lines.
 pub(crate) fn escape_terminal_controls(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
-        if ch.is_control() && ch != '\n' && ch != '\t' {
+        if (ch.is_control() && ch != '\n' && ch != '\t') || is_display_spoofing(ch) {
             // Writing to a String cannot fail.
             let _infallible = write!(out, "\\u{{{:x}}}", u32::from(ch));
         } else {
@@ -102,19 +119,31 @@ pub(crate) fn escape_terminal_controls(text: &str) -> String {
 }
 
 /// Replaces terminal control characters in untrusted content with `?` while keeping every
-/// byte offset valid: a one-byte C0 control or DEL becomes `?`, a two-byte C1 control
-/// becomes `??`. Tab, newline, and carriage return are kept.
+/// byte offset valid: each byte of a hostile character becomes `?` (a C0 control or DEL is
+/// one, a C1 control two, a display-spoofing character such as U+202E three). Tab, newline,
+/// and a carriage return that ends a `\r\n` line are kept; a lone carriage return (which
+/// lets a later part of the line overwrite an earlier one) is replaced.
 ///
 /// Used for human output on a terminal, where an embedded `ESC ]0;…` or `ESC [2J` would
 /// otherwise retitle or clear the user's terminal (Rust-OE INPUT-2).
 pub(crate) fn neutralize_terminal_controls(text: &str) -> std::borrow::Cow<'_, str> {
-    let is_hostile = |ch: char| ch.is_control() && !matches!(ch, '\t' | '\n' | '\r');
-    if !text.chars().any(is_hostile) {
+    let is_hostile = |ch: char, next: Option<char>| match ch {
+        '\t' | '\n' => false,
+        '\r' => next != Some('\n'),
+        ch => ch.is_control() || is_display_spoofing(ch),
+    };
+    let hostile_at = |(index, ch): (usize, char)| {
+        let next = text
+            .get(index + ch.len_utf8()..)
+            .and_then(|rest| rest.chars().next());
+        is_hostile(ch, next)
+    };
+    if !text.char_indices().any(hostile_at) {
         return std::borrow::Cow::Borrowed(text);
     }
     let mut out = String::with_capacity(text.len());
-    for ch in text.chars() {
-        if is_hostile(ch) {
+    for (index, ch) in text.char_indices() {
+        if hostile_at((index, ch)) {
             for _ in 0..ch.len_utf8() {
                 out.push('?');
             }
@@ -140,7 +169,7 @@ pub(crate) fn escape_human_text(text: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            ch if ch.is_control() => {
+            ch if ch.is_control() || is_display_spoofing(ch) => {
                 // Writing to a String cannot fail.
                 let _infallible = write!(out, "\\u{{{:x}}}", u32::from(ch));
             },
@@ -380,7 +409,7 @@ fn merge_line_ranges(mut line_ranges: Vec<StdRange<usize>>) -> Vec<StdRange<usiz
 #[cfg(test)]
 mod bounds_tests {
     use super::{
-        ContentStyle, HIGHLIGHT_MAX_CONTENT_BYTES, HIGHLIGHT_MAX_LINE_BYTES,
+        ContentStyle, HIGHLIGHT_MAX_CONTENT_BYTES, HIGHLIGHT_MAX_LINE_BYTES, escape_human_text,
         escape_terminal_controls, get_contextual_line_ranges_from_matches, highlighting_is_bounded,
         neutralize_terminal_controls, print_content_with_style, print_highlighted_content,
         snippet_range_for_match,
@@ -439,6 +468,11 @@ mod bounds_tests {
                 .any(|ch| ch.is_control() && !"\t\r\n".contains(ch))
         );
         assert_eq!(safe, "a?]0;PWNED??[2J??b\tc\r\n");
+        // Display-spoofing characters and a lone carriage return are replaced byte for byte.
+        let spoof = "x\u{202e}txt.exe\u{2028}y\rz";
+        let spoof_safe = neutralize_terminal_controls(spoof);
+        assert_eq!(spoof_safe.len(), spoof.len());
+        assert_eq!(spoof_safe, "x???txt.exe???y?z");
         assert!(matches!(
             neutralize_terminal_controls("plain\n"),
             std::borrow::Cow::Borrowed(_)
@@ -451,6 +485,20 @@ mod bounds_tests {
             escape_terminal_controls("x\u{1b}]0;T\u{7}.txt\n  --> 1:1"),
             "x\\u{1b}]0;T\\u{7}.txt\n  --> 1:1"
         );
+    }
+
+    /// Fifth-pass audit: a file named `c\u{202e}txt.exe` displayed as `cexe.txt`.
+    #[test]
+    fn names_escape_bidi_and_line_separators() {
+        assert_eq!(
+            escape_human_text("c\u{202e}txt.exe\u{2028}\u{2066}"),
+            "c\\u{202e}txt.exe\\u{2028}\\u{2066}"
+        );
+        assert_eq!(
+            escape_terminal_controls("c\u{202e}txt.exe\n"),
+            "c\\u{202e}txt.exe\n"
+        );
+        assert_eq!(escape_human_text("plain é name"), "plain é name");
     }
 
     fn matched(line: usize) -> crate::Match {

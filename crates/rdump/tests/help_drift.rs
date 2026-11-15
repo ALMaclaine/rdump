@@ -1,5 +1,11 @@
 //! Guards `rdump --help` output against drifting from the documented query and config surfaces.
 
+#[path = "support/isolated.rs"]
+#[allow(
+    dead_code,
+    reason = "each test crate uses a subset of the spawn helpers"
+)]
+mod isolated;
 #[path = "support/linked_deps.rs"]
 mod linked_deps;
 
@@ -9,7 +15,7 @@ use std::path::PathBuf;
 
 #[test]
 fn cli_help_mentions_new_query_and_config_surfaces() {
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _assert = cmd
         .arg("--help")
         .assert()
@@ -22,7 +28,7 @@ fn cli_help_mentions_new_query_and_config_surfaces() {
 
 #[test]
 fn search_help_mentions_error_modes_and_budgets() {
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _assert = cmd
         .args(["search", "--help"])
         .assert()

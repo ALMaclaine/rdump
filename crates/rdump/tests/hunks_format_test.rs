@@ -1,5 +1,11 @@
 //! CLI integration test for the `--format hunks` output mode.
 
+#[path = "support/isolated.rs"]
+#[allow(
+    dead_code,
+    reason = "each test crate uses a subset of the spawn helpers"
+)]
+mod isolated;
 #[path = "support/linked_deps.rs"]
 mod linked_deps;
 
@@ -27,7 +33,7 @@ fn setup_hunks_test_dir() -> std::io::Result<(tempfile::TempDir, std::path::Path
 fn test_hunks_format() {
     let (_dir, root) = setup_hunks_test_dir().expect("set up hunks fixture");
 
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _assert = cmd
         .current_dir(&root)
         .arg("search")

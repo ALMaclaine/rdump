@@ -1,5 +1,11 @@
 //! Integration tests for `.rdumpignore` / `.gitignore` handling and their precedence.
 
+#[path = "support/isolated.rs"]
+#[allow(
+    dead_code,
+    reason = "each test crate uses a subset of the spawn helpers"
+)]
+mod isolated;
 #[path = "support/linked_deps.rs"]
 mod linked_deps;
 
@@ -34,7 +40,7 @@ fn test_rdumpignore() {
         .write_all(b"ignored.txt")
         .expect("write fixture file");
 
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _assert = cmd
         .current_dir(root)
         .arg("search")
@@ -58,7 +64,7 @@ fn test_rdumpignore_excludes_matching_pattern() {
         .write_all(b"*.log")
         .expect("write fixture file");
 
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _assert = cmd
         .current_dir(root)
         .arg("search")
@@ -100,7 +106,7 @@ fn test_rdumpignore_unignore_overrides_gitignore() {
         .write_all(b"!main.log")
         .expect("write fixture file");
 
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _assert = cmd
         .current_dir(root)
         .arg("search")
@@ -128,7 +134,7 @@ fn test_rdumpignore_unignore_overrides_default_ignores() {
         .write_all(b"!target/")
         .expect("write fixture file");
 
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _assert = cmd
         .current_dir(root)
         .arg("search")

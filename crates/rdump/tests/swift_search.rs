@@ -1,5 +1,11 @@
 //! CLI integration tests for Swift code-aware predicates.
 
+#[path = "support/isolated.rs"]
+#[allow(
+    dead_code,
+    reason = "each test crate uses a subset of the spawn helpers"
+)]
+mod isolated;
 use predicates::prelude::*;
 mod common;
 use common::{setup_custom_project, setup_fixture};
@@ -11,7 +17,7 @@ use common::{setup_custom_project, setup_fixture};
 #[test]
 fn test_def_predicate_swift() {
     let dir = setup_fixture("swift_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("def:ConsoleGreeter")
@@ -23,7 +29,7 @@ fn test_def_predicate_swift() {
 #[test]
 fn test_func_predicate_swift() {
     let dir = setup_fixture("swift_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:add")
@@ -35,7 +41,7 @@ fn test_func_predicate_swift() {
 #[test]
 fn test_import_predicate_swift() {
     let dir = setup_fixture("swift_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("import:Foundation")
@@ -47,7 +53,7 @@ fn test_import_predicate_swift() {
 #[test]
 fn test_call_predicate_swift() {
     let dir = setup_fixture("swift_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("call:greet")
@@ -59,7 +65,7 @@ fn test_call_predicate_swift() {
 #[test]
 fn test_str_predicate_swift() {
     let dir = setup_fixture("swift_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("str:Hello")
@@ -75,7 +81,7 @@ fn test_str_predicate_swift() {
 #[test]
 fn test_swift_class_greeter() {
     let dir = setup_fixture("swift_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("class:ConsoleGreeter")
@@ -91,7 +97,7 @@ fn test_swift_class_greeter() {
 #[test]
 fn test_swift_class_and_func() {
     let dir = setup_fixture("swift_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("class:ConsoleGreeter & func:greet")
@@ -103,7 +109,7 @@ fn test_swift_class_and_func() {
 #[test]
 fn test_swift_or_operations() {
     let dir = setup_fixture("swift_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:add | func:greet")
@@ -139,7 +145,7 @@ class Circle: Drawable {
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("protocol:Drawable & class:Circle")
@@ -172,7 +178,7 @@ struct Rectangle {
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("def:Point & def:Rectangle")
@@ -204,7 +210,7 @@ enum Direction {
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("def:Direction & ext:swift")
@@ -230,7 +236,7 @@ extension String {
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:reversed & ext:swift")
@@ -262,7 +268,7 @@ class Stack<Element> {
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("class:Stack & func:push")
@@ -290,7 +296,7 @@ let multiply = { (a: Int, b: Int) -> Int in
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:performOperation")
@@ -322,7 +328,7 @@ class Person {
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("class:Person & func:formattedAddress")
@@ -338,7 +344,7 @@ class Person {
 #[test]
 fn test_swift_format_paths() {
     let dir = setup_fixture("swift_project");
-    let output = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let output = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=paths")
@@ -352,7 +358,7 @@ fn test_swift_format_paths() {
 #[test]
 fn test_swift_format_markdown() {
     let dir = setup_fixture("swift_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=markdown")
@@ -369,7 +375,7 @@ fn test_swift_format_markdown() {
 #[test]
 fn test_swift_not_found() {
     let dir = setup_fixture("swift_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("class:NonExistent & ext:swift")
@@ -381,7 +387,7 @@ fn test_swift_not_found() {
 #[test]
 fn test_swift_ext_filter() {
     let dir = setup_fixture("swift_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:. & ext:swift")

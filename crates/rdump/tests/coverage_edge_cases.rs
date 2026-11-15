@@ -1,6 +1,12 @@
 //! Edge-case CLI and library tests: size limits, binary files, unusual inputs, and error paths.
 #![cfg(test)]
 
+#[path = "support/isolated.rs"]
+#[allow(
+    dead_code,
+    reason = "each test crate uses a subset of the spawn helpers"
+)]
+mod isolated;
 use predicates::prelude::*;
 use std::fs;
 use std::io::Write;
@@ -21,7 +27,7 @@ fn test_file_exceeds_max_size() {
     large.push_str(&"/".repeat(limit + 1 - large.len()));
     fs::write(dir.path().join("large.rs"), large).unwrap();
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .args(["search", "--format", "paths", "contains:main"])
         .assert()
@@ -40,7 +46,7 @@ fn test_binary_file_skipped() {
     let mut file = fs::File::create(&file_path).unwrap();
     file.write_all(b"fn main() { \x00 }").unwrap();
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:main")
@@ -62,7 +68,7 @@ fn get_key() -> &'static str {
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:get_key")
@@ -81,7 +87,7 @@ const AWS_SECRET_ACCESS_KEY: &str = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY";
     )]);
 
     // File is found but content is empty due to secret detection
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("ext:rs")
@@ -102,7 +108,7 @@ const TOKEN: &str = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3OD
     )]);
 
     // File is found but content is empty due to JWT detection
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("ext:rs")
@@ -132,7 +138,7 @@ DELIMITER ;
     )]);
 
     // MySQL dialect detection via DELIMITER keyword
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("ext:sql")
@@ -155,7 +161,7 @@ END;
     )]);
 
     // SQLite dialect detection via BEGIN ATOMIC
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("ext:sql")
@@ -179,7 +185,7 @@ $$ LANGUAGE plpgsql;
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:get_users")
@@ -192,7 +198,7 @@ $$ LANGUAGE plpgsql;
 fn test_sql_dialect_flag_postgres() {
     let dir = setup_custom_project(&[("query.sql", "SELECT * FROM users;")]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--dialect=postgres")
@@ -206,7 +212,7 @@ fn test_sql_dialect_flag_postgres() {
 fn test_sql_dialect_flag_mysql() {
     let dir = setup_custom_project(&[("query.sql", "SELECT * FROM users;")]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--dialect=mysql")
@@ -220,7 +226,7 @@ fn test_sql_dialect_flag_mysql() {
 fn test_sql_dialect_flag_sqlite() {
     let dir = setup_custom_project(&[("query.sql", "SELECT * FROM users;")]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--dialect=sqlite")
@@ -238,7 +244,7 @@ fn test_sql_dialect_flag_sqlite() {
 fn test_safe_canonicalize_within_root() {
     let dir = setup_custom_project(&[("test.rs", "fn main() {}")]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:main")
@@ -255,7 +261,7 @@ fn test_safe_canonicalize_within_root() {
 fn test_format_json_output() {
     let dir = setup_custom_project(&[("test.rs", "fn main() {}")]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=json")
@@ -269,7 +275,7 @@ fn test_format_json_output() {
 fn test_format_cat_output() {
     let dir = setup_custom_project(&[("test.rs", "fn main() {}")]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=cat")
@@ -283,7 +289,7 @@ fn test_format_cat_output() {
 fn test_format_find_output() {
     let dir = setup_custom_project(&[("test.rs", "fn main() {}")]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=find")
@@ -297,7 +303,7 @@ fn test_format_find_output() {
 fn test_no_headers_flag() {
     let dir = setup_custom_project(&[("test.rs", "fn main() {}")]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--no-headers")
@@ -311,7 +317,7 @@ fn test_no_headers_flag() {
 fn test_line_numbers_flag() {
     let dir = setup_custom_project(&[("test.rs", "// header\nfn main() {}\n")]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--line-numbers")
@@ -327,7 +333,7 @@ fn test_context_lines_flag() {
     let source = "// far before\n// before\nfn main() {\n    println!(\"hello\");\n}\n// after\n// far after\n";
     let dir = setup_custom_project(&[("test.rs", source)]);
     let hunks = |context: &str| {
-        assert_cmd::cargo::cargo_bin_cmd!("rdump")
+        isolated::rdump()
             .current_dir(dir.path())
             .args([
                 "search",
@@ -369,7 +375,7 @@ fn test_hidden_files_flag() {
     fs::write(&hidden_file, "fn hidden() {}").unwrap();
 
     // Without --hidden flag, should not find
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:hidden")
@@ -378,7 +384,7 @@ fn test_hidden_files_flag() {
         .stdout(predicate::str::is_empty());
 
     // With --hidden flag, should find
-    let _assert2 = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert2 = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--hidden")
@@ -396,7 +402,7 @@ fn test_max_depth_flag() {
     fs::write(deep_dir.join("deep.rs"), "fn deep() {}").unwrap();
 
     // With max-depth=1, should not find deep file
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--max-depth=1")
@@ -406,7 +412,7 @@ fn test_max_depth_flag() {
         .stdout(predicate::str::is_empty());
 
     // With max-depth=4, should find deep file
-    let _assert2 = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert2 = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--max-depth=4")
@@ -421,7 +427,7 @@ fn test_output_to_file() {
     let dir = setup_custom_project(&[("test.rs", "fn main() {}")]);
     let output_file = dir.path().join("output.txt");
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--output")
@@ -439,7 +445,7 @@ fn test_output_to_file() {
 fn test_color_always_flag() {
     let dir = setup_custom_project(&[("test.rs", "fn main() {}")]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--color=always")
@@ -453,7 +459,7 @@ fn test_color_always_flag() {
 fn test_color_never_flag() {
     let dir = setup_custom_project(&[("test.rs", "fn main() {}")]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--color=never")
@@ -481,7 +487,7 @@ fn test_no_ignore_flag() {
     fs::write(dir.path().join("test.rs"), "fn main() {}").unwrap();
 
     // Without --no-ignore, should not find (gitignore respected)
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:main")
@@ -490,7 +496,7 @@ fn test_no_ignore_flag() {
         .stdout(predicate::str::is_empty());
 
     // With --no-ignore, should find
-    let _assert2 = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert2 = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--no-ignore")
@@ -510,7 +516,7 @@ fn test_hunks_and_boolean_true() {
     let dir = setup_custom_project(&[("test.rs", "fn foo() {} fn bar() {}")]);
 
     // func:foo produces hunks, ext:rs produces boolean true
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:foo & ext:rs")
@@ -524,7 +530,7 @@ fn test_boolean_true_and_hunks() {
     // Test combining boolean true with hunks (opposite order)
     let dir = setup_custom_project(&[("test.rs", "fn foo() {} fn bar() {}")]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("ext:rs & func:foo")
@@ -539,7 +545,7 @@ fn test_hunks_or_boolean_false() {
     let dir = setup_custom_project(&[("test.rs", "fn foo() {}")]);
 
     // func:foo produces hunks, ext:go produces false
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:foo | ext:go")
@@ -553,7 +559,7 @@ fn test_boolean_false_or_hunks() {
     // Test combining boolean false with hunks
     let dir = setup_custom_project(&[("test.rs", "fn foo() {}")]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("ext:go | func:foo")
@@ -578,7 +584,7 @@ struct Baz {}
     )]);
 
     // Complex nested query with multiple operators
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("(func:foo | func:bar) & struct:Baz")
@@ -592,7 +598,7 @@ fn test_find_flag_alias() {
     let dir = setup_custom_project(&[("test.rs", "fn foo() {}")]);
 
     // --find is an alias for --format=find
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--find")
@@ -613,7 +619,7 @@ fn test_path_predicate() {
     fs::create_dir_all(&subdir).unwrap();
     fs::write(subdir.join("helper.rs"), "fn help() {}").unwrap();
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("path:src/utils")
@@ -629,7 +635,7 @@ fn test_path_exact_predicate() {
     fs::create_dir_all(&subdir).unwrap();
     fs::write(subdir.join("main.rs"), "fn main() {}").unwrap();
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("path_exact:src/main.rs")
@@ -649,7 +655,7 @@ fn test_in_predicate() {
     fs::write(test_dir.join("test.rs"), "fn test() {}").unwrap();
 
     // Only find files in src directory
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("in:src")
@@ -665,7 +671,7 @@ fn test_in_predicate() {
 
 /// An `rdump` command whose preset config lives in `config_dir` (never the source tree).
 fn rdump_with_config(config_dir: &std::path::Path) -> assert_cmd::Command {
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _isolated = cmd
         .env("RDUMP_TEST_CONFIG_DIR", config_dir)
         .current_dir(config_dir);
@@ -754,7 +760,7 @@ fn test_use_preset() {
 
 #[test]
 fn test_lang_list() {
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .arg("lang")
         .arg("list")
         .assert()
@@ -764,7 +770,7 @@ fn test_lang_list() {
 
 #[test]
 fn test_lang_describe() {
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .arg("lang")
         .arg("describe")
         .arg("rust")
@@ -776,7 +782,7 @@ fn test_lang_describe() {
 #[test]
 fn test_lang_default_action() {
     // Just `rdump lang` lists languages, like `rdump lang list`.
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .arg("lang")
         .assert()
         .success()
@@ -791,7 +797,7 @@ fn test_lang_default_action() {
 fn test_size_less_than() {
     let dir = setup_custom_project(&[("small.rs", "fn x() {}")]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("size:<1kb")
@@ -804,7 +810,7 @@ fn test_size_less_than() {
 fn test_size_greater_than() {
     let dir = setup_custom_project(&[("small.rs", "fn x() {}")]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("size:>1mb")
@@ -817,7 +823,7 @@ fn test_size_greater_than() {
 fn test_modified_recently() {
     let dir = setup_custom_project(&[("recent.rs", "fn recent() {}")]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("modified:>1h")
@@ -840,7 +846,7 @@ fn calculate_diff() {}
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("matches:calculate_\\w+")
@@ -860,7 +866,7 @@ fn test_name_glob_pattern() {
     fs::write(dir.path().join("test_bar.rs"), "fn bar() {}").unwrap();
     fs::write(dir.path().join("main.rs"), "fn main() {}").unwrap();
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("name:test_*.rs")
@@ -882,7 +888,7 @@ fn test_custom_root_directory() {
     fs::create_dir_all(&subdir).unwrap();
     fs::write(subdir.join("app.rs"), "fn app() {}").unwrap();
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .arg("search")
         .arg("--root")
         .arg(&subdir)
@@ -902,7 +908,7 @@ fn test_path_predicate_absolute() {
     let absolute_dir = dir.path().canonicalize().unwrap();
 
     // Use absolute path in the search pattern
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg(format!("path:{}", absolute_dir.join("src").display()))
@@ -917,7 +923,7 @@ fn test_path_predicate_glob_absolute() {
     let absolute_dir = dir.path().canonicalize().unwrap();
 
     // Use absolute glob pattern
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg(format!("path:{}/*.rs", absolute_dir.join("src").display()))
@@ -935,7 +941,7 @@ fn test_code_aware_unsupported_extension() {
     let dir = setup_custom_project(&[("data.xyz", "some random data")]);
 
     // Code aware predicates should return false for unsupported extensions
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:main & ext:xyz")
@@ -949,7 +955,7 @@ fn test_code_aware_empty_query_result() {
     let dir = setup_custom_project(&[("test.rs", "struct Data {}")]);
 
     // func predicate looking for something that doesn't exist
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:nonexistent")
@@ -967,7 +973,7 @@ fn test_sql_generic_dialect() {
     let dir = setup_custom_project(&[("simple.sql", "SELECT * FROM users WHERE active = 1;")]);
 
     // Generic SQL without specific dialect markers
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("ext:sql")
@@ -993,7 +999,7 @@ $$;
     )]);
 
     // Postgres detection via 'language plpgsql'
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("ext:sql")
@@ -1014,7 +1020,7 @@ fn test_not_predicate_with_code_aware() {
     ]);
 
     // NOT with code-aware predicate
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("!func:target & ext:rs")
@@ -1029,7 +1035,7 @@ fn test_boolean_combinations_edge_cases() {
     let dir = setup_custom_project(&[("test.rs", "fn foo() { bar() }")]);
 
     // Complex boolean combination
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("(func:foo & call:bar) | (func:baz)")
@@ -1047,7 +1053,7 @@ fn test_hunks_with_boolean_true() {
     let dir = setup_custom_project(&[("test.rs", "fn foo() {} fn bar() {}")]);
 
     // Hunk-producing predicate AND with boolean true (ext match)
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:foo & ext:rs")
@@ -1061,7 +1067,7 @@ fn test_boolean_false_and_hunks() {
     let dir = setup_custom_project(&[("test.rs", "fn foo() {}")]);
 
     // Boolean false AND hunks should return false
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("ext:py & func:foo")
@@ -1082,7 +1088,7 @@ fn test_in_predicate_with_trailing_slash() {
     fs::write(src_dir.join("lib.rs"), "fn lib() {}").unwrap();
 
     // With trailing slash
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("in:src/")
@@ -1096,7 +1102,7 @@ fn test_in_predicate_dot_notation() {
     let dir = setup_custom_project(&[("test.rs", "fn test() {}")]);
 
     // Current directory with .
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("in:.")
@@ -1129,7 +1135,7 @@ fn test_very_large_query() {
     let dir = setup_custom_project(&[("test.rs", "fn main() {}")]);
 
     // Complex deeply nested query
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("((ext:rs | ext:py) & (func:main | func:init)) | contains:fn")
@@ -1147,7 +1153,7 @@ fn test_func_wildcard() {
     let dir = setup_custom_project(&[("test.rs", "fn any_function() {}")]);
 
     // Wildcard value for func predicate
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:.")
@@ -1161,7 +1167,7 @@ fn test_class_wildcard() {
     let dir = setup_custom_project(&[("test.py", "class AnyClass:\n    pass")]);
 
     // Wildcard for class
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("class:.")

@@ -47,6 +47,55 @@ static DEFAULT_IGNORE_SET: LazyLock<GlobSet> = LazyLock::new(|| {
 
 const MAX_EXCLUSION_DIAGNOSTICS: usize = 25;
 
+mod safe_files;
+pub use safe_files::{MAX_IGNORE_FILE_BYTES, MAX_TOTAL_IGNORE_BYTES, MAX_TOTAL_IGNORE_RULES};
+pub(crate) use safe_files::{RegularRead, open_regular_file, read_regular_bounded};
+
+/// Walk-time filter for the host backend: depth limit, ignore rules, and hidden entries.
+struct EntryFilter {
+    rules: Option<Arc<safe_files::IgnoreTree>>,
+    root: PathBuf,
+    absolute_root: PathBuf,
+    include_hidden: bool,
+    max_depth: usize,
+    /// Entries directly beyond the depth limit (not descended into, so not a file count).
+    depth_skipped: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl EntryFilter {
+    fn keep(&self, entry: &ignore::DirEntry) -> bool {
+        if entry.depth() == 0 {
+            return true;
+        }
+        if entry.depth() > self.max_depth {
+            let _previous = self
+                .depth_skipped
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return false;
+        }
+        let is_dir = entry.file_type().is_some_and(|kind| kind.is_dir());
+        let mut whitelisted = false;
+        if let Some(rules) = &self.rules {
+            let path = entry.path();
+            let absolute = path.strip_prefix(&self.root).map_or_else(
+                |_| path.to_path_buf(),
+                |relative| self.absolute_root.join(relative),
+            );
+            match rules.matched(&absolute, is_dir) {
+                ignore::Match::Ignore(()) => return false,
+                ignore::Match::Whitelist(()) => whitelisted = true,
+                ignore::Match::None => {},
+            }
+        }
+        // As in the `ignore` crate: a dot-name is hidden unless an ignore rule re-included it.
+        let hidden = entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.starts_with('.'));
+        self.include_hidden || whitelisted || !hidden
+    }
+}
+
 /// Backend-neutral file kind used in search metadata and snapshots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -379,43 +428,51 @@ impl SearchBackend for RealFsSearchBackend {
         let mut files = Vec::new();
         let mut seen = std::collections::BTreeSet::new();
         let mut diagnostics = Vec::new();
-        let mut walker_builder = WalkBuilder::new(&request.root);
+        let mut unreadable_entries = 0usize;
         let root_unignores = if request.no_ignore {
             None
         } else {
             load_root_unignore_set(&request.root)
         };
 
+        // The `ignore` crate's own ignore-file reading opens files that the searched tree
+        // controls (a FIFO blocks the open; a huge file is read whole), so it is disabled and
+        // the same rules are rebuilt from files read through `safe_files` (Rust-OE INPUT-1).
+        let ignore_rules = (!request.no_ignore).then(|| {
+            let global_ignore = dirs::config_dir().map(|p| p.join("rdump/ignore"));
+            Arc::new(safe_files::IgnoreTree::new(global_ignore.as_deref()))
+        });
+        let depth_skipped = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let effective_max_depth = request.max_depth.unwrap_or(DEFAULT_MAX_DEPTH);
+        let mut walker_builder = WalkBuilder::new(&request.root);
         let _walker = walker_builder
-            .hidden(!request.hidden)
-            .max_depth(Some(effective_max_depth))
+            .standard_filters(false)
+            .parents(false)
+            .hidden(false)
+            .ignore(false)
+            .git_ignore(false)
+            .git_global(false)
+            .git_exclude(false)
+            .require_git(false)
+            .max_depth(None)
             .follow_links(false);
-
-        if request.no_ignore {
-            let _walker_no_ignore = walker_builder
-                .ignore(false)
-                .git_ignore(false)
-                .git_global(false)
-                .git_exclude(false);
-        } else {
-            if let Some(global_ignore_path) = dirs::config_dir().map(|p| p.join("rdump/ignore"))
-                && global_ignore_path.exists()
-                && let Some(err) = walker_builder.add_ignore(global_ignore_path)
-            {
-                diagnostics.push(SearchDiagnostic::walk_warning(
-                    None,
-                    format!("Could not add global ignore file: {err}"),
-                ));
-            }
-            let _walker_custom = walker_builder.add_custom_ignore_filename(".rdumpignore");
-        }
+        let filter = EntryFilter {
+            rules: ignore_rules.clone(),
+            absolute_root: std::path::absolute(&request.root)
+                .unwrap_or_else(|_| request.root.clone()),
+            root: request.root.clone(),
+            include_hidden: request.hidden,
+            max_depth: effective_max_depth,
+            depth_skipped: Arc::clone(&depth_skipped),
+        };
+        let _walker_filter = walker_builder.filter_entry(move |entry| filter.keep(entry));
 
         for result in walker_builder.build() {
             interrupt.check()?;
             let entry = match result {
                 Ok(entry) => entry,
                 Err(err) => {
+                    unreadable_entries += 1;
                     diagnostics.push(SearchDiagnostic::walk_warning(
                         None,
                         format!("Could not access entry: {err}"),
@@ -452,6 +509,13 @@ impl SearchBackend for RealFsSearchBackend {
         }
 
         let mut report = analyze_discovery_impl(request, interrupt)?;
+        // Counted by the search walk itself, which prunes ignored and hidden directories, so
+        // an unreadable directory inside an ignored tree is not reported as a gap.
+        report.unreadable_entries = unreadable_entries;
+        report.max_depth_skipped = depth_skipped.load(std::sync::atomic::Ordering::Relaxed);
+        if let Some(rules) = &ignore_rules {
+            report.diagnostics.extend(rules.take_diagnostics());
+        }
         report.diagnostics.extend(diagnostics);
         report.candidates = files;
         report.candidates.sort_by(|left, right| {
@@ -858,28 +922,31 @@ fn path_has_hidden_component(path: &Path) -> bool {
     })
 }
 
-/// Largest root ignore file (`.rdumpignore`, `.gitignore`) whose patterns rdump applies
-/// itself. Larger files are treated as absent rather than read unbounded (Rust-OE INPUT-1).
-pub const MAX_IGNORE_FILE_BYTES: u64 = 1024 * 1024;
-
-/// Reads up to `limit + 1` bytes of `path`; callers compare the length with `limit`.
+/// Reads up to `limit + 1` bytes of the regular file at `path` without blocking on a FIFO
+/// or device (see `safe_files`); callers compare the length with `limit`.
 fn read_bounded(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
     use std::io::Read as _;
-    let mut bytes = Vec::new();
-    let _read = std::fs::File::open(path)?
-        .take(limit.saturating_add(1))
-        .read_to_end(&mut bytes)?;
-    Ok(bytes)
+    match open_regular_file(path, true)? {
+        RegularRead::Regular((file, _metadata)) => {
+            let mut bytes = Vec::new();
+            let _read = file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
+            Ok(bytes)
+        },
+        RegularRead::Missing => Err(std::io::Error::from(std::io::ErrorKind::NotFound)),
+        RegularRead::NotRegular | RegularRead::TooLarge => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "not a regular file",
+        )),
+    }
 }
 
-/// Reads a root ignore file as UTF-8 text, or `None` when it is missing, unreadable,
-/// not UTF-8, or larger than [`MAX_IGNORE_FILE_BYTES`].
+/// Reads a root ignore file as UTF-8 text, or `None` when it is missing, not a regular file
+/// (a FIFO never blocks), unreadable, not UTF-8, or larger than [`MAX_IGNORE_FILE_BYTES`].
 fn read_ignore_file(path: &Path) -> Option<String> {
-    let bytes = read_bounded(path, MAX_IGNORE_FILE_BYTES).ok()?;
-    if u64::try_from(bytes.len()).map_or(true, |len| len > MAX_IGNORE_FILE_BYTES) {
-        return None;
+    match read_regular_bounded(path, false, MAX_IGNORE_FILE_BYTES).ok()? {
+        RegularRead::Regular(bytes) => String::from_utf8(bytes).ok(),
+        RegularRead::Missing | RegularRead::NotRegular | RegularRead::TooLarge => None,
     }
-    String::from_utf8(bytes).ok()
 }
 
 fn load_root_unignore_set(root: &Path) -> Option<GlobSet> {

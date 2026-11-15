@@ -6,13 +6,18 @@
 //!   `rdump search … | head`). A broken pipe is an expected downstream close, so the
 //!   process exits quietly with no stderr output.
 //!   Results are not complete just because the exit status is 0: a search whose files were
-//!   skipped after per-file errors (the default `skip_errors` mode) also exits 0, but every
-//!   non-JSON format then writes a one-line summary to stderr (JSON carries `status`).
+//!   skipped after per-file errors (the default `skip_errors` mode), or whose walk could not
+//!   read a directory or stopped at the default depth limit, also exits 0, but every
+//!   non-JSON format then writes a one-line `rdump: warning: results are incomplete …`
+//!   summary to stderr (JSON carries `status` and the stats).
 //! - `2`: invalid input (query syntax/validation, an invalid request, an undefined preset,
-//!   or an unknown `--language-override`).
-//! - `3`: the execution budget (`--execution-budget-ms`, a profile, or
-//!   `RDUMP_MAX_SEARCH_MILLIS`) ran out. Path and JSON output contain the results found
-//!   before the budget ran out; content formats print none. stderr says so.
+//!   an unknown `--language-override`, an `--output` that is neither a regular file nor a
+//!   character device, or a malformed `RDUMP_MAX_SEARCH_MILLIS` / `RDUMP_LOG_DIAGNOSTICS`).
+//! - `3`: a budget made the results incomplete: the execution budget
+//!   (`--execution-budget-ms`, a profile, or `RDUMP_MAX_SEARCH_MILLIS`) ran out, or the
+//!   semantic budget (`--semantic-budget-ms`, a profile) stopped code-aware evaluation of at
+//!   least one file. Path and JSON output contain the results found; content formats print
+//!   none after an execution-budget cut. stderr says so.
 //! - `1`: any other failure, including other stdout/output write failures such as
 //!   `ENOSPC`. The full context chain is reported on stderr.
 //!
@@ -101,11 +106,25 @@ fn main() -> ExitCode {
     }
 }
 
-/// Escapes terminal control characters other than newline and tab as `\u{..}`.
+/// Escapes terminal control characters other than newline and tab, and the Unicode
+/// `Bidi_Control` and line/paragraph separator characters (which reorder displayed names),
+/// as `\u{..}`.
 fn escape_terminal_controls(text: &str) -> String {
+    let spoofing = |ch: char| {
+        matches!(
+            ch,
+            '\u{061c}'
+                | '\u{200e}'
+                | '\u{200f}'
+                | '\u{202a}'..='\u{202e}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{2028}'
+                | '\u{2029}'
+        )
+    };
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
-        if ch.is_control() && ch != '\n' && ch != '\t' {
+        if (ch.is_control() && ch != '\n' && ch != '\t') || spoofing(ch) {
             out.extend(format!("\\u{{{:x}}}", u32::from(ch)).chars());
         } else {
             out.push(ch);

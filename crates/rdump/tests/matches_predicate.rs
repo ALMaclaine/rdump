@@ -1,5 +1,11 @@
 //! CLI integration tests for the regex `matches:` predicate.
 
+#[path = "support/isolated.rs"]
+#[allow(
+    dead_code,
+    reason = "each test crate uses a subset of the spawn helpers"
+)]
+mod isolated;
 #[path = "support/linked_deps.rs"]
 mod linked_deps;
 
@@ -25,7 +31,7 @@ fn setup_test_dir() -> std::io::Result<(tempfile::TempDir, std::path::PathBuf)> 
 #[test]
 fn test_matches_with_special_characters() {
     let (_dir, root) = setup_test_dir().expect("set up test fixture");
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _assert = cmd
         .current_dir(&root)
         .arg("search")
@@ -38,7 +44,7 @@ fn test_matches_with_special_characters() {
 #[test]
 fn test_matches_multiple_lines() {
     let (_dir, root) = setup_test_dir().expect("set up test fixture");
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _assert = cmd
         .current_dir(&root)
         .arg("search")
@@ -51,7 +57,7 @@ fn test_matches_multiple_lines() {
 #[test]
 fn test_matches_no_match() {
     let (_dir, root) = setup_test_dir().expect("set up test fixture");
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _assert = cmd
         .current_dir(&root)
         .arg("search")
@@ -64,7 +70,7 @@ fn test_matches_no_match() {
 #[test]
 fn test_matches_case_insensitive() {
     let (_dir, root) = setup_test_dir().expect("set up test fixture");
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _assert = cmd
         .current_dir(&root)
         .arg("search")
@@ -80,7 +86,7 @@ fn test_matches_case_insensitive() {
 #[test]
 fn test_matches_unicode() {
     let (_dir, root) = setup_test_dir().expect("set up test fixture");
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _assert = cmd
         .current_dir(&root)
         .arg("search")
@@ -93,7 +99,7 @@ fn test_matches_unicode() {
 #[test]
 fn test_invalid_regex() {
     let (_dir, root) = setup_test_dir().expect("set up test fixture");
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _assert = cmd
         .current_dir(&root)
         .arg("search")

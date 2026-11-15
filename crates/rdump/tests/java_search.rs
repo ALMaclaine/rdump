@@ -1,5 +1,11 @@
 //! CLI integration tests for Java code-aware predicates.
 
+#[path = "support/isolated.rs"]
+#[allow(
+    dead_code,
+    reason = "each test crate uses a subset of the spawn helpers"
+)]
+mod isolated;
 use predicates::prelude::*;
 mod common;
 use common::{setup_custom_project, setup_test_project};
@@ -11,7 +17,7 @@ use common::{setup_custom_project, setup_test_project};
 #[test]
 fn test_class_predicate_java() {
     let dir = setup_test_project();
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("class:Application & ext:java")
@@ -24,7 +30,7 @@ fn test_class_predicate_java() {
 #[test]
 fn test_func_and_call_predicates_java() {
     let dir = setup_test_project();
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:main & call:println")
@@ -36,7 +42,7 @@ fn test_func_and_call_predicates_java() {
 #[test]
 fn test_import_and_comment_predicates_java() {
     let dir = setup_test_project();
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("import:ArrayList & comment:HACK")
@@ -48,7 +54,7 @@ fn test_import_and_comment_predicates_java() {
 #[test]
 fn test_str_predicate_java() {
     let dir = setup_test_project();
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("str:\"Hello from Java!\"")
@@ -60,7 +66,7 @@ fn test_str_predicate_java() {
 #[test]
 fn test_class_not_found_java() {
     let dir = setup_test_project();
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("class:NonExistent & ext:java")
@@ -76,7 +82,7 @@ fn test_class_not_found_java() {
 #[test]
 fn test_java_func_main() {
     let dir = setup_test_project();
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:main & ext:java")
@@ -88,7 +94,7 @@ fn test_java_func_main() {
 #[test]
 fn test_java_func_regex() {
     let dir = setup_test_project();
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:.*main.* & ext:java")
@@ -103,7 +109,7 @@ fn test_java_func_regex() {
 #[test]
 fn test_java_class_wildcard() {
     let dir = setup_test_project();
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("class:. & ext:java")
@@ -115,7 +121,7 @@ fn test_java_class_wildcard() {
 #[test]
 fn test_java_class_application_name() {
     let dir = setup_test_project();
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("class:Application & ext:java")
@@ -131,7 +137,7 @@ fn test_java_class_application_name() {
 #[test]
 fn test_java_import_arraylist() {
     let dir = setup_test_project();
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("import:ArrayList & ext:java")
@@ -143,7 +149,7 @@ fn test_java_import_arraylist() {
 #[test]
 fn test_java_import_not_found() {
     let dir = setup_test_project();
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("import:NonExistent & ext:java")
@@ -159,7 +165,7 @@ fn test_java_import_not_found() {
 #[test]
 fn test_java_call_println() {
     let dir = setup_test_project();
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("call:println & ext:java")
@@ -175,7 +181,7 @@ fn test_java_call_println() {
 #[test]
 fn test_java_comment_hack() {
     let dir = setup_test_project();
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("comment:HACK & ext:java")
@@ -187,7 +193,7 @@ fn test_java_comment_hack() {
 #[test]
 fn test_java_comment_main() {
     let dir = setup_test_project();
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("comment:Main & ext:java")
@@ -203,7 +209,7 @@ fn test_java_comment_main() {
 #[test]
 fn test_java_str_hello() {
     let dir = setup_test_project();
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("str:Hello & ext:java")
@@ -219,7 +225,7 @@ fn test_java_str_hello() {
 #[test]
 fn test_java_class_and_func() {
     let dir = setup_test_project();
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("class:Application & func:main")
@@ -231,7 +237,7 @@ fn test_java_class_and_func() {
 #[test]
 fn test_java_import_and_call() {
     let dir = setup_test_project();
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("import:ArrayList & call:println")
@@ -243,7 +249,7 @@ fn test_java_import_and_call() {
 #[test]
 fn test_java_multiple_and() {
     let dir = setup_test_project();
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("class:Application & func:main & import:ArrayList")
@@ -255,7 +261,7 @@ fn test_java_multiple_and() {
 #[test]
 fn test_java_or_operations() {
     let dir = setup_test_project();
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:main | class:Application")
@@ -271,7 +277,7 @@ fn test_java_or_operations() {
 #[test]
 fn test_java_class_not_comment() {
     let dir = setup_test_project();
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("class:Application & !comment:TODO")
@@ -287,7 +293,7 @@ fn test_java_class_not_comment() {
 #[test]
 fn test_java_format_paths() {
     let dir = setup_test_project();
-    let output = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let output = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=paths")
@@ -302,7 +308,7 @@ fn test_java_format_paths() {
 #[test]
 fn test_java_format_markdown() {
     let dir = setup_test_project();
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=markdown")
@@ -315,7 +321,7 @@ fn test_java_format_markdown() {
 #[test]
 fn test_java_format_hunks() {
     let dir = setup_test_project();
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=hunks")
@@ -332,7 +338,7 @@ fn test_java_format_hunks() {
 #[test]
 fn test_java_def_class() {
     let dir = setup_test_project();
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("def:Application & ext:java")
@@ -358,7 +364,7 @@ public interface Service {
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("interface:Service")
@@ -390,7 +396,7 @@ class Order {
 "#,
     )]);
 
-    let output = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let output = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("class:.")
@@ -424,7 +430,7 @@ public class Calculator {
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:add & class:Calculator")
@@ -452,7 +458,7 @@ public class Controller {
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("import:springframework & class:Controller")
@@ -482,7 +488,7 @@ public class Repository<T> {
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("class:Repository & import:Optional")
@@ -506,7 +512,7 @@ public enum Status {
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("enum:Status")
@@ -533,7 +539,7 @@ public abstract class BaseEntity {
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("class:BaseEntity & func:validate")
@@ -560,7 +566,7 @@ public class Utils {
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:format | func:parse")
@@ -591,7 +597,7 @@ public class Person {
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("class:Person & func:getName")
@@ -614,7 +620,7 @@ public class CustomException extends RuntimeException {
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("class:CustomException")
@@ -642,7 +648,7 @@ public class Lambda {
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("import:stream & call:filter")
@@ -669,7 +675,7 @@ public class Outer {
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("class:Outer | class:Inner")
@@ -686,7 +692,7 @@ public class Outer {
 #[test]
 fn test_java_complex_and_or() {
     let dir = setup_test_project();
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("(class:Application | func:main) & import:ArrayList")
@@ -698,7 +704,7 @@ fn test_java_complex_and_or() {
 #[test]
 fn test_java_complex_nested() {
     let dir = setup_test_project();
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("((class:Application & func:main) | comment:HACK) & ext:java")
@@ -714,7 +720,7 @@ fn test_java_complex_nested() {
 #[test]
 fn test_java_case_sensitive() {
     let dir = setup_test_project();
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("class:application & ext:java")
@@ -726,7 +732,7 @@ fn test_java_case_sensitive() {
 #[test]
 fn test_java_ext_filter() {
     let dir = setup_test_project();
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:. & ext:java")

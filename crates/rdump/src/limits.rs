@@ -21,14 +21,29 @@ pub fn is_probably_binary(bytes: &[u8]) -> bool {
     bytes.contains(&0)
 }
 
+/// PEM/OpenSSH/PGP armor labels of private keys, lowercase, as they follow `-----begin `.
+const PRIVATE_KEY_LABELS: [&str; 7] = [
+    "private key-----",
+    "rsa private key-----",
+    "ec private key-----",
+    "dsa private key-----",
+    "openssh private key-----",
+    "encrypted private key-----",
+    "pgp private key block-----",
+];
+
 /// Light heuristic to skip obvious secrets before printing them.
+///
+/// Private keys are matched by their armor header: PKCS#8 (`-----BEGIN PRIVATE KEY-----`),
+/// encrypted PKCS#8, PKCS#1 RSA, SEC1 EC, DSA, OpenSSH, and PGP private key blocks. Public
+/// keys and certificates are not secrets and are not matched.
 ///
 /// JSON Web Tokens are matched by shape (`eyJ` + base64url + `.` + base64url, case-sensitive)
 /// rather than by the bare `eyj` substring, which also occurs in identifiers such as
 /// `keyJson` or `surveyJs`.
 pub fn maybe_contains_secret(content: &str) -> bool {
     let lower = content.to_lowercase();
-    lower.contains("-----begin private key-----")
+    contains_private_key_header(&lower)
         || lower.contains("aws_secret_access_key")
         || lower.contains("aws_access_key_id")
         || lower.contains("secret_key=")
@@ -36,6 +51,17 @@ pub fn maybe_contains_secret(content: &str) -> bool {
         || lower.contains("authorization: bearer")
         || lower.contains("private_key")
         || contains_jwt(content)
+}
+
+/// Whether lowercased `lower` contains a private key's armor header ([`PRIVATE_KEY_LABELS`]).
+fn contains_private_key_header(lower: &str) -> bool {
+    lower.match_indices("-----begin ").any(|(start, marker)| {
+        lower.get(start + marker.len()..).is_some_and(|rest| {
+            PRIVATE_KEY_LABELS
+                .iter()
+                .any(|label| rest.starts_with(label))
+        })
+    })
 }
 
 /// Whether `content` contains something shaped like a JSON Web Token's first two segments.
@@ -89,6 +115,38 @@ mod tests {
         assert!(maybe_contains_secret(
             "some text with -----begin private key----- in it"
         ));
+    }
+
+    /// Fifth-pass audit: `--format cat` printed OpenSSH and RSA private keys in full because
+    /// only the PKCS#8 header was recognized.
+    #[test]
+    fn every_common_private_key_header_is_a_secret() {
+        for header in [
+            "-----BEGIN RSA PRIVATE KEY-----",
+            "-----BEGIN EC PRIVATE KEY-----",
+            "-----BEGIN DSA PRIVATE KEY-----",
+            "-----BEGIN OPENSSH PRIVATE KEY-----",
+            "-----BEGIN ENCRYPTED PRIVATE KEY-----",
+            "-----BEGIN PGP PRIVATE KEY BLOCK-----",
+        ] {
+            let pem = format!("# deploy key\n{header}\nb3BlbnNzaC1rZXktdjEAAAAA\n");
+            assert!(maybe_contains_secret(&pem), "{header}");
+        }
+    }
+
+    #[test]
+    fn public_keys_and_certificates_are_not_secrets() {
+        for header in [
+            "-----BEGIN PUBLIC KEY-----",
+            "-----BEGIN RSA PUBLIC KEY-----",
+            "-----BEGIN CERTIFICATE-----",
+            "-----BEGIN PGP PUBLIC KEY BLOCK-----",
+            "-----BEGIN OPENSSH PUBLIC KEY-----",
+            "-----BEGIN SSH2 PUBLIC KEY-----",
+        ] {
+            assert!(!maybe_contains_secret(header), "{header}");
+        }
+        assert!(!maybe_contains_secret("-----BEGIN "));
     }
 
     #[test]

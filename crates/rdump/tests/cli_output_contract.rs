@@ -6,6 +6,12 @@
 //! through a new, uniquely named `.partial` sibling so failures never clobber a previous
 //! complete file and a planted `PATH.partial` symlink is never written through.
 
+#[path = "support/isolated.rs"]
+#[allow(
+    dead_code,
+    reason = "each test crate uses a subset of the spawn helpers"
+)]
+mod isolated;
 // Dependencies of this package used only by its other targets
 // (`unused_crate_dependencies` is forbidden workspace-wide).
 use anyhow as _;
@@ -65,10 +71,7 @@ mod contract {
     use std::fs;
     use std::io::Read;
     use std::path::Path;
-    use std::process::{Command, Stdio};
-
-    /// Path of the `rdump` binary built for this test run.
-    const RDUMP: &str = env!("CARGO_BIN_EXE_rdump");
+    use std::process::Stdio;
 
     /// Creates enough text files that `--format cat` output far exceeds a pipe buffer.
     fn write_large_corpus(root: &Path) -> std::io::Result<()> {
@@ -84,7 +87,7 @@ mod contract {
         let dir = tempfile::tempdir().expect("create temp dir");
         write_large_corpus(dir.path()).expect("write fixture corpus");
 
-        let mut child = Command::new(RDUMP)
+        let mut child = crate::isolated::rdump_std()
             .args(["search", "--format", "cat", "--color", "never", "ext:txt"])
             .current_dir(dir.path())
             .stdin(Stdio::null())
@@ -123,7 +126,7 @@ mod contract {
             .open("/dev/full")
             .expect("open /dev/full");
 
-        let output = Command::new(RDUMP)
+        let output = crate::isolated::rdump_std()
             .args(["search", "--format", "cat", "--color", "never", "ext:txt"])
             .current_dir(dir.path())
             .stdin(Stdio::null())
@@ -157,7 +160,7 @@ mod contract {
         fs::write(dir.path().join("a.txt"), "alpha\n").expect("write fixture");
         let destination = dir.path().join("out.txt");
 
-        let output = Command::new(RDUMP)
+        let output = crate::isolated::rdump_std()
             .args(["search", "--format", "paths", "ext:txt", "--output"])
             .arg(&destination)
             .current_dir(dir.path())
@@ -190,7 +193,7 @@ mod contract {
         let destination = dir.path().join("out.txt");
         fs::write(&destination, "previous complete result\n").expect("write previous output");
 
-        let output = Command::new(RDUMP)
+        let output = crate::isolated::rdump_std()
             .args(["search", "ext:rs & (", "--output"])
             .arg(&destination)
             .current_dir(dir.path())
@@ -220,7 +223,7 @@ mod contract {
         std::os::unix::fs::symlink(&victim, dir.path().join("out.txt.partial"))
             .expect("plant symlink");
 
-        let output = Command::new(RDUMP)
+        let output = crate::isolated::rdump_std()
             .args(["search", "--format", "paths", "ext:txt", "--output"])
             .arg(&destination)
             .current_dir(dir.path())
@@ -259,7 +262,7 @@ mod contract {
         std::os::unix::fs::symlink(&victim, config_dir.join("rdump/config.toml.partial"))
             .expect("plant symlink");
 
-        let output = Command::new(RDUMP)
+        let output = crate::isolated::rdump_std()
             .args(["preset", "add", "mine", "ext:rs"])
             .env("RDUMP_TEST_CONFIG_DIR", &config_dir)
             .current_dir(dir.path())

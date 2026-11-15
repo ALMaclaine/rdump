@@ -19,14 +19,19 @@ type LegacyMatch = (PathBuf, Vec<Range>);
 /// `truncation_reason` of a search stopped by its execution budget.
 const EXECUTION_BUDGET_REASON: &str = "execution_budget";
 
-/// Returned by [`run_search`] after complete output was rendered for a search that its
-/// execution budget cut short; `main` maps it to exit status 3 (Rust-OE CLI-2).
+/// [`IncompleteSearch::truncation_reason`] when files' semantic evaluation ran out of its
+/// semantic budget, so their code-aware matches are missing.
+const SEMANTIC_BUDGET_REASON: &str = "semantic_budget";
+
+/// Returned by [`run_search`] after complete output was rendered for a search that a budget
+/// cut short; `main` maps it to exit status 3 (Rust-OE CLI-2).
 ///
 /// The stderr summary has already been written when this is returned, so `main` does not
 /// print it again.
 #[derive(Debug)]
 pub struct IncompleteSearch {
-    /// Why the results are incomplete (currently always `execution_budget`).
+    /// Why the results are incomplete: `execution_budget` (the search stopped) or
+    /// `semantic_budget` (some files' semantic matches were not all evaluated).
     pub truncation_reason: String,
 }
 
@@ -48,6 +53,27 @@ struct Completeness {
     status: SearchStatus,
     errors: usize,
     truncation_reason: Option<String>,
+    /// Files whose semantic evaluation ran out of the semantic budget (matches missing).
+    semantic_exhausted: usize,
+    /// Directory entries the walk could not read (their files were not searched).
+    unreadable_entries: usize,
+    /// Entries beyond the default depth limit (not searched). Counted only when the caller
+    /// did not choose `--max-depth`, where the cut-off is the request rather than a gap.
+    depth_skipped: usize,
+}
+
+/// Discovery and semantic counters shared by the response and report shapes.
+#[derive(Debug, Clone, Copy, Default)]
+struct Gaps {
+    semantic_exhausted: usize,
+    unreadable_entries: usize,
+    depth_skipped: usize,
+}
+
+impl Gaps {
+    const fn any(self) -> bool {
+        self.semantic_exhausted > 0 || self.unreadable_entries > 0 || self.depth_skipped > 0
+    }
 }
 
 impl Completeness {
@@ -56,19 +82,45 @@ impl Completeness {
             status: SearchStatus::FullSuccess,
             errors: 0,
             truncation_reason: None,
+            semantic_exhausted: 0,
+            unreadable_entries: 0,
+            depth_skipped: 0,
         }
     }
 
-    fn from_response(response: &rdump_contracts::SearchResponse) -> Self {
+    fn with_gaps(mut self, gaps: Gaps) -> Self {
+        // A walk with gaps or semantically incomplete files is not a full success, even if
+        // the library reports one.
+        if gaps.any() && self.status == SearchStatus::FullSuccess {
+            self.status = SearchStatus::PartialSuccess;
+        }
+        self.semantic_exhausted = gaps.semantic_exhausted;
+        self.unreadable_entries = gaps.unreadable_entries;
+        self.depth_skipped = gaps.depth_skipped;
+        self
+    }
+
+    fn from_response(response: &rdump_contracts::SearchResponse, depth_is_default: bool) -> Self {
+        let stats = &response.stats;
         Self {
             status: response.status,
             errors: response.errors.len(),
             truncation_reason: response.truncation_reason.clone(),
+            ..Self::full()
         }
+        .with_gaps(Gaps {
+            semantic_exhausted: stats.semantic_budget_exhaustions,
+            unreadable_entries: stats.unreadable_entries,
+            depth_skipped: if depth_is_default {
+                stats.max_depth_skipped
+            } else {
+                0
+            },
+        })
     }
 
     /// Per-file errors skipped under `skip_errors` appear as error-level diagnostics.
-    fn from_report(report: &SearchReport) -> Self {
+    fn from_report(report: &SearchReport, depth_is_default: bool) -> Self {
         let errors = report
             .diagnostics
             .iter()
@@ -82,17 +134,38 @@ impl Completeness {
         Self {
             status,
             errors,
-            truncation_reason: None,
+            ..Self::full()
         }
+        .with_gaps(Gaps {
+            semantic_exhausted: report.stats.semantic_budget_exhaustions,
+            unreadable_entries: report.stats.unreadable_entries,
+            depth_skipped: if depth_is_default {
+                report.stats.max_depth_skipped
+            } else {
+                0
+            },
+        })
     }
 
-    fn budget_exhausted(&self) -> bool {
-        self.truncation_reason.as_deref() == Some(EXECUTION_BUDGET_REASON)
+    /// Why a budget made the results incomplete, for exit status 3: the execution budget
+    /// stopped the search, or the semantic budget left files' code-aware matches missing.
+    fn budget_reason(&self) -> Option<&'static str> {
+        if self.truncation_reason.as_deref() == Some(EXECUTION_BUDGET_REASON) {
+            Some(EXECUTION_BUDGET_REASON)
+        } else if self.semantic_exhausted > 0 {
+            Some(SEMANTIC_BUDGET_REASON)
+        } else {
+            None
+        }
     }
 
     /// Whether results are missing, rather than present with content withheld by policy.
     fn missing_results(&self) -> bool {
-        self.errors > 0 || self.truncation_reason.is_some()
+        self.errors > 0
+            || self.truncation_reason.is_some()
+            || self.semantic_exhausted > 0
+            || self.unreadable_entries > 0
+            || self.depth_skipped > 0
     }
 
     /// The one-line stderr summary, or `None` for a full success.
@@ -116,6 +189,39 @@ impl Completeness {
         }
         if let Some(reason) = &self.truncation_reason {
             let _infallible = write!(line, "; truncated by {reason}");
+        }
+        if self.semantic_exhausted > 0 {
+            let _infallible = write!(
+                line,
+                "; semantic budget exhausted in {} file{}",
+                self.semantic_exhausted,
+                if self.semantic_exhausted == 1 {
+                    ""
+                } else {
+                    "s"
+                }
+            );
+        }
+        if self.unreadable_entries > 0 {
+            let _infallible = write!(
+                line,
+                "; {} unreadable entr{} not searched",
+                self.unreadable_entries,
+                if self.unreadable_entries == 1 {
+                    "y"
+                } else {
+                    "ies"
+                }
+            );
+        }
+        if self.depth_skipped > 0 {
+            let _infallible = write!(
+                line,
+                "; {} entr{} deeper than {} levels not searched",
+                self.depth_skipped,
+                if self.depth_skipped == 1 { "y" } else { "ies" },
+                crate::limits::DEFAULT_MAX_DEPTH
+            );
         }
         if self.missing_results() {
             line.push(')');
@@ -142,16 +248,20 @@ impl Completeness {
 /// (Rust-OE CLI-4). Non-regular destinations (FIFOs, devices) are written directly.
 ///
 /// Incomplete results are never silent (Rust-OE CLI-2, CLI-4). Unless the format is
-/// JSON (whose payload carries `status`, `errors`, and `truncation_reason`), a search that
-/// is not a full success writes one summary line to stderr after its output, naming the
-/// error count, the truncation reason, and an incomplete `--output` file. Results skipped
-/// after per-file errors under `skip_errors` still exit 0; a search cut short by its
-/// execution budget returns [`IncompleteSearch`] (exit status 3) in every format.
+/// JSON (whose payload carries `status`, `errors`, `truncation_reason`, and the stats), a
+/// search that is not a full success writes one summary line to stderr after its output,
+/// naming the error count, the truncation reason, files whose semantic budget ran out,
+/// unreadable directory entries, entries beyond the default depth limit, and an incomplete
+/// `--output` file. Results skipped after per-file errors under `skip_errors`, or missing
+/// because of discovery gaps, still exit 0; a search cut short by its execution budget, or
+/// whose semantic budget left files' matches missing, returns [`IncompleteSearch`] (exit
+/// status 3) in every format.
 ///
 /// # Errors
 /// Returns an error for an invalid query or request, a search failure, a failed
 /// write, flush, or rename of the output (Rust-OE CLI-1), or [`IncompleteSearch`].
 pub fn run_search(mut args: SearchArgs) -> Result<()> {
+    validate_env()?;
     if args.no_headers && args.find {
         report_stderr_note(format_args!(
             "Warning: --no-headers has no effect with --find."
@@ -217,11 +327,61 @@ pub fn run_search(mut args: SearchArgs) -> Result<()> {
     {
         report_stderr_note(format_args!("{summary}"));
     }
-    if completeness.budget_exhausted() {
+    if let Some(reason) = completeness.budget_reason() {
         return Err(IncompleteSearch {
-            truncation_reason: EXECUTION_BUDGET_REASON.to_string(),
+            truncation_reason: reason.to_string(),
         }
         .into());
+    }
+    Ok(())
+}
+
+/// Numeric `RDUMP_*` variables the CLI honors. An unparseable value is an invalid request
+/// (exit 2) naming the variable, instead of silently meaning "unset" (for example
+/// `RDUMP_MAX_SEARCH_MILLIS=5s` used to run with no budget at all).
+const NUMERIC_ENV_VARS: [&str; 1] = ["RDUMP_MAX_SEARCH_MILLIS"];
+
+/// Boolean `RDUMP_*` variables: `1`/`true`/`0`/`false` (case-insensitive) or empty.
+const BOOLEAN_ENV_VARS: [&str; 1] = ["RDUMP_LOG_DIAGNOSTICS"];
+
+/// Rejects malformed values of the `RDUMP_*` variables the CLI reads.
+///
+/// # Errors
+/// An [`ErrorCode::InvalidRequest`] error naming the variable and its value.
+fn validate_env() -> Result<()> {
+    validate_env_values(|name| std::env::var_os(name))
+}
+
+fn validate_env_values(lookup: impl Fn(&str) -> Option<std::ffi::OsString>) -> Result<()> {
+    let invalid = |name: &str, value: &std::ffi::OsStr, expected: &str| {
+        crate::request::classify_as(
+            ErrorCode::InvalidRequest,
+            anyhow::anyhow!(
+                "Invalid {name}={}: expected {expected}",
+                formatter::escape_human_text(&value.to_string_lossy())
+            ),
+        )
+    };
+    for name in NUMERIC_ENV_VARS {
+        if let Some(value) = lookup(name)
+            && value
+                .to_str()
+                .is_none_or(|text| text.trim().parse::<u64>().is_err())
+        {
+            return Err(invalid(name, &value, "a whole number of milliseconds"));
+        }
+    }
+    for name in BOOLEAN_ENV_VARS {
+        if let Some(value) = lookup(name)
+            && !value.to_str().is_some_and(|text| {
+                text.is_empty()
+                    || ["1", "0", "true", "false"]
+                        .iter()
+                        .any(|ok| text.eq_ignore_ascii_case(ok))
+            })
+        {
+            return Err(invalid(name, &value, "1, true, 0, or false"));
+        }
     }
     Ok(())
 }
@@ -264,6 +424,7 @@ fn render_search(
     let request = search_request_from_args(args);
     let options = crate::request::search_options_from_request(&request);
     let query = args.query.as_deref().unwrap_or("");
+    let depth_is_default = args.max_depth.is_none();
 
     if matches!(args.format, crate::Format::Json) {
         let mut json_request = request;
@@ -275,7 +436,7 @@ fn render_search(
         let response = crate::request::execute_search_request(&json_request)?;
         serde_json::to_writer_pretty(&mut writer, &response)?;
         writer.write_all(b"\n")?;
-        return Ok(Completeness::from_response(&response));
+        return Ok(Completeness::from_response(&response, depth_is_default));
     }
 
     let completeness = match args.format {
@@ -289,7 +450,7 @@ fn render_search(
             )?;
             maybe_log_contract_diagnostics(&response.diagnostics);
             maybe_log_contract_errors(&response.errors);
-            Completeness::from_response(&response)
+            Completeness::from_response(&response, depth_is_default)
         },
         crate::Format::Summary => {
             let report = apply_cli_output_preferences(
@@ -316,7 +477,7 @@ fn render_search(
                 )?;
             }
             maybe_log_diagnostics(&report.diagnostics);
-            Completeness::from_report(&report)
+            Completeness::from_report(&report, depth_is_default)
         },
         crate::Format::Json
         | crate::Format::Cat
@@ -342,7 +503,7 @@ fn render_search(
                 args.time_format,
             )?;
             maybe_log_diagnostics(&report.diagnostics);
-            Completeness::from_report(&report)
+            Completeness::from_report(&report, depth_is_default)
         },
     };
 
@@ -355,13 +516,28 @@ fn render_search(
 /// exclusively created, uniquely named `PATH.<unique>.partial` sibling that is renamed into
 /// place only on success. A pre-existing `PATH.partial` (or a symlink planted there) is never
 /// opened. On failure the partial file is left as the unmistakably incomplete artifact and an
-/// existing `destination` is untouched. Existing non-regular destinations (FIFOs, character
-/// devices such as `/dev/stdout`) cannot be renamed over and are written directly.
+/// existing `destination` is untouched. An existing character device (such as `/dev/stdout`
+/// or `/dev/null`) cannot be renamed over and is written directly. Any other existing
+/// non-regular destination is refused before it is opened: opening a FIFO with no reader
+/// blocks forever, and writing a block device or socket is never what `--output` means.
 fn write_to_file(
     destination: &Path,
     render: impl FnOnce(&mut dyn Write) -> Result<()>,
 ) -> Result<()> {
-    let direct = fs::metadata(destination).is_ok_and(|metadata| !metadata.is_file());
+    let existing = fs::metadata(destination).ok();
+    if let Some(metadata) = &existing
+        && !metadata.is_file()
+        && !is_character_device(metadata)
+    {
+        return Err(crate::request::classify_as(
+            ErrorCode::InvalidRequest,
+            anyhow::anyhow!(
+                "Refusing to write output to {}: it is not a regular file or a character device",
+                formatter::escape_human_text(&destination.display().to_string())
+            ),
+        ));
+    }
+    let direct = existing.is_some_and(|metadata| !metadata.is_file());
     if direct {
         let file = File::create(destination)
             .with_context(|| format!("failed to open output {}", destination.display()))?;
@@ -377,6 +553,19 @@ fn write_to_file(
             .with_context(|| format!("failed to write output {}", destination.display()));
     }
     crate::atomic_write::publish(destination, false, render)
+}
+
+#[cfg(unix)]
+fn is_character_device(metadata: &fs::Metadata) -> bool {
+    use std::os::unix::fs::FileTypeExt as _;
+    metadata.file_type().is_char_device()
+}
+
+/// Without Unix file types, only regular files are accepted besides the console devices that
+/// `fs::metadata` reports as neither file nor directory.
+#[cfg(not(unix))]
+fn is_character_device(metadata: &fs::Metadata) -> bool {
+    !metadata.is_dir()
 }
 
 fn apply_cli_output_preferences(

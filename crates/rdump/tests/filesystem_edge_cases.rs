@@ -1,6 +1,12 @@
 //! Filesystem edge cases: symlinks, invalid UTF-8, permissions, and special names.
 #![cfg(test)]
 
+#[path = "support/isolated.rs"]
+#[allow(
+    dead_code,
+    reason = "each test crate uses a subset of the spawn helpers"
+)]
+mod isolated;
 #[path = "support/linked_deps.rs"]
 mod linked_deps;
 
@@ -23,7 +29,7 @@ fn test_search_does_not_follow_symlinks_by_default() {
     let symlink_path = root.join("link.txt");
     symlink(&target_file, &symlink_path).unwrap();
 
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _cmd = cmd.current_dir(root);
     let _cmd2 = cmd
         .arg("search")
@@ -49,7 +55,7 @@ fn test_search_handles_invalid_utf8_file_gracefully() {
     file.write_all(&[0x41, 0x42, 0xC3, 0x28, 0x43, 0x44])
         .unwrap();
 
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _cmd = cmd.current_dir(root);
     // This query forces the tool to read the file content.
     let _cmd2 = cmd.arg("search").arg("contains:any");

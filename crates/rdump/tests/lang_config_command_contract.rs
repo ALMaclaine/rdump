@@ -2,6 +2,12 @@
 //! `rdump config` (validate, doctor) outputs and errors.
 #![cfg(test)]
 
+#[path = "support/isolated.rs"]
+#[allow(
+    dead_code,
+    reason = "each test crate uses a subset of the spawn helpers"
+)]
+mod isolated;
 #[path = "support/linked_deps.rs"]
 mod linked_deps;
 
@@ -26,7 +32,7 @@ fn project() -> TempDir {
 }
 
 fn rdump_in(dir: &Path, args: &[&str]) -> assert_cmd::assert::Assert {
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _cmd = cmd.current_dir(dir).args(args);
     cmd.assert()
 }

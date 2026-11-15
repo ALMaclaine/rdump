@@ -16,7 +16,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use rdump::config::load_config_report_for_dir;
+use rdump::config::{join_report_presets, load_config_report_for_dir_with_global};
 use rdump::contracts::ErrorCode;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -40,7 +40,9 @@ fn project(text: &str) -> PathBuf {
 
 fn check(text: &str) {
     let dir = project(text);
-    let outcome = load_config_report_for_dir(&dir);
+    // No global layer: the result depends only on the input (FUZZ-2 determinism), never on
+    // the host user's own configuration.
+    let outcome = load_config_report_for_dir_with_global(&dir, None);
     let report = match outcome {
         Ok(report) => report,
         Err(err) => {
@@ -61,7 +63,7 @@ fn check(text: &str) {
     }
     let names: Vec<String> = report.resolved_presets.keys().cloned().collect();
     if !names.is_empty()
-        && let Err(err) = rdump::config::resolve_named_presets_for_dir(&names, &dir)
+        && let Err(err) = join_report_presets(&names, &report)
     {
         let code = rdump::request::classify_error(&err).code;
         assert!(
