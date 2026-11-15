@@ -57,6 +57,8 @@ pub struct FileContext {
     content: Option<LoadedContent>,
     // Cache for the parsed tree-sitter AST
     tree: Option<Tree>,
+    /// Share of the process-wide parse gate held while `tree` is cached (Rust-OE INPUT-1).
+    parse_permit: Option<crate::parse_gate::ParsePermit>,
     /// Language key for the cached tree (used to reparse when dialect changes).
     tree_language_key: Option<String>,
     /// Cached SQL dialect/profile key chosen for this file.
@@ -104,6 +106,7 @@ impl FileContext {
             metadata: None,
             content: None,
             tree: None,
+            parse_permit: None,
             tree_language_key: None,
             sql_profile_key: None,
             diagnostics: Vec::new(),
@@ -235,6 +238,11 @@ impl FileContext {
         deadline: Option<std::time::Instant>,
     ) -> Result<&Tree> {
         if self.tree.is_none() || self.tree_language_key.as_deref() != Some(language_key) {
+            // Release any tree (and its permit) cached for another language before waiting,
+            // so a reparse never waits on this file's own share of the gate.
+            self.tree = None;
+            self.tree_language_key = None;
+            self.parse_permit = None;
             let path_display = self.path.display().to_string();
             let content = self.get_content()?;
             let mut parser = Parser::new();
@@ -242,6 +250,12 @@ impl FileContext {
                 format!("Failed to set language for tree-sitter parser on {path_display}")
             })?;
             let bytes = content.as_bytes();
+            let weight = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+            let Some(permit) = crate::parse_gate::global().acquire(weight, deadline) else {
+                return Err(anyhow::Error::new(ParseDeadlineExceeded {
+                    path: self.path.clone(),
+                }));
+            };
             let mut timed_out = false;
             let mut progress = |_state: &tree_sitter::ParseState| {
                 if deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline) {
@@ -266,6 +280,7 @@ impl FileContext {
                 None => return Err(anyhow!("Tree-sitter failed to parse {path_display}")),
             };
             self.tree_language_key = Some(language_key.to_string());
+            self.parse_permit = Some(permit);
             return Ok(self.tree.insert(tree));
         }
         self.tree
