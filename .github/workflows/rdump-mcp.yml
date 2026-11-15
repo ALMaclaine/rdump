@@ -8,7 +8,7 @@ name: rdump-mcp
 # - Informational lanes: semver (PR API compatibility), vet (audit coverage), stable (PR, current
 #   compiler on the locked graph), fresh-deps (scheduled latest dependency resolution on stable),
 #   minimal-versions (scheduled; declared lower bounds build), perf-review (tags/manual).
-# - Scheduled (weekly) lanes: advisories (RustSec scan of the locked graph), fuzz-smoke (also
+# - Scheduled (weekly) lanes: advisories (RustSec scan of the locked graphs), fuzz-smoke (also
 #   manual; builds the fuzz harnesses and runs each target briefly; a crash fails the run).
 # - Release: release-build (no secrets) -> publish (single job, `release` environment).
 #   Tags must point at a commit on main; Windows tests are required on tag runs. publish never
@@ -255,10 +255,11 @@ jobs:
       - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
         with:
           tool: cargo-deny@0.19.8
-      - name: RustSec advisories (shipped and dev graphs)
+      - name: RustSec advisories (shipped, dev, and fuzz graphs)
         run: |
           cargo deny --workspace --all-features --locked check advisories
           cargo deny --workspace --all-features --locked check --config deny-dev.toml advisories
+          cargo deny --manifest-path fuzz/Cargo.toml --all-features --locked check --config deny-fuzz.toml advisories
 
   fuzz-smoke:
     name: fuzz-smoke
@@ -282,7 +283,11 @@ jobs:
         # offline so the build cannot re-resolve. deny-fuzz.toml (cargo xtask deny, test lane)
         # covers this graph's build scripts and sources; proc macros are gated by
         # `cargo xtask proc-macros`.
-        run: cargo fetch --locked --manifest-path fuzz/Cargo.toml
+        # The wrapper (`cargo xtask fuzz`) builds xtask from the workspace graph, which the fuzz
+        # lock does not contain: fetch both, or the offline steps below cannot resolve xtask.
+        run: |
+          cargo fetch --locked --manifest-path fuzz/Cargo.toml
+          cargo fetch --locked
       - name: Build every fuzz harness (catches rdump API drift)
         env:
           CARGO_NET_OFFLINE: "true"
@@ -359,6 +364,21 @@ jobs:
       - name: Build release binaries
         shell: bash
         run: cargo build --release --locked --target "$TARGET" -p rdump -p rdump-mcp
+      - name: Smoke-run the release binaries for this target (CI-6)
+        # Every shipped binary is executed once before it is packaged. x86_64-apple-darwin is
+        # cross-built on an arm64 runner and runs under Rosetta 2; if Rosetta is unavailable
+        # this step fails instead of publishing an archive nothing has executed.
+        shell: bash
+        run: |
+          set -euo pipefail
+          run=()
+          if [ "$TARGET" = x86_64-apple-darwin ] && [ "$(uname -m)" = arm64 ]; then
+            run=(arch -x86_64)
+          fi
+          for bin in rdump rdump-mcp; do
+            ${run[@]+"${run[@]}"} "target/$TARGET/release/$bin$BIN_EXT" --help >/dev/null
+          done
+          ${run[@]+"${run[@]}"} "target/$TARGET/release/rdump$BIN_EXT" search --help >/dev/null
       - name: Package release
         shell: bash
         run: |
