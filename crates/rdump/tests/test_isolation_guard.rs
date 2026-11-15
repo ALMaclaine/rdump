@@ -6,6 +6,45 @@
 #[path = "support/linked_deps.rs"]
 mod linked_deps;
 
+#[path = "support/isolated.rs"]
+#[allow(
+    dead_code,
+    reason = "each test crate uses a subset of the spawn helpers"
+)]
+mod isolated;
+
+/// Sixth-pass audit: the global rdump `ignore` file was read from the real platform config
+/// directory even when the config directory was relocated, so in-process tests applied the
+/// developer's own ignore rules (16 test targets failed with `*.rs` in it). It now sits next
+/// to `global_config_path()`, which the debug-build test override relocates.
+#[cfg(feature = "cli")]
+#[test]
+fn the_global_ignore_file_follows_the_relocated_config_dir() {
+    let tree = tempfile::tempdir().unwrap_or_else(|err| panic!("tempdir: {err}"));
+    fs::write(tree.path().join("keep.rs"), "fn keep() {}\n")
+        .unwrap_or_else(|err| panic!("write: {err}"));
+    fs::write(tree.path().join("drop.txt"), "drop\n").unwrap_or_else(|err| panic!("write: {err}"));
+    let config = tempfile::tempdir().unwrap_or_else(|err| panic!("tempdir: {err}"));
+    fs::create_dir(config.path().join("rdump")).unwrap_or_else(|err| panic!("mkdir: {err}"));
+    fs::write(config.path().join("rdump/ignore"), "*.txt\n")
+        .unwrap_or_else(|err| panic!("write: {err}"));
+    let output = isolated::rdump()
+        .current_dir(tree.path())
+        .env("RDUMP_TEST_CONFIG_DIR", config.path())
+        .args([
+            "search", "--format", "paths", "--color", "never", "size:>0b",
+        ])
+        .output()
+        .unwrap_or_else(|err| panic!("spawn rdump: {err}"));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{output:?}");
+    assert!(stdout.contains("keep.rs"), "{stdout}");
+    assert!(
+        !stdout.contains("drop.txt"),
+        "the relocated global ignore file applies: {stdout}"
+    );
+}
+
 use std::fs;
 use std::path::Path;
 
@@ -48,6 +87,31 @@ fn tests_spawn_the_binary_only_through_the_isolated_helper() {
         found.is_empty(),
         "spawn the binary with `isolated::rdump()` / `isolated::rdump_std()` instead:\n{}",
         found.join("\n")
+    );
+}
+
+/// In-process library calls (and doctests, and the debug `rdump-mcp` binary) resolve the
+/// global configuration through `global_config_path`; `.cargo/config.toml` points it at an
+/// empty directory under `target/`. Sixth-pass audit: without that, 18 test targets failed when
+/// the developer's own `config.toml` was invalid, although only binary spawns were guarded.
+#[test]
+fn in_process_tests_never_read_the_developers_global_config() {
+    let resolved = rdump::config::global_config_path()
+        .unwrap_or_else(|| panic!("a global config path is always resolvable under test"));
+    if let Some(platform) = dirs::config_dir() {
+        assert!(
+            !resolved.starts_with(&platform),
+            "in-process tests resolve the real global config {}; run them through cargo so \
+             `.cargo/config.toml` sets RDUMP_TEST_CONFIG_DIR (debug builds only)",
+            resolved.display()
+        );
+    }
+    let explicit = std::env::var_os("RDUMP_TEST_CONFIG_DIR")
+        .is_some_and(|dir| !Path::new(&dir).ends_with("target/rdump-test-config-home"));
+    assert!(
+        explicit || !resolved.exists(),
+        "{} exists (a debug `cargo run` wrote it?); delete it so tests see no global config",
+        resolved.display()
     );
 }
 

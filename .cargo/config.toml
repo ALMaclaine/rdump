@@ -8,3 +8,14 @@ ci = "xtask ci"
 lint = "xtask clippy"
 fmt-check = "fmt --all --check"
 clip = "clippy --workspace --all-targets --all-features --locked"
+
+[env]
+# Test isolation (Rust-OE TEST-5): in-process library tests, doctests, and the debug
+# `rdump-mcp` binary the MCP end-to-end tests spawn resolve the global configuration through
+# `rdump::config::global_config_path`. Without this they read the developer's real
+# `<platform config dir>/rdump/config.toml`; an invalid one there failed 18 test targets.
+# Only debug builds honour the variable (release builds ignore it), and an explicitly set
+# RDUMP_TEST_CONFIG_DIR wins over this default. A debug `cargo run` therefore also uses this
+# empty directory: use a release build or set the variable to work with your own config.
+# `crates/rdump/tests/test_isolation_guard.rs` fails if a config file appears here.
+RDUMP_TEST_CONFIG_DIR = { value = "target/rdump-test-config-home", relative = true }

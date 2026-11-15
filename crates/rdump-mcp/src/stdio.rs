@@ -963,7 +963,8 @@ where
 mod tests {
     use super::{
         BoundedLineReader, JsonRpcOutgoing, LineRead, MAX_IN_FLIGHT_REQUESTS, MAX_MESSAGE_SIZE,
-        Reply, Shutdown, ShutdownTimings, Transport, encode_reply, route_isolated, serve,
+        MAX_QUEUED_BYTES, MAX_QUEUED_REQUESTS, Reply, Shutdown, ShutdownTimings, Transport,
+        encode_reply, route_isolated, serve,
     };
     use crate::RdumpServer;
     use std::sync::Arc;
@@ -1282,6 +1283,130 @@ mod tests {
             lines.iter().all(|line| line.get("result").is_some()),
             "{lines:?}"
         );
+    }
+
+    /// Runs `serve` over a pipe: sends `initialize`, waits for its reply (so it
+    /// no longer holds an in-flight slot), then sends `input` and closes stdin.
+    /// Returns the output lines after the `initialize` reply.
+    async fn serve_after_init(
+        server: &RdumpServer,
+        input: &str,
+        timings: ShutdownTimings,
+        within: Duration,
+    ) -> Vec<serde_json::Value> {
+        use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _};
+        let (mut client_in, server_in) = tokio::io::duplex(1 << 20);
+        let (mut server_out, client_out) = tokio::io::duplex(1 << 20);
+        let mut server_in = tokio::io::BufReader::new(server_in);
+        let session = async {
+            let served = serve(server, &mut server_in, &mut server_out, timings).await;
+            drop(server_out);
+            served
+        };
+        let client = async {
+            let mut replies = tokio::io::BufReader::new(client_out).lines();
+            client_in
+                .write_all(format!("{INIT}\n").as_bytes())
+                .await
+                .expect("send initialize");
+            let init = replies.next_line().await.expect("read").expect("reply");
+            assert!(init.contains("\"init\""), "{init}");
+            let writer = async {
+                client_in
+                    .write_all(format!("{input}\n").as_bytes())
+                    .await
+                    .expect("send input");
+                drop(client_in);
+            };
+            let reader = async {
+                let mut lines = Vec::new();
+                while let Some(line) = replies.next_line().await.expect("read") {
+                    lines.push(serde_json::from_str(&line).expect("json output line"));
+                }
+                lines
+            };
+            tokio::join!(writer, reader).1
+        };
+        let (served, lines) = tokio::time::timeout(within, async { tokio::join!(session, client) })
+            .await
+            .expect("the session ends within the bound");
+        served.expect("serve succeeds");
+        lines
+    }
+
+    /// The ids answered with `server_overloaded` in `lines`.
+    fn overloaded_ids(lines: &[serde_json::Value]) -> Vec<serde_json::Value> {
+        lines
+            .iter()
+            .filter(|line| {
+                line.pointer("/error/message")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|message| message.contains("overloaded"))
+            })
+            .filter_map(|line| line.get("id").cloned())
+            .collect()
+    }
+
+    /// Sixth-pass audit: no test reached `server_overloaded`, so the request
+    /// bound on the wait queue could be removed with every test passing.
+    #[tokio::test]
+    async fn requests_beyond_the_wait_queue_are_overloaded_at_once() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let server = server_without_search_slots();
+        let accepted = MAX_IN_FLIGHT_REQUESTS + MAX_QUEUED_REQUESTS;
+        let mut input: Vec<String> = (1..=accepted + 2)
+            .map(|id| search_line(&id.to_string(), root.path()))
+            .collect();
+        input.extend((1..=accepted).map(|id| cancel_line(&id.to_string())));
+        // With 60 s of drain, ending quickly means every accepted search was
+        // cancelled; only the two over the bound are answered.
+        let lines =
+            serve_after_init(&server, &input.join("\n"), LONG, Duration::from_secs(30)).await;
+        assert_eq!(
+            overloaded_ids(&lines),
+            vec![
+                serde_json::json!(accepted + 1),
+                serde_json::json!(accepted + 2)
+            ],
+            "{lines:?}"
+        );
+        assert_eq!(lines.len(), 2, "{lines:?}");
+    }
+
+    /// Sixth-pass audit: the byte bound on the wait queue was untested too.
+    #[tokio::test]
+    async fn queued_request_bytes_are_bounded() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let server = server_without_search_slots();
+        let big = |id: usize| {
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": "tools/call",
+                "params": {
+                    "name": "search",
+                    "arguments": {"query": "ext:rs", "root": root.path()},
+                    "_pad": "x".repeat(MAX_QUEUED_BYTES / 4 + 1024),
+                },
+            })
+            .to_string()
+        };
+        let mut input: Vec<String> = (1..=MAX_IN_FLIGHT_REQUESTS)
+            .map(|id| search_line(&id.to_string(), root.path()))
+            .collect();
+        // Three padded requests fit in the byte budget; the fourth does not,
+        // although the queue holds far fewer than its request bound.
+        let first_big = MAX_IN_FLIGHT_REQUESTS + 1;
+        input.extend((first_big..first_big + 4).map(big));
+        input.extend((1..first_big + 3).map(|id| cancel_line(&id.to_string())));
+        let lines =
+            serve_after_init(&server, &input.join("\n"), LONG, Duration::from_secs(30)).await;
+        assert_eq!(
+            overloaded_ids(&lines),
+            vec![serde_json::json!(first_big + 3)],
+            "{lines:?}"
+        );
+        assert_eq!(lines.len(), 1, "{lines:?}");
     }
 
     /// Audit (a5): a cancelled id was "already in flight" until its suppressed
