@@ -51,6 +51,32 @@ fn tests_spawn_the_binary_only_through_the_isolated_helper() {
     );
 }
 
+/// In-process library calls (and doctests, and the debug `rdump-mcp` binary) resolve the
+/// global configuration through `global_config_path`; `.cargo/config.toml` points it at an
+/// empty directory under `target/`. Sixth-pass audit: without that, 18 test targets failed when
+/// the developer's own `config.toml` was invalid, although only binary spawns were guarded.
+#[test]
+fn in_process_tests_never_read_the_developers_global_config() {
+    let resolved = rdump::config::global_config_path()
+        .unwrap_or_else(|| panic!("a global config path is always resolvable under test"));
+    if let Some(platform) = dirs::config_dir() {
+        assert!(
+            !resolved.starts_with(&platform),
+            "in-process tests resolve the real global config {}; run them through cargo so \
+             `.cargo/config.toml` sets RDUMP_TEST_CONFIG_DIR (debug builds only)",
+            resolved.display()
+        );
+    }
+    let explicit = std::env::var_os("RDUMP_TEST_CONFIG_DIR").is_some_and(|dir| {
+        !Path::new(&dir).ends_with("target/rdump-test-config-home")
+    });
+    assert!(
+        explicit || !resolved.exists(),
+        "{} exists (a debug `cargo run` wrote it?); delete it so tests see no global config",
+        resolved.display()
+    );
+}
+
 #[test]
 fn the_guard_detects_a_direct_spawn() {
     let dir = tempfile::tempdir().unwrap_or_else(|err| panic!("tempdir: {err}"));

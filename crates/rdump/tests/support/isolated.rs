@@ -6,6 +6,8 @@
 // `XDG_CONFIG_HOME`, `APPDATA` and `LOCALAPPDATA` at an empty per-test-binary directory; this
 // also holds for release builds, where `RDUMP_TEST_CONFIG_DIR` is ignored. Tests that need a
 // config directory still set their own `RDUMP_TEST_CONFIG_DIR` or `HOME` after this.
+// In-process library code is isolated separately, by the `RDUMP_TEST_CONFIG_DIR` default in
+// `.cargo/config.toml` (checked by `test_isolation_guard.rs`).
 // `tests/test_isolation_guard.rs` fails if a test spawns the binary any other way.
 //
 // Included as `#[path = "support/isolated.rs"] mod isolated;` (or, from `common.rs`, which is
