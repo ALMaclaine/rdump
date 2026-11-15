@@ -46,9 +46,13 @@ fn list(out: &mut impl Write) -> Result<()> {
 
 /// `rdump lang describe`: predicates, tier, and aliases for one language.
 fn describe(out: &mut impl Write, language: &str) -> Result<()> {
+    // An unknown name is invalid input (exit 2), as for `search --language-override`.
     let profile = find_canonical_language_profile(language).ok_or_else(|| {
-        anyhow!(
-            "Language '{language}' not supported. Run `rdump lang list` to see available languages."
+        crate::request::classify_as(
+            rdump_contracts::ErrorCode::InvalidRequest,
+            anyhow!(
+                "Language '{language}' not supported. Run `rdump lang list` to see available languages."
+            ),
         )
     })?;
 

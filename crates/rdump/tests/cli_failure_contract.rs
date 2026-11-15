@@ -362,4 +362,133 @@ mod contract {
         let search = rdump(dir.path(), &["search", r#"matches:"(""#]);
         assert_eq!(search.status.code(), Some(2), "{}", stderr(&search));
     }
+
+    /// Sixth-pass audit: `rdump query explain` printed a full plan (an unknown predicate
+    /// listed as `[semantic]`) and exited 0 for queries every search rejects with exit 2.
+    #[test]
+    fn query_explain_rejects_what_search_rejects() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        for query in ["foo:bar", r#"matches:"(""#] {
+            for extra in [&[][..], &["--json"][..]] {
+                let mut args = vec!["query", "explain", query];
+                args.extend_from_slice(extra);
+                let explain = rdump(dir.path(), &args);
+                assert_eq!(
+                    explain.status.code(),
+                    Some(2),
+                    "{args:?}: stdout {} stderr {}",
+                    stdout(&explain),
+                    stderr(&explain)
+                );
+                assert_eq!(
+                    stdout(&explain),
+                    "",
+                    "{args:?}: no plan for an invalid query"
+                );
+            }
+        }
+        let valid = rdump(dir.path(), &["query", "explain", "ext:rs"]);
+        assert_eq!(valid.status.code(), Some(0), "{}", stderr(&valid));
+    }
+
+    /// Sixth-pass audit: `--root` naming a file failed with exit 1 and a misleading
+    /// "Failed to inspect config at FILE/.rdump.toml: Not a directory" (README documents
+    /// `Path is not a directory` for this invalid input).
+    #[test]
+    fn root_that_is_a_file_is_invalid_input() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        fs::write(dir.path().join("a.txt"), "hello\n").expect("write");
+        for format in ["paths", "cat", "json"] {
+            let output = rdump(
+                dir.path(),
+                &[
+                    "search",
+                    "--format",
+                    format,
+                    "--root",
+                    "a.txt",
+                    "contains:hello",
+                ],
+            );
+            let err = stderr(&output);
+            assert_eq!(output.status.code(), Some(2), "{format}: {err}");
+            assert!(err.contains("is not a directory"), "{format}: {err}");
+        }
+    }
+
+    /// Sixth-pass audit: `rdump query dialect schema.sql` blocked forever when the named
+    /// file was a FIFO (searches skip FIFOs; this command opened it with `File::open`).
+    #[cfg(unix)]
+    #[test]
+    fn query_dialect_does_not_block_on_a_fifo() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let made = Command::new("mkfifo")
+            .arg(dir.path().join("schema.sql"))
+            .status()
+            .expect("mkfifo");
+        assert!(made.success());
+        let output = rdump_within(
+            dir.path(),
+            &["query", "dialect", "schema.sql"],
+            Duration::from_secs(20),
+        );
+        let err = stderr(&output);
+        assert_eq!(output.status.code(), Some(2), "{err}");
+        assert!(err.contains("not a regular file"), "{err}");
+
+        fs::write(dir.path().join("ok.sql"), "SELECT 1;\n").expect("write");
+        let ok = rdump(dir.path(), &["query", "dialect", "ok.sql"]);
+        assert_eq!(ok.status.code(), Some(0), "{}", stderr(&ok));
+    }
+
+    /// Sixth-pass audit: naming an unknown language or preset is invalid input (exit 2), as it
+    /// already was for `search --language-override` and `search -p`; these exited 1.
+    #[test]
+    fn unknown_language_and_preset_names_are_invalid_input() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let lang = rdump(dir.path(), &["lang", "describe", "klingon"]);
+        assert_eq!(lang.status.code(), Some(2), "{}", stderr(&lang));
+        let known = rdump(dir.path(), &["lang", "describe", "rust"]);
+        assert_eq!(known.status.code(), Some(0), "{}", stderr(&known));
+
+        let no_config = rdump(dir.path(), &["preset", "remove", "nope"]);
+        assert_eq!(no_config.status.code(), Some(2), "{}", stderr(&no_config));
+        let added = rdump(dir.path(), &["preset", "add", "mine", "ext:rs"]);
+        assert_eq!(added.status.code(), Some(0), "{}", stderr(&added));
+        let missing = rdump(dir.path(), &["preset", "remove", "nope"]);
+        assert_eq!(missing.status.code(), Some(2), "{}", stderr(&missing));
+        let removed = rdump(dir.path(), &["preset", "remove", "mine"]);
+        assert_eq!(removed.status.code(), Some(0), "{}", stderr(&removed));
+    }
+
+    /// Sixth-pass audit: an exported but empty `RDUMP_MAX_SEARCH_MILLIS` (which the search
+    /// engine reads as "no budget") made every CLI search fail with exit 2.
+    #[test]
+    fn empty_budget_variable_means_unset() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        fs::write(dir.path().join("a.txt"), "hello\n").expect("write");
+        for value in ["", "  "] {
+            let output = crate::isolated::rdump_std()
+                .args(["search", "--format", "paths", "contains:hello"])
+                .current_dir(dir.path())
+                .env("RDUMP_TEST_CONFIG_DIR", dir.path().join(".test-config"))
+                .env("RDUMP_MAX_SEARCH_MILLIS", value)
+                .output()
+                .expect("run rdump");
+            assert_eq!(
+                output.status.code(),
+                Some(0),
+                "{value:?}: {}",
+                stderr(&output)
+            );
+            assert!(stdout(&output).contains("a.txt"));
+        }
+        let bad = crate::isolated::rdump_std()
+            .args(["search", "contains:hello"])
+            .current_dir(dir.path())
+            .env("RDUMP_MAX_SEARCH_MILLIS", "5s")
+            .output()
+            .expect("run rdump");
+        assert_eq!(bad.status.code(), Some(2), "{}", stderr(&bad));
+    }
 }

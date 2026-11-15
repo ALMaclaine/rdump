@@ -222,8 +222,10 @@ impl SearchRequestPager {
         let context_lines = request.context_lines.unwrap_or(DEFAULT_CONTEXT_LINES);
         let root = request.root.clone().unwrap_or_else(|| ".".to_string());
         let options = search_options_from_request(request);
-        let explanation = crate::explain_query_with_runtime(&runtime, &request.query, &options)?;
+        // The iterator validates the root before the presets are read, so a root that is not
+        // a directory is reported as such (invalid request) rather than as a config failure.
         let raw_iter = runtime.search_raw_iter(&request.query, &options, cancellation)?;
+        let explanation = crate::explain_query_with_runtime(&runtime, &request.query, &options)?;
 
         let mut pager = Self {
             runtime,

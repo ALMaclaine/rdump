@@ -411,13 +411,19 @@ impl SearchRuntime {
 }
 
 impl SearchBackend for RealFsSearchBackend {
+    /// # Errors
+    /// The root does not exist, is not accessible, or is not a directory.
     fn normalize_root(&self, root: &Path) -> Result<PathBuf> {
-        dunce::canonicalize(root).with_context(|| {
+        let canonical = dunce::canonicalize(root).with_context(|| {
             format!(
                 "root path '{}' does not exist or is not accessible.",
                 root.display()
             )
-        })
+        })?;
+        if !canonical.is_dir() {
+            anyhow::bail!("root path '{}' is not a directory.", root.display());
+        }
+        Ok(canonical)
     }
 
     fn discover(&self, request: &DiscoveryRequest) -> Result<DiscoveryReport> {
@@ -493,23 +499,35 @@ impl SearchBackend for RealFsSearchBackend {
             {
                 continue;
             }
-            match safe_canonicalize(&original_path, &request.root) {
-                Ok(canonical_path) => {
-                    if seen.insert(canonical_path.clone()) {
-                        files.push(self.normalize_path(
-                            &request.root,
-                            &request.display_root,
-                            &canonical_path,
-                        )?);
-                    }
-                },
+            let canonical_path = match safe_canonicalize(&original_path, &request.root) {
+                Ok(canonical_path) => canonical_path,
                 Err(err) => {
                     diagnostics.push(SearchDiagnostic::root_boundary(
                         original_path,
                         format!("Skipping path outside root ({err})"),
                     ));
+                    continue;
                 },
+            };
+            if !seen.insert(canonical_path.clone()) {
+                continue;
             }
+            let identity =
+                self.normalize_path(&request.root, &request.display_root, &canonical_path)?;
+            // `normalize_path` resolves the path again: a file swapped for a symlink since the
+            // boundary check above resolves outside the root (Rust-OE INPUT-5), so its identity
+            // is checked too.
+            if identity.root_relative_path.is_none() {
+                diagnostics.push(SearchDiagnostic::root_boundary(
+                    original_path,
+                    format!(
+                        "Skipping path outside root (it resolved to {} after the root check)",
+                        identity.resolved_path.display()
+                    ),
+                ));
+                continue;
+            }
+            files.push(identity);
         }
 
         let mut report = analyze_discovery_impl(request, interrupt)?;
@@ -565,6 +583,13 @@ impl SearchBackend for RealFsSearchBackend {
     /// that grew after its metadata check is never materialized in full (Rust-OE INPUT-1);
     /// the content loader treats an over-limit result as too large.
     /// Callers add the file-path context, so it is not repeated here.
+    ///
+    /// A path whose last component is a symlink is not read (Rust-OE INPUT-5): the walk never
+    /// yields symlinks and searches read canonical paths, so a symlink here means the tree
+    /// changed after discovery, for example a file swapped for a link to a file outside the
+    /// root. The open is re-checked by identity, so a swap between the check and the open is
+    /// rejected too. Symlinked directories above the file are not covered (no descriptor-based
+    /// confinement; see `docs/threat-model.md`).
     fn read_bytes(&self, path: &Path) -> Result<Vec<u8>> {
         Ok(read_bounded(path, crate::limits::MAX_FILE_SIZE)?)
     }
@@ -927,10 +952,11 @@ fn path_has_hidden_component(path: &Path) -> bool {
 }
 
 /// Reads up to `limit + 1` bytes of the regular file at `path` without blocking on a FIFO
-/// or device (see `safe_files`); callers compare the length with `limit`.
+/// or device and without following a symlink as the last component (see `safe_files`);
+/// callers compare the length with `limit`.
 fn read_bounded(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
     use std::io::Read as _;
-    match open_regular_file(path, true)? {
+    match open_regular_file(path, false)? {
         RegularRead::Regular((file, _metadata)) => {
             let mut bytes = Vec::new();
             let _read = file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
@@ -1132,5 +1158,47 @@ mod tests {
             u64::MAX,
             "durations beyond u64 milliseconds saturate"
         );
+    }
+
+    /// Sixth-pass audit: a file swapped for a symlink to a file outside the root after
+    /// discovery was read through the link (17 of 150 racing CLI runs printed the outside
+    /// file). The walk never yields symlinks, so the content read refuses them.
+    #[cfg(unix)]
+    #[test]
+    fn content_reads_do_not_follow_a_swapped_in_symlink() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let outside = dir.path().join("outside.txt");
+        std::fs::write(&outside, "outside the root\n").expect("write");
+        let root = dir.path().join("root");
+        std::fs::create_dir(&root).expect("mkdir");
+        let candidate = root.join("a.txt");
+        std::fs::write(&candidate, "inside\n").expect("write");
+        assert_eq!(
+            RealFsSearchBackend
+                .read_bytes(&candidate)
+                .expect("read the regular file"),
+            b"inside\n"
+        );
+
+        std::fs::remove_file(&candidate).expect("remove");
+        std::os::unix::fs::symlink(&outside, &candidate).expect("symlink");
+        let swapped = RealFsSearchBackend.read_bytes(&candidate);
+        assert!(
+            swapped.is_err(),
+            "read through the swapped-in symlink: {:?}",
+            swapped.map(String::from_utf8)
+        );
+    }
+
+    #[test]
+    fn a_file_root_is_rejected() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("a.txt");
+        std::fs::write(&file, "x\n").expect("write");
+        let err = RealFsSearchBackend
+            .normalize_root(&file)
+            .expect_err("a file is not a search root");
+        assert!(format!("{err}").contains("is not a directory"), "{err}");
+        assert!(RealFsSearchBackend.normalize_root(dir.path()).is_ok());
     }
 }
