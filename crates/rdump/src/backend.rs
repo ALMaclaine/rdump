@@ -17,7 +17,7 @@ use std::sync::LazyLock;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use crate::engine;
-use crate::limits::{DEFAULT_MAX_DEPTH, safe_canonicalize};
+use crate::limits::{DEFAULT_MAX_DEPTH, canonicalize_under, safe_canonicalize};
 use crate::{
     FileIdentity, PathResolution, SearchCancellationToken, SearchDiagnostic, SearchOptions,
     SearchPathIterator, SearchReport, SearchResult, SearchResultIterator,
@@ -480,6 +480,8 @@ impl SearchBackend for RealFsSearchBackend {
         };
         let _walker_filter = walker_builder.filter_entry(move |entry| filter.keep(entry));
 
+        // Canonicalized once per walk; if that fails, each file reports the failure as before.
+        let canonical_root = dunce::canonicalize(&request.root).ok();
         for result in walker_builder.build() {
             interrupt.check()?;
             let entry = match result {
@@ -502,7 +504,10 @@ impl SearchBackend for RealFsSearchBackend {
             {
                 continue;
             }
-            let canonical_path = match safe_canonicalize(&original_path, &request.root) {
+            let canonical_path = match canonical_root.as_deref().map_or_else(
+                || safe_canonicalize(&original_path, &request.root),
+                |canonical_root| canonicalize_under(&original_path, canonical_root),
+            ) {
                 Ok(canonical_path) => canonical_path,
                 Err(err) => {
                     diagnostics.push(SearchDiagnostic::root_boundary(
@@ -832,6 +837,7 @@ fn analyze_discovery_impl(
         load_root_ignore_patterns(root, ".rdumpignore")
     };
 
+    let canonical_root = dunce::canonicalize(root).ok();
     let mut walker_builder = WalkBuilder::new(root);
     let _walker = walker_builder
         .hidden(false)
@@ -911,7 +917,14 @@ fn analyze_discovery_impl(
                     }
                 }
 
-                if safe_canonicalize(&path.to_path_buf(), &root.to_path_buf()).is_err() {
+                if canonical_root
+                    .as_deref()
+                    .map_or_else(
+                        || safe_canonicalize(&path.clone(), &root.to_path_buf()),
+                        |canonical_root| canonicalize_under(&path, canonical_root),
+                    )
+                    .is_err()
+                {
                     report.root_boundary_excluded += 1;
                 }
             },
