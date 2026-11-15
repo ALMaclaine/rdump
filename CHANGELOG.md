@@ -158,6 +158,36 @@ instead of an error. Together with the behavior changes below, release this as *
   returns a truncated response (`execution_budget`) instead of an error. Unreadable entries and
   default-depth skips make a search `partial_success`. `ProgressEvent::Started.effective_query`
   is the effective query. docs.rs builds with all features.
+- **CLI (sixth pass).**
+  - searched files are opened without following a symlink as the last path component, and a
+    candidate whose re-resolved identity is outside the root is skipped with a root-boundary
+    diagnostic (a file swapped for a symlink mid-search could print a file outside the root);
+  - `--root` naming a file exits 2 (`is not a directory`; was exit 1 with a config error);
+  - `query explain` rejects what `search` rejects (exit 2); `lang describe` and `preset remove`
+    with an unknown name exit 2 (were 1);
+  - `query dialect` refuses a file that is not a regular file (a FIFO blocked forever);
+  - an empty `RDUMP_MAX_SEARCH_MILLIS` means unset, as the library already read it;
+  - `rdump --help` lists the exit statuses;
+  - the global `ignore` file is resolved next to the global config (`RDUMP_TEST_CONFIG_DIR`
+    in debug builds), not always from the platform config directory.
+- **Library (sixth pass).** `search_paths` follows `error_mode` like `search` (one unreadable
+  file failed the whole call under `skip_errors`). `execution_budget_ms: 0` takes the profile
+  budget, as documented. A stream task that panics is classified `AsyncJoin`. `size_hint`
+  upper bounds count the budget error a discovery cut yields. `RDUMP_MAX_CONCURRENT_SEARCHES`
+  and `RDUMP_SEARCH_CHANNEL_CAPACITY` are capped at 1,048,576 (`usize::MAX` panicked every async
+  search). `RealFsSearchBackend::read_bytes` no longer follows a leaf symlink, so library
+  callers passing a symlink path to `formatter::raw::print_output` get an error.
+- **Contracts (sixth pass).** `StabilityTier` and `LanguageSupportTier` are `#[non_exhaustive]`
+  with a deserialize-only `Unknown`; `CapabilityMetadata.supported_outputs` and
+  `execution_profiles` drop values this version does not know, so metadata from a newer server
+  parses. Requests stay strict.
+- **MCP (sixth pass).**
+  - every request in a burst and every request queued at shutdown is answered (565 of 1,000
+    pipelined requests used to get no reply): stdin reading pauses while the reply backlog is
+    full and resumes after 5 s with no output, then replies are dropped and counted as
+    `replies_dropped` in `rdump://docs/session-cache`;
+  - numeric settings are applied exactly as startup validates them (`" 3"` passed validation
+    and then meant the default).
 - **MCP (fifth pass).**
   - stdin is always read, so stdin EOF and `notifications/cancelled` work at any load; up to 64
     requests run and up to 256 more (32 MiB) wait; further requests get `server_overloaded`;
@@ -226,3 +256,11 @@ instead of an error. Together with the behavior changes below, release this as *
 
 - Added generated-doc drift checks, shared support-matrix generation, and additional MCP soak coverage.
 - Added release regeneration and smoke-check guidance for generated docs and binary UX.
+- Sixth Rust-OE pass (CI and tests): the weekly `fuzz-smoke` lane fetches the workspace graph it
+  builds offline (it could never pass); `cargo xtask toolchain-pins` checks every tool version
+  the workflow installs; `cargo xtask cargo-aliases` also reads `fuzz/.cargo`; the weekly
+  advisory scan covers the fuzz graph; `cargo xtask features` builds `rdump-mcp` alone; release
+  binaries run `--help` before packaging (`x86_64-apple-darwin` under Rosetta). In-process tests
+  no longer read the developer's global config (`[env]` in `.cargo/config.toml`, so a debug
+  `cargo run` uses an empty config directory too). New tests: ignore-precedence differential
+  (400 seeded trees), exact stderr text, identity re-check, MCP queue bounds, perf-budget wiring.

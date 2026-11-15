@@ -367,6 +367,64 @@ Decisions recorded in this pass:
 - **Hard links** under an allowed root, missing signal handlers, and the CLI default without a
   deadline are accepted (see below).
 
+## Sixth pass: independent audit by slice (2026-11-15)
+
+Five reviewers each took one slice (supply chain and CI; CLI and untrusted input; MCP server;
+library API and contracts; verification strength) and were told not to trust the coverage
+matrix or earlier records. Every finding was demonstrated by running something; each code fix
+has a regression test that was shown to fail with the fix removed, except the second half of the
+symlink-swap fix, whose evidence is a race script (17 of 150 runs leaked before, 0 of 900 after;
+the window sits inside the walk with no seam to pause it). The coverage matrix was then
+re-checked and re-counted (59 implemented / 17 partial / 1 accepted / 18 N/A).
+
+Records from earlier passes that were false: "stdin is always read, so EOF and cancellation work
+at any load" held, but the transport still dropped replies past 64 waiting lines, so 565 of
+1,000 pipelined requests and 98 of 300 requests queued at shutdown got no reply; "invalid
+`RDUMP_MCP_*` values fail startup" held for parsing, but four readers re-parsed without trimming
+and used the default; the fuzz lane added in the fourth pass could never pass; the test
+hermeticity fix covered only spawned binaries (an invalid global config failed 18 in-process test
+targets); the post-open identity check, ignore precedence and the MCP queue bounds could each be
+broken with every test green.
+
+| Finding | Rule | Fix |
+| --- | --- | --- |
+| A searched file swapped for a symlink mid-search printed a file outside the root | INPUT-5 | leaf symlinks not followed on read (identity re-check kept); re-resolved candidates outside the root dropped with a diagnostic |
+| `query dialect FIFO.sql` blocked forever | INPUT-1 | non-blocking regular-file open; exit 2 otherwise |
+| `query explain` accepted queries every search rejects; `--root FILE` exit 1 with a config error; unknown `lang`/`preset` names exit 1; empty `RDUMP_MAX_SEARCH_MILLIS` failed every search | CLI-2 | same validation as `search`; exit 2 with "is not a directory"; exit 2; empty means unset |
+| Exit statuses were not in `--help` | CLI-2, §9 | listed; `help_drift.rs` |
+| MCP replies dropped in bursts and at shutdown | ACTOR | stdin reading pauses while the reply backlog is full; drops only after 5 s with no output, counted as `replies_dropped`; shutdown errors bypass the backlog limit |
+| Numeric `RDUMP_MCP_*` values accepted at startup and then ignored | INPUT, §9 | one trimming parser for startup and readers |
+| `size_hint` upper bound 0 while a budget error was still to come | API-5 | the pending error counts |
+| A panicked stream task classified `QueryValidation` | API-8, CLI-2 | `AsyncJoin` |
+| `usize::MAX` in `RDUMP_MAX_CONCURRENT_SEARCHES` / `RDUMP_SEARCH_CHANNEL_CAPACITY` panicked every async search | ASYNC | capped at 1,048,576 |
+| `execution_budget_ms: 0` with the `agent`/`batch` profile ran unbounded | API-8 | 0 means unset, so the profile budget applies |
+| Metadata from a newer server failed to parse (unknown tier, output mode or profile) | API-8 | tier enums gain `Unknown`; capability lists drop unknown values; requests stay strict |
+| `search_paths` failed the whole call on one unreadable file under `skip_errors` | API-8 | follows `error_mode` like `search` |
+| Weekly `fuzz-smoke` could not pass (offline build lacked the workspace graph) | FUZZ-4, CI | both graphs fetched |
+| Workflow tool pins unchecked; `fuzz/.cargo` aliases unchecked; fuzz graph not in the advisory scan; `rdump-mcp` never built alone; release binaries never run | TOOLS, DEPS-4, CI-5, CI-6 | `toolchain-pins` compares every `tool:` pin; `cargo-aliases` reads `fuzz/`; scan added; `features` builds `rdump-mcp` alone; `--help` smoke run before packaging (Rosetta for `x86_64-apple-darwin`) |
+| In-process tests read the developer's global config; the global `ignore` file ignored the config relocation | TEST-5 | `[env] RDUMP_TEST_CONFIG_DIR` in `.cargo/config.toml` plus guard test; ignore file resolved next to `global_config_path()` |
+| Identity re-check, ignore precedence, MCP queue bounds, stderr escaping and perf-budget wiring could be broken with all tests green | TEST-5 | `still_the_checked_regular_file` unit test; `ignore_differential.rs` (400 seeded trees against the previous `ignore` walk); queue-bound tests; `cli_stderr_exact.rs`; `perf_budget_wiring.rs` |
+
+Decisions recorded in this pass:
+
+- **Debug `cargo run` uses an empty global config** because of the `[env]` test-isolation entry;
+  set `RDUMP_TEST_CONFIG_DIR` or use a release build to work with your own config.
+- **MCP overload policy:** the transport pauses stdin while its reply backlog is full rather than
+  dropping; after 5 s without output it resumes and drops (counted), so a client that never
+  reads stdout still cannot hold the server open after stdin EOF.
+- **Response-only enums** (`StabilityTier`, `LanguageSupportTier`) are forward-compatible like
+  the other response enums; capability *lists* drop unknown entries instead of failing.
+- **Release smoke test** assumes Rosetta on the arm64 macOS runner; if it is missing, the
+  release fails in `release-build`, before `publish`.
+- **Mutants left alive** (TEST-5 triage): `safe_files` total-budget arithmetic and the
+  `NotFound` guard (reachable only through a non-not-found metadata error); two non-Unix-only
+  functions; `errors > 0` vs `>= 0` in the stderr summary (every incomplete status has an error);
+  display formatting in `formatter/shared.rs`; `Gaps::any` / `missing_results`; `run_search`
+  survivors at `search.rs` 265 and 295-296 (run stopped at 112 of 144 mutants).
+- **Accepted, recorded below:** ignore files in ancestors of the root are honoured (as ripgrep);
+  directory swaps above a searched file are not confined; `RDUMP_MCP_ALLOWED_ROOTS` with no
+  existing entry denies every search without a startup warning; a second `initialize` succeeds.
+
 ## Open gaps and accepted risks
 
 | Gap | Rule | Owner decision needed |
@@ -376,12 +434,15 @@ Decisions recorded in this pass:
 | MCP root confinement is opt-in and lexical (canonical prefix), not race-free | INPUT-5 | set `RDUMP_MCP_ALLOWED_ROOTS` in deployments; OS sandboxing if stronger isolation is needed |
 | Full `rust-oe check` not in GitHub CI (rust-oe-cli is on the private Kellnr registry); CI runs the offline `guidance-lock` subset, which cannot see upstream changes or recompute the config fingerprint | TOOLS | run `cargo xtask guidance` locally before release |
 | No branch protection, rulesets, tag protection or `release` environment reviewers (verified 2026-11-14); private vulnerability reporting disabled | CI, standards §8, §10 | owner configures them (see Release) |
-| `x86_64-apple-darwin` binaries are cross-built on arm64 `macos-latest` and never tested | CI-6 | add an Intel macOS runner to `platforms` or accept |
+| `x86_64-apple-darwin` binaries are cross-built on arm64 `macos-latest`; only a `--help` smoke run under Rosetta exercises them, the test suite never runs | CI-6 | add an Intel macOS runner to `platforms` or accept |
 | Version bump to 0.2.0 not performed | CI-7 | `scripts/release.sh prepare 0.2.0`, merge the PR, then `scripts/release.sh tag 0.2.0` |
 | The reworked workflow has never run on GitHub (branch not pushed) | CI, TOOLS | push and record a green run, plus a `workflow_dispatch` of semver, vet, fuzz-smoke and perf-review |
 | `CARGO_REGISTRY_TOKEN` is repository-scoped | standards §10 | move it to the `release` environment or use trusted publishing |
 | Config and ignore files: on Unix targets other than Linux, Android, Apple and the BSDs, `O_NONBLOCK` is not set (no `libc` dependency; the flag is a per-platform ABI constant), so a FIFO swapped in between check and open can block | INPUT-5 | accepted |
 | Hard link inside an MCP allowed root to an outside file is served (canonical-path check cannot see it) | INPUT-5 | accepted; needs write access under the root; OS confinement for stronger isolation |
+| A directory above a searched file swapped for a symlink during the walk is not confined (leaf swaps are refused) | INPUT-5 | accepted; needs a concurrent writer in the tree; descriptor-based walking would be needed |
+| `.gitignore`/`.rdumpignore` files in ancestors of the root are honoured (as ripgrep), so a file another user planted in a shared parent such as `/tmp` can hide files from a search | INPUT-5 | accepted; results from such roots are `full_success` with fewer files |
+| `RDUMP_MCP_ALLOWED_ROOTS` whose entries all fail to resolve denies every search without a startup warning | §9 | accepted (fails closed) |
 | SIGINT/SIGTERM during `-o` leaves the uniquely named `.partial` file behind (the destination is intact); neither binary installs signal handlers | CLI-5 | accepted (proposed default in `docs/rust-oe-coverage.md`); a handler would add a dependency |
 | CLI default (interactive profile) has no execution deadline, so adversarial source can run a semantic predicate for minutes | standards §3 | accepted; use `--execution-budget-ms` / `--execution-profile agent` on untrusted trees |
 | The fuzz graph is checked by cargo-deny (`deny-fuzz.toml`) but not cargo-vet (fuzz-only crates: `arbitrary`, `libfuzzer-sys`) | DEPS | accepted |
