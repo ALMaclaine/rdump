@@ -89,11 +89,29 @@ fn preset_options(preset: Vec<String>) -> SearchOptions {
 fn explain(out: &mut impl Write, query: &str, preset: Vec<String>, json: bool) -> Result<()> {
     let options = preset_options(preset);
     let explanation = crate::explain_query(query, &options)?;
+    // A plan for a query every search rejects (an unknown predicate, `matches:"("`) would
+    // describe stages that never run.
+    validate_predicates(&explanation, &options)?;
     if json {
         writeln!(out, "{}", serde_json::to_string_pretty(&explanation)?)?;
         return Ok(());
     }
     write_explanation_text(out, explanation)
+}
+
+/// The predicate checks a search runs before evaluating any file, so `explain` and
+/// `validate` never accept a query a search would reject (exit status 2, Rust-OE CLI-2).
+fn validate_predicates(
+    explanation: &planner::QueryExplanation,
+    options: &SearchOptions,
+) -> Result<()> {
+    let ast = planner::optimize_ast(parser::parse_query(&explanation.effective_query)?);
+    crate::engine::validate_ast_predicates(
+        &ast,
+        &crate::predicates::create_predicate_registry(),
+        options.semantic_match_mode,
+    )
+    .map_err(|err| crate::request::classify_as(rdump_contracts::ErrorCode::QueryValidation, err))
 }
 
 /// Writes one `Label: a, b` line when `items` is non-empty.
@@ -171,15 +189,8 @@ fn effective(out: &mut impl Write, query: Option<String>, preset: Vec<String>) -
 fn validate(out: &mut impl Write, query: &str, preset: Vec<String>, json: bool) -> Result<()> {
     let options = preset_options(preset);
     let explanation = crate::explain_query(query, &options)?;
-    // Same predicate checks a search runs before evaluating any file, so `validate`
-    // never reports "Valid" for a query a search would reject (e.g. `matches:"("`).
-    let ast = planner::optimize_ast(parser::parse_query(&explanation.effective_query)?);
-    crate::engine::validate_ast_predicates(
-        &ast,
-        &crate::predicates::create_predicate_registry(),
-        options.semantic_match_mode,
-    )
-    .map_err(|err| crate::request::classify_as(rdump_contracts::ErrorCode::QueryValidation, err))?;
+    // Never "Valid" for a query a search would reject (e.g. `matches:"("`).
+    validate_predicates(&explanation, &options)?;
     let lints = planner::lint_query(query, &options)?;
     if json {
         writeln!(
@@ -343,12 +354,32 @@ fn no_results_hint(report: &crate::SearchReport) -> String {
 /// searched content. The I/O error stays in the chain so it is classified as an
 /// operational failure, whatever the path contains.
 ///
+/// Like searched content, only a regular file is opened, without blocking: a FIFO named
+/// `schema.sql` in a cloned repository used to hang the command (Rust-OE INPUT-1).
+///
 /// [`MAX_FILE_SIZE`]: crate::limits::MAX_FILE_SIZE
 fn read_dialect_input(path: &Path) -> Result<String> {
+    use crate::backend::RegularRead;
     use std::io::Read as _;
     let limit = crate::limits::MAX_FILE_SIZE;
-    let file =
-        std::fs::File::open(path).with_context(|| format!("Failed to read {}", path.display()))?;
+    let file = match crate::backend::open_regular_file(path, true)
+        .with_context(|| format!("Failed to read {}", path.display()))?
+    {
+        RegularRead::Regular((file, _metadata)) => file,
+        RegularRead::Missing => {
+            return Err(anyhow!(io::Error::from(io::ErrorKind::NotFound)))
+                .with_context(|| format!("Failed to read {}", path.display()));
+        },
+        RegularRead::NotRegular | RegularRead::TooLarge => {
+            return Err(crate::request::classify_as(
+                rdump_contracts::ErrorCode::InvalidRequest,
+                anyhow!(
+                    "{} is not a regular file",
+                    crate::formatter::escape_human_text(&path.display().to_string())
+                ),
+            ));
+        },
+    };
     let mut text = String::new();
     let _read = file
         .take(limit.saturating_add(1))

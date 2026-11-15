@@ -364,9 +364,11 @@ fn validate_env_values(lookup: impl Fn(&str) -> Option<std::ffi::OsString>) -> R
     };
     for name in NUMERIC_ENV_VARS {
         if let Some(value) = lookup(name)
-            && value
-                .to_str()
-                .is_none_or(|text| text.trim().parse::<u64>().is_err())
+            // Empty means unset, as the search engine reads it (`export RDUMP_MAX_SEARCH_MILLIS=`).
+            && value.to_str().is_none_or(|text| {
+                let text = text.trim();
+                !text.is_empty() && text.parse::<u64>().is_err()
+            })
         {
             return Err(invalid(name, &value, "a whole number of milliseconds"));
         }

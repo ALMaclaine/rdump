@@ -67,9 +67,9 @@ pub fn run_preset(action: PresetAction) -> Result<()> {
                 .ok_or_else(|| anyhow!("Could not determine global config path"))?;
 
             if !path.exists() {
-                return Err(anyhow!(
+                return Err(not_found(anyhow!(
                     "Global config file does not exist. No presets to remove."
-                ));
+                )));
             }
 
             let mut config: Config = config::load_config_file(&path)?;
@@ -79,9 +79,18 @@ pub fn run_preset(action: PresetAction) -> Result<()> {
                 let saved = config::save_config_at(&config)?;
                 writeln!(out, "Successfully saved config to {saved:?}")?;
             } else {
-                return Err(anyhow!("Preset '{name}' not found in global config."));
+                return Err(not_found(anyhow!(
+                    "Preset '{}' not found in global config.",
+                    escape_human_text(&name)
+                )));
             }
         },
     }
     Ok(())
+}
+
+/// Removing a preset that does not exist is invalid input (exit 2), as `search -p` treats an
+/// undefined preset (Rust-OE CLI-2).
+fn not_found(err: anyhow::Error) -> anyhow::Error {
+    crate::request::classify_as(rdump_contracts::ErrorCode::InvalidRequest, err)
 }
