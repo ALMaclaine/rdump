@@ -18,13 +18,17 @@
 //! - `guidance` - Verify adopted Rust-OE guidance with `rust-oe check`
 //! - `guidance-lock` - Offline check of managed guidance against `rust-oe.lock.json`
 //! - `toolchain-pins` - Check every Rust version pin agrees with `rust-toolchain.toml`
+//! - `proc-macros` - Require every registry proc macro to be allow-listed
+//! - `cargo-aliases` - Reject cargo aliases that shadow the tools CI runs
 //! - `install-tools` - Install required cargo tools
 
 use std::env;
 use std::process::ExitCode;
 use xshell::{Shell, cmd};
 
+mod cargo_aliases;
 mod guidance_lock;
+mod proc_macros;
 mod toolchain_pins;
 mod tooling;
 
@@ -58,6 +62,8 @@ fn main() -> ExitCode {
         Some("guidance") => guidance(&sh),
         Some("guidance-lock") => guidance_lock::check(&root),
         Some("toolchain-pins") => toolchain_pins::check(&root),
+        Some("proc-macros") => proc_macros::check(&sh, &root),
+        Some("cargo-aliases") => cargo_aliases::check(&root),
         Some("install-tools") => tooling::install(&sh, extra),
         Some(
             name @ ("tools" | "vet" | "vet-init" | "mutants" | "miri" | "coverage" | "crap"
@@ -108,6 +114,8 @@ fn baseline_rejects_extra(task: Option<&str>, extra: &[String]) -> bool {
                     | "guidance"
                     | "guidance-lock"
                     | "toolchain-pins"
+                    | "proc-macros"
+                    | "cargo-aliases"
                     | "clippy"
                     | "test"
                     | "doctest"
@@ -136,20 +144,22 @@ USAGE:
     cargo xtask <COMMAND>
 
 COMMANDS:
-    ci             Run fmt, toolchain-pins, check, features, clippy, test, doctest, deny, doc,
-                   generated-docs, guidance-lock
+    ci             Run fmt, toolchain-pins, cargo-aliases, check, features, clippy, test,
+                   doctest, deny, proc-macros, doc, generated-docs, guidance-lock
     fmt            Check formatting in every workspace member
     check          Check workspace members and target kinds (locked)
     clippy         Lint workspace members and target kinds (locked)
     test           Run workspace target tests (locked)
     doctest        Run workspace library documentation tests (locked)
-    deny           Check dependencies (licenses, security, duplicates)
+    deny           Check dependencies: shipped, dev, and fuzz graphs
     doc            Build documentation
     features       Check rdump default, no-default, and async feature sets (locked)
     generated-docs Regenerate docs/generated and reject uncommitted drift
     guidance       Verify adopted Rust-OE guidance (requires rust-oe on PATH)
     guidance-lock  Offline check of managed guidance against rust-oe.lock.json
     toolchain-pins Check every Rust version pin agrees with rust-toolchain.toml
+    proc-macros    Require every registry proc macro (workspace and fuzz) to be allow-listed
+    cargo-aliases  Reject cargo aliases that shadow deny, vet, fuzz, semver-checks, ...
     install-tools [TOOL ...]  Install selected pinned tools (default: deny)
     tools          List pins for optional tools and nightly
     vet/vet-init   Check or explicitly initialize a project audit policy
@@ -177,12 +187,14 @@ fn ci(sh: &Shell) -> Result<(), ()> {
 
     fmt(sh)?;
     toolchain_pins::check(&workspace_root())?;
+    cargo_aliases::check(&workspace_root())?;
     check(sh)?;
     features(sh)?;
     clippy(sh)?;
     test(sh)?;
     doctest(sh)?;
     deny(sh)?;
+    proc_macros::check(sh, &workspace_root())?;
     doc(sh)?;
     generated_docs(sh)?;
     guidance_lock::check(&workspace_root())?;
@@ -290,11 +302,15 @@ fn has_library_doctests(sh: &Shell) -> Result<bool, ()> {
     }))
 }
 
-/// Check dependencies with cargo-deny.
+/// Check dependencies with cargo-deny: the shipped graph (`deny.toml`), the dev graph
+/// (`deny-dev.toml`), and the fuzz harness graph (`deny-fuzz.toml`), whose build scripts run
+/// on every `cargo fuzz build` although it is not a workspace member.
 ///
 /// # Errors
 /// Returns an error if a required command is unavailable or fails.
 fn deny(sh: &Shell) -> Result<(), ()> {
+    // An alias named `deny` would replace cargo-deny with any command.
+    cargo_aliases::check(&workspace_root())?;
     tooling::ensure(sh, "deny")?;
     eprintln!(">> cargo deny --workspace --all-features --locked check");
 
@@ -315,7 +331,15 @@ fn deny(sh: &Shell) -> Result<(), ()> {
         "cargo deny --workspace --all-features --locked check --config deny-dev.toml bans sources advisories"
     )
     .run()
-    .map_err(|err| eprintln!("deny (dev graph) failed: {err}"))
+    .map_err(|err| eprintln!("deny (dev graph) failed: {err}"))?;
+
+    eprintln!(">> cargo deny --manifest-path fuzz/Cargo.toml ... --config deny-fuzz.toml");
+    cmd!(
+        sh,
+        "cargo deny --manifest-path fuzz/Cargo.toml --all-features --locked check --config deny-fuzz.toml bans sources advisories"
+    )
+    .run()
+    .map_err(|err| eprintln!("deny (fuzz graph) failed: {err}"))
 }
 
 /// Build documentation.

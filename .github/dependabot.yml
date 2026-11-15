@@ -1,0 +1,41 @@
+# Dependency update pull requests (Rust-OE CI-4 / DEPS). Each update arrives as a reviewed PR,
+# so cargo-deny (build-script allow-lists, advisories), `cargo xtask proc-macros`, cargo-vet
+# and the full test lanes run on it before merge. Never merge an update that only passes
+# because an allow-list or exemption was widened without review.
+version: 2
+updates:
+  # Workspace graph (all three published crates and xtask share Cargo.lock).
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      cargo-minor-and-patch:
+        update-types: [minor, patch]
+    labels: [dependencies]
+
+  # Fuzz harness graph (separate lock file; kept on the root lock's versions).
+  - package-ecosystem: cargo
+    directory: /fuzz
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 2
+    groups:
+      fuzz-all:
+        patterns: ["*"]
+    labels: [dependencies]
+
+  # SHA-pinned actions: Dependabot updates the pinned commit and its version comment.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+    groups:
+      actions-all:
+        patterns: ["*"]
+    labels: [dependencies]

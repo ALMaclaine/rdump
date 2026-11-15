@@ -63,7 +63,8 @@ skip = []
 skip-tree = []
 
 [bans.build]
-# Explicit build-time execution permissions for the locked shipped graph.
+# Build-script execution permissions for the locked graph. Proc macros also run at build time
+# but are not covered here: `cargo xtask proc-macros` gates them (supply-chain/proc-macros.toml).
 # Exact versions: this is permission to build, not a completed source audit.
 # Re-review this list on every Cargo.lock change (cargo xtask deny fails otherwise).
 allow-build-scripts = [
