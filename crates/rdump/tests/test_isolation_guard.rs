@@ -94,8 +94,20 @@ fn tests_spawn_the_binary_only_through_the_isolated_helper() {
 /// global configuration through `global_config_path`; `.cargo/config.toml` points it at an
 /// empty directory under `target/`. Sixth-pass audit: without that, 18 test targets failed when
 /// the developer's own `config.toml` was invalid, although only binary spawns were guarded.
+///
+/// A published crate (`cargo package` writes `Cargo.toml.orig` next to the manifest) ships
+/// without the workspace's `.cargo/config.toml`, and nothing else can set the variable for
+/// in-process tests, so there the guard does not apply: in-process tests of an extracted
+/// package read the real global config (recorded limitation).
 #[test]
 fn in_process_tests_never_read_the_developers_global_config() {
+    if Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("Cargo.toml.orig")
+        .exists()
+        && std::env::var_os("RDUMP_TEST_CONFIG_DIR").is_none()
+    {
+        return;
+    }
     let resolved = rdump::config::global_config_path()
         .unwrap_or_else(|| panic!("a global config path is always resolvable under test"));
     if let Some(platform) = dirs::config_dir() {

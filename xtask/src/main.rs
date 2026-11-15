@@ -20,6 +20,7 @@
 //! - `toolchain-pins` - Check every Rust version pin agrees with `rust-toolchain.toml`
 //! - `proc-macros` - Require every registry proc macro to be allow-listed
 //! - `cargo-aliases` - Reject cargo aliases that shadow the tools CI runs
+//! - `package-contents` - Reject hidden files and out-of-package reads in published crates
 //! - `install-tools` - Install required cargo tools
 
 use std::env;
@@ -28,6 +29,7 @@ use xshell::{Shell, cmd};
 
 mod cargo_aliases;
 mod guidance_lock;
+mod package_contents;
 mod proc_macros;
 mod toolchain_pins;
 mod tooling;
@@ -64,6 +66,7 @@ fn main() -> ExitCode {
         Some("toolchain-pins") => toolchain_pins::check(&root),
         Some("proc-macros") => proc_macros::check(&sh, &root),
         Some("cargo-aliases") => cargo_aliases::check(&root),
+        Some("package-contents") => package_contents::check(&sh, &root),
         Some("install-tools") => tooling::install(&sh, extra),
         Some(
             name @ ("tools" | "vet" | "vet-init" | "mutants" | "miri" | "coverage" | "crap"
@@ -116,6 +119,7 @@ fn baseline_rejects_extra(task: Option<&str>, extra: &[String]) -> bool {
                     | "toolchain-pins"
                     | "proc-macros"
                     | "cargo-aliases"
+                    | "package-contents"
                     | "clippy"
                     | "test"
                     | "doctest"
@@ -145,7 +149,8 @@ USAGE:
 
 COMMANDS:
     ci             Run fmt, toolchain-pins, cargo-aliases, check, features, clippy, test,
-                   doctest, deny, proc-macros, doc, generated-docs, guidance-lock
+                   doctest, deny, proc-macros, package-contents, doc, generated-docs,
+                   guidance-lock
     fmt            Check formatting in every workspace member
     check          Check workspace members and target kinds (locked)
     clippy         Lint workspace members and target kinds (locked)
@@ -161,6 +166,7 @@ COMMANDS:
     toolchain-pins Check every Rust version pin agrees with rust-toolchain.toml
     proc-macros    Require every registry proc macro (workspace and fuzz) to be allow-listed
     cargo-aliases  Reject cargo aliases that shadow deny, vet, fuzz, semver-checks, ...
+    package-contents  Reject hidden files and out-of-package reads in published crates
     install-tools [TOOL ...]  Install selected pinned tools (default: deny)
     tools          List pins for optional tools and nightly
     vet/vet-init   Check or explicitly initialize a project audit policy
@@ -196,6 +202,7 @@ fn ci(sh: &Shell) -> Result<(), ()> {
     doctest(sh)?;
     deny(sh)?;
     proc_macros::check(sh, &workspace_root())?;
+    package_contents::check(sh, &workspace_root())?;
     doc(sh)?;
     generated_docs(sh)?;
     guidance_lock::check(&workspace_root())?;

@@ -168,14 +168,11 @@ At its heart, `rdump` is a highly optimized pipeline. It starts with a massive s
         2.  A set of `.scm` files containing tree-sitter queries (e.g., `(function_definition name: (identifier) @func-name)`).
     -   This design means adding `func` support for a new language involves writing a one-line query in a text file, not writing complex Rust code to traverse a language-specific AST.
 
-#### 6. Parallelism & Performance: `rayon`
+#### 6. File Walk & Performance: `ignore`
 
--   **Library:** `rayon`
--   **Role:** `rayon` is the secret sauce for `rdump`'s performance on multi-core machines. While the evaluator processes a single query, the file search itself is a massively parallel problem. `rayon` provides incredibly simple, data-parallel iterators.
--   **Implementation Benefits:**
-    -   **Effortless Parallelism:** With `rayon`, converting a sequential iterator over files into a parallel one is often a one-line change (e.g., `files.iter()` becomes `files.par_iter()`). `rayon` handles thread pooling, work-stealing, and synchronization automatically.
-    -   **Fearless Concurrency:** Rust's ownership model and `rayon`'s design guarantee that this parallelism is memory-safe, preventing data races at compile time.
-    -   **Scalability:** This allows `rdump` to scale its performance linearly with the number of available CPU cores, making it exceptionally fast on modern hardware when searching large numbers of files.
+-   **Library:** `ignore` (the file walk)
+-   **Role:** A search is evaluated sequentially: one thread walks the tree with the `ignore` crate's `WalkBuilder` (which respects `.gitignore`, `.rdumpignore` and the other ignore files) and evaluates each candidate file in turn, cheapest predicates first, so expensive parsing only runs on files that survived the metadata checks.
+-   **Concurrency:** Separate searches can run at the same time. The async API and the MCP server run each search on its own blocking thread, bounded by `RDUMP_MAX_CONCURRENT_SEARCHES` (MCP: `RDUMP_MCP_MAX_CONCURRENT_SEARCHES`); a single search does not use more than one core.
 
 #### 7. The Formatter & Syntax Highlighting: `syntect`
 
@@ -183,8 +180,8 @@ At its heart, `rdump` is a highly optimized pipeline. It starts with a massive s
 -   **Role:** The formatter takes the final list of matched files and hunks and presents them to the user.
 -   **Implementation Benefits:**
     -   **Professional-Grade Highlighting:** `syntect` uses the same syntax and theme definitions as Sublime Text, providing robust, accurate, and beautiful highlighting for a vast number of languages.
-    -   **Lazy Loading:** The `SYNTAX_SET` and `THEME_SET` are wrapped in `once_cell::sync::Lazy` to ensure they are loaded from disk and parsed only once on the first use, making subsequent runs faster.
-    -   **Clean Separation:** The `Format` enum allows the `print_output` function to act as a clean dispatcher, routing to different printing functions (`print_highlighted_content`, `print_markdown_fenced_content`, etc.) based on the user's choice. This keeps the presentation logic clean and separated.
+    -   **Lazy Loading:** The syntax and theme sets are `std::sync::LazyLock` statics built from `syntect`'s embedded default dumps the first time output is highlighted, once per process; nothing is read from disk.
+    -   **Clean Separation:** The `Format` enum lets the formatter dispatch to one printing function per format (`cat`, `hunks`, `markdown`, `json`, ...), keeping presentation logic separate from search.
 
 ---
 

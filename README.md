@@ -148,7 +148,7 @@ At its heart, `rdump` is a highly optimized pipeline. It starts with a massive s
                                                                                     |
                                                                                     +------> [6. Semantic Engine (tree-sitter)]
                                                                                     |
-                                                                    [5. Parallel File Walker (rayon)]
+                                                                    [5. File Walker (ignore)]
 ```
 
 #### 1. CLI Parsing: `clap`
@@ -171,12 +171,11 @@ At its heart, `rdump` is a highly optimized pipeline. It starts with a massive s
 -   **Library:** Standard Rust (specifically, `trait` objects)
 -   **Role:** This is the heart of `rdump`'s modularity. Each predicate (`ext`, `size`, `func`, etc.) is an independent module that implements a common `PredicateEvaluator` trait. The evaluator holds a `HashMap` registry to dynamically dispatch to the correct predicate's `evaluate()` method at runtime. This design makes adding new predicates trivial without altering the core engine.
 
-#### 5. Parallel File Walker: `ignore` & `rayon`
+#### 5. File Walker: `ignore`
 
--   **Libraries:** `ignore`, `rayon`
--   **Role:** The file search is a massively parallel problem.
-    -   The `ignore` crate provides an extremely fast, parallel directory traversal that automatically respects `.gitignore`, `.rdumpignore`, and other ignore patterns.
-    -   `rayon` is used in the main evaluation pass to process the pre-filtered file list across all available CPU cores. Converting a sequential iterator to a parallel one is a one-line change (`.iter()` -> `.par_iter()`), providing effortless, safe, and scalable performance.
+-   **Library:** `ignore` (the file walk)
+-   **Role:** A search is evaluated sequentially: one thread walks the tree with the `ignore` crate's `WalkBuilder` (which respects `.gitignore`, `.rdumpignore` and the other ignore files) and evaluates each candidate file in turn, cheapest predicates first, so expensive parsing only runs on files that survived the metadata checks.
+-   **Concurrency:** Separate searches can run at the same time. The async API and the MCP server run each search on its own blocking thread, bounded by `RDUMP_MAX_CONCURRENT_SEARCHES` (MCP: `RDUMP_MCP_MAX_CONCURRENT_SEARCHES`); a single search does not use more than one core.
 
 #### 6. The Semantic Engine: `tree-sitter`
 
