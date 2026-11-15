@@ -1506,8 +1506,15 @@ fn positive_env_setting<T: std::str::FromStr + PartialOrd + Default>(name: &str)
         .filter(|value| *value > T::default())
 }
 
+/// Largest `RDUMP_MCP_MAX_CONCURRENT_SEARCHES` used; larger values are lowered
+/// to it. The value sizes a Tokio semaphore, which panics past its own maximum
+/// (`usize::MAX >> 3`), so `usize::MAX` crashed the server at startup. The
+/// same bound as `rdump`'s `RDUMP_MAX_CONCURRENT_SEARCHES`.
+const MAX_CONCURRENT_SEARCHES_SETTING: usize = 1 << 20;
+
 fn default_max_concurrent_searches() -> usize {
     positive_env_setting("RDUMP_MCP_MAX_CONCURRENT_SEARCHES")
+        .map(|value: usize| value.min(MAX_CONCURRENT_SEARCHES_SETTING))
         .unwrap_or_else(rdump::default_max_concurrent_searches)
 }
 

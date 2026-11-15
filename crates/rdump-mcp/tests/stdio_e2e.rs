@@ -1412,3 +1412,20 @@ async fn e2e_numeric_settings_accepted_at_startup_are_applied() -> anyhow::Resul
     drop(stdin);
     shutdown_raw_server(child).await
 }
+
+/// Seventh-pass audit: the sixth pass capped `rdump`'s env-sized pools, but
+/// `RDUMP_MCP_MAX_CONCURRENT_SEARCHES=18446744073709551615` passed startup
+/// validation and then panicked building the search semaphore (exit 101
+/// before any reply).
+#[tokio::test]
+async fn e2e_a_huge_concurrency_setting_does_not_crash_the_server() -> anyhow::Result<()> {
+    let mut child = spawn_raw_server_with_env(&[(
+        "RDUMP_MCP_MAX_CONCURRENT_SEARCHES",
+        std::ffi::OsStr::new("18446744073709551615"),
+    )])?;
+    let mut stdin = child.stdin.take().context("missing stdin pipe")?;
+    let mut reader = BufReader::new(child.stdout.take().context("missing stdout pipe")?);
+    initialize_raw(&mut stdin, &mut reader).await?;
+    drop(stdin);
+    shutdown_raw_server(child).await
+}
