@@ -42,7 +42,7 @@ fn runtime_aware_search_helper_uses_supplied_runtime() -> anyhow::Result<()> {
             ProgressEvent::Phase { name, .. } => phases.push(name.clone()),
             ProgressEvent::Finished { .. } => phases.push("finished".to_string()),
             ProgressEvent::Result { .. } => phases.push("result".to_string()),
-            _ => phases.push("other".to_string()),
+            ProgressEvent::Unknown | _ => phases.push("other".to_string()),
         },
     )?;
 

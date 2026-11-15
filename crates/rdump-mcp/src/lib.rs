@@ -301,14 +301,14 @@ impl RdumpServer {
                 pager_session_id,
                 Some(task_cancellation.clone()),
             )
-            .map_err(|err| McpError::tool_execution_failed("search", err.to_string()))?;
+            .map_err(|err| McpError::tool_execution_failed("search", format!("{err:#}")))?;
             let response = pager
                 .next_page(|event| {
                     if let Some(progress) = progress.as_ref() {
                         progress.emit(event);
                     }
                 })
-                .map_err(|err| McpError::tool_execution_failed("search", err.to_string()))?;
+                .map_err(|err| McpError::tool_execution_failed("search", format!("{err:#}")))?;
             let resumable = response.next_offset.is_some()
                 && !pager.is_finished()
                 && !task_cancellation.is_cancelled();
@@ -400,7 +400,7 @@ impl RdumpServer {
             }
         })
         .await
-        .map_err(|err| McpError::tool_execution_failed("search", err.to_string()));
+        .map_err(|err| McpError::tool_execution_failed("search", format!("{err:#}")));
         if let Some(guard) = cancel_on_drop.as_mut() {
             guard.disarm();
         }
@@ -801,7 +801,7 @@ fn explain_query_blocking(
             tool_result(&response, text)
         },
         Err(err) => {
-            let error = rdump::request::classify_error(&err);
+            let error = rdump::request::classify_error_message(&err.to_string());
             tool_error_result(&error, format!("Explain failed: {}", error.message))
         },
     }
@@ -980,7 +980,7 @@ fn next_session_page(
         drop(guard);
     }
     let mut response =
-        page.map_err(|err| McpError::tool_execution_failed("search", err.to_string()))?;
+        page.map_err(|err| McpError::tool_execution_failed("search", format!("{err:#}")))?;
     if !finished {
         response.continuation_token = response
             .next_offset
@@ -1073,7 +1073,7 @@ impl SearchProgressEmitter {
             },
             // `ProgressEvent` is non-exhaustive: events added later are not
             // forwarded until this server knows how to render them.
-            _ => return,
+            rdump::contracts::ProgressEvent::Unknown | _ => return,
         };
         let notification =
             JsonRpcNotification::new("notifications/progress".to_string(), Some(params));
