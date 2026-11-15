@@ -41,6 +41,7 @@
 ## Host expectations
 
 - The server is stdio-based. Requests are independent, but it keeps per-process state: paged searches leave continuation sessions in a bounded in-memory cache (`RDUMP_MCP_MAX_CACHED_SESSIONS`, `RDUMP_MCP_MAX_CACHED_SESSION_BYTES`, `RDUMP_MCP_SESSION_TTL_SECONDS`), so `continuation_token`s only work against the process that issued them.
+- A client can search any directory the server process can read. Set `RDUMP_MCP_ALLOWED_ROOTS` (a platform path list) to restrict the `root` a search may name, and run the server with the least filesystem access your client needs. Every setting is listed in `docs/runtime-guide.md`.
 - Search concurrency is bounded; tune with `RDUMP_MCP_MAX_CONCURRENT_SEARCHES`.
 - Searches without a budget get a 60 s default (`RDUMP_MCP_DEFAULT_EXECUTION_BUDGET_MS`); `notifications/cancelled` stops a search. See `docs/mcp-stdio-guide.md`.
 - Hosts should respect typed diagnostics, truncation flags, and typed errors instead of scraping plain text.
