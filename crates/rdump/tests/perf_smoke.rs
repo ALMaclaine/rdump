@@ -1,7 +1,8 @@
 //! Ignored performance smoke harnesses for metadata, semantic, mixed, and path workloads.
 //!
-//! Run with `cargo test -p rdump --test perf_smoke -- --ignored`; budgets come from the
-//! `RDUMP_PERF_*_MAX_MS` environment variables (CI `perf-review` job).
+//! Run with `cargo test -p rdump --test perf_smoke -- --ignored`; each workload
+//! runs once untimed and then five times; the median is checked against the
+//! `RDUMP_PERF_*_MAX_MS` budget when that variable is set (CI `perf-review` job).
 
 #[path = "support/linked_deps.rs"]
 mod linked_deps;
@@ -56,26 +57,64 @@ fn build_large_fixture(
     Ok(dir)
 }
 
-/// Report a measured workload to the CI log and check it against the optional
-/// `env_key` budget (milliseconds). An absent variable means no budget is enforced.
-fn report_and_check_budget(
-    label: &str,
-    count: usize,
-    env_key: &str,
-    elapsed_ms: u128,
-) -> Result<(), String> {
-    report_timing(label, count, elapsed_ms);
+/// Untimed warm-up runs before measurement (page cache, lazy grammar/regex init).
+const WARMUP_RUNS: usize = 1;
+/// Timed samples per workload; the median is checked against the budget.
+const SAMPLES: usize = 5;
+
+/// Run `workload` once untimed, then [`SAMPLES`] times, and check the median elapsed
+/// milliseconds against the optional `env_key` budget. An absent variable means no budget
+/// is enforced (local runs only print timings). Every sample must return `expected`
+/// results, so a regression that matches nothing cannot look like a speed-up.
+#[expect(
+    clippy::expect_used,
+    reason = "perf harness: an exceeded budget must fail the test with its message"
+)]
+fn measure(label: &str, env_key: &str, expected: usize, workload: impl Fn() -> usize) {
+    for _ in 0..WARMUP_RUNS {
+        assert_eq!(
+            workload(),
+            expected,
+            "{label}: unexpected result count (warm-up)"
+        );
+    }
+    let mut samples: Vec<u128> = (0..SAMPLES)
+        .map(|_| {
+            let started = Instant::now();
+            let count = workload();
+            let elapsed = started.elapsed().as_millis();
+            assert_eq!(count, expected, "{label}: unexpected result count");
+            elapsed
+        })
+        .collect();
+    samples.sort_unstable();
+    let median = samples.get(SAMPLES / 2).copied().unwrap_or_default();
+    let min = samples.first().copied().unwrap_or_default();
+    let max = samples.last().copied().unwrap_or_default();
+    report_timing(label, expected, median, min, max);
+    check_budget(label, env_key, median).expect("perf budget");
+}
+
+/// Compare a median against the optional `env_key` budget (milliseconds).
+fn check_budget(label: &str, env_key: &str, median_ms: u128) -> Result<(), String> {
     let Ok(value) = std::env::var(env_key) else {
         return Ok(());
     };
     let threshold = value
         .parse::<u128>()
         .map_err(|err| format!("{env_key}={value:?} is not a millisecond count: {err}"))?;
-    if elapsed_ms <= threshold {
+    if median_ms <= threshold {
         Ok(())
     } else {
+        // libtest names each test's thread after the test.
+        let test = std::thread::current()
+            .name()
+            .unwrap_or("<test name>")
+            .to_owned();
         Err(format!(
-            "{env_key} exceeded: {label} elapsed={elapsed_ms} threshold={threshold}"
+            "{env_key} exceeded: {label} median_ms={median_ms} threshold={threshold}; reproduce with \
+             `{env_key}={threshold} cargo test --locked --release -p rdump --test perf_smoke -- \
+             --ignored --test-threads=1 --exact {test}`"
         ))
     }
 }
@@ -84,156 +123,120 @@ fn report_and_check_budget(
     clippy::print_stderr,
     reason = "perf harness publishes measured timings to the CI perf-review log"
 )]
-fn report_timing(label: &str, count: usize, elapsed_ms: u128) {
-    eprintln!("{label}: files={count} elapsed_ms={elapsed_ms}");
+fn report_timing(label: &str, count: usize, median_ms: u128, min_ms: u128, max_ms: u128) {
+    eprintln!(
+        "{label}: results={count} samples={SAMPLES} median_ms={median_ms} min_ms={min_ms} max_ms={max_ms}"
+    );
 }
 
 #[test]
 #[ignore = "perf harness"]
 fn perf_metadata_only_query() {
     let dir = build_fixture(250).expect("build perf fixture");
-    let started = Instant::now();
-    let results = search(
-        "ext:rs",
-        SearchOptions {
-            root: dir.path().to_path_buf(),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-
-    // A regression that matches nothing would otherwise look like a speed-up.
-    assert_eq!(results.len(), 250, "unexpected result count");
-    report_and_check_budget(
-        "metadata_only",
-        results.len(),
-        "RDUMP_PERF_METADATA_MAX_MS",
-        started.elapsed().as_millis(),
-    )
-    .expect("perf budget");
+    measure("metadata_only", "RDUMP_PERF_METADATA_MAX_MS", 250, || {
+        search(
+            "ext:rs",
+            SearchOptions {
+                root: dir.path().to_path_buf(),
+                ..Default::default()
+            },
+        )
+        .expect("search")
+        .len()
+    });
 }
 
 #[test]
 #[ignore = "perf harness"]
 fn perf_semantic_only_query() {
     let dir = build_fixture(250).expect("build perf fixture");
-    let started = Instant::now();
-    let results = search(
-        "func:new",
-        SearchOptions {
-            root: dir.path().to_path_buf(),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-
-    // A regression that matches nothing would otherwise look like a speed-up.
-    assert_eq!(results.len(), 250, "unexpected result count");
-    report_and_check_budget(
-        "semantic_only",
-        results.len(),
-        "RDUMP_PERF_SEMANTIC_MAX_MS",
-        started.elapsed().as_millis(),
-    )
-    .expect("perf budget");
+    measure("semantic_only", "RDUMP_PERF_SEMANTIC_MAX_MS", 250, || {
+        search(
+            "func:new",
+            SearchOptions {
+                root: dir.path().to_path_buf(),
+                ..Default::default()
+            },
+        )
+        .expect("search")
+        .len()
+    });
 }
 
 #[test]
 #[ignore = "perf harness"]
 fn perf_mixed_query() {
     let dir = build_fixture(250).expect("build perf fixture");
-    let started = Instant::now();
-    let results = search(
-        "ext:rs & contains:println & func:new",
-        SearchOptions {
-            root: dir.path().to_path_buf(),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-
-    // A regression that matches nothing would otherwise look like a speed-up.
-    assert_eq!(results.len(), 250, "unexpected result count");
-    report_and_check_budget(
-        "mixed_query",
-        results.len(),
-        "RDUMP_PERF_MIXED_MAX_MS",
-        started.elapsed().as_millis(),
-    )
-    .expect("perf budget");
+    measure("mixed_query", "RDUMP_PERF_MIXED_MAX_MS", 250, || {
+        search(
+            "ext:rs & contains:println & func:new",
+            SearchOptions {
+                root: dir.path().to_path_buf(),
+                ..Default::default()
+            },
+        )
+        .expect("search")
+        .len()
+    });
 }
 
 #[test]
 #[ignore = "perf harness"]
 fn perf_path_only_query() {
     let dir = build_fixture(250).expect("build perf fixture");
-    let started = Instant::now();
-    let paths = search_paths(
-        "ext:rs",
-        SearchOptions {
-            root: dir.path().to_path_buf(),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-
-    // A regression that matches nothing would otherwise look like a speed-up.
-    assert_eq!(paths.len(), 250, "unexpected result count");
-    report_and_check_budget(
-        "path_only",
-        paths.len(),
-        "RDUMP_PERF_PATH_MAX_MS",
-        started.elapsed().as_millis(),
-    )
-    .expect("perf budget");
+    measure("path_only", "RDUMP_PERF_PATH_MAX_MS", 250, || {
+        search_paths(
+            "ext:rs",
+            SearchOptions {
+                root: dir.path().to_path_buf(),
+                ..Default::default()
+            },
+        )
+        .expect("search")
+        .len()
+    });
 }
 
 #[test]
 #[ignore = "scale harness"]
 fn synthetic_large_repo_summary() {
-    let dir = build_large_fixture(2_000, 512).expect("build large perf fixture");
-    let started = Instant::now();
-    let results = search(
-        "ext:rs & func:item_1999",
-        SearchOptions {
-            root: dir.path().to_path_buf(),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-
-    // A regression that matches nothing would otherwise look like a speed-up.
-    assert_eq!(results.len(), 1, "unexpected result count");
-    report_and_check_budget(
+    let dir = build_large_fixture(2_000, 512).expect("build perf fixture");
+    measure(
         "large_repo_summary",
-        results.len(),
         "RDUMP_PERF_LARGE_SUMMARY_MAX_MS",
-        started.elapsed().as_millis(),
-    )
-    .expect("perf budget");
+        1,
+        || {
+            search(
+                "ext:rs & func:item_1999",
+                SearchOptions {
+                    root: dir.path().to_path_buf(),
+                    ..Default::default()
+                },
+            )
+            .expect("search")
+            .len()
+        },
+    );
 }
 
 #[test]
 #[ignore = "scale harness"]
 fn synthetic_large_repo_path_only() {
-    let dir = build_large_fixture(5_000, 64).expect("build large perf fixture");
-    let started = Instant::now();
-    let paths = search_paths(
-        "ext:rs",
-        SearchOptions {
-            root: dir.path().to_path_buf(),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-
-    // A regression that matches nothing would otherwise look like a speed-up.
-    assert_eq!(paths.len(), 5000, "unexpected result count");
-    report_and_check_budget(
+    let dir = build_large_fixture(5_000, 64).expect("build perf fixture");
+    measure(
         "large_repo_path_only",
-        paths.len(),
         "RDUMP_PERF_LARGE_PATH_MAX_MS",
-        started.elapsed().as_millis(),
-    )
-    .expect("perf budget");
+        5000,
+        || {
+            search_paths(
+                "ext:rs",
+                SearchOptions {
+                    root: dir.path().to_path_buf(),
+                    ..Default::default()
+                },
+            )
+            .expect("search")
+            .len()
+        },
+    );
 }

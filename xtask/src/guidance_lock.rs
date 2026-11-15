@@ -20,6 +20,7 @@ const LOCK: &str = "rust-oe.lock.json";
 const CONFIG: &str = "rust-oe.toml";
 const AGENT_START: &str = "<!-- rust-oe:start -->";
 const AGENT_END: &str = "<!-- rust-oe:end -->";
+const DEFAULT_AGENT_PATH: &str = "AGENTS.md";
 
 /// Verify managed guidance against the committed lock.
 ///
@@ -62,8 +63,17 @@ fn collect_problems(root: &Path) -> Result<Vec<String>, String> {
     let files = object_field(&lock, "files")?;
 
     let mut problems = check_files(&root.join(directory), directory, files)?;
-    if let Some(agent) = lock.get("agent") {
-        problems.extend(check_agent_block(root, agent)?);
+    match lock.get("agent") {
+        Some(agent) => problems.extend(check_agent_block(root, agent)?),
+        // Without an `agent` entry the managed AGENTS.md block would go unchecked.
+        None if fs::read_to_string(root.join(DEFAULT_AGENT_PATH))
+            .is_ok_and(|text| text.contains(AGENT_START)) =>
+        {
+            problems.push(format!(
+                "{DEFAULT_AGENT_PATH} has a managed block but {LOCK} has no `agent` entry"
+            ));
+        },
+        None => {},
     }
     let revision =
         config_revision(&config).ok_or_else(|| format!("{CONFIG} has no [source] revision"))?;
@@ -125,6 +135,11 @@ fn check_agent_block(root: &Path, agent: &Value) -> Result<Option<String>, Strin
     let expected = str_field(agent, "sha256")?;
     let text =
         String::from_utf8(read(&root.join(path))?).map_err(|_| format!("{path} is not UTF-8"))?;
+    if text.matches(AGENT_START).count() > 1 || text.matches(AGENT_END).count() > 1 {
+        return Ok(Some(format!(
+            "{path} has more than one managed block; keep exactly one"
+        )));
+    }
     Ok(match managed_block(&text) {
         Some(block) if sha256(block.as_bytes()) == expected => None,
         Some(_) => Some(format!("{path} managed block differs from the lock")),

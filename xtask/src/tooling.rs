@@ -255,7 +255,9 @@ fn fuzz(sh: &Shell, args: &[String]) -> TaskResult {
     let corpus = &args[1..];
     let result = cmd!(
         sh,
-        "cargo +{version} fuzz run {target} {corpus...} -- -max_total_time=30 -timeout=5"
+        // -max_len reaches the 64 KiB query bound; -rss_limit_mb turns amplification
+        // (preset fan-out) into a reported crash instead of a slow run.
+        "cargo +{version} fuzz run {target} {corpus...} -- -max_total_time=30 -timeout=5 -max_len=65536 -rss_limit_mb=2048"
     )
     .run()
     .map_err(fail);

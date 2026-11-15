@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Fail unless TAG (vX.Y.Z) equals the version of every publishable crate.
+# Fail unless TAG (vX.Y.Z) equals the version of every publishable crate and every internal
+# requirement between them is the exact pin `=X.Y.Z` (the crates release in lockstep).
 set -euo pipefail
 
 tag="${1:?usage: check-release-tag.sh vX.Y.Z}"
@@ -16,5 +17,12 @@ for manifest in crates/rdump-contracts/Cargo.toml crates/rdump/Cargo.toml crates
     echo "error: $manifest has version '$version', tag requires '$expected'" >&2
     status=1
   fi
+  while IFS= read -r line; do
+    requirement=$(sed -nE 's/^[a-z-]+ = \{ version = "([^"]+)", path = .*/\1/p' <<<"$line")
+    if [[ "$requirement" != "=$expected" ]]; then
+      echo "error: $manifest internal requirement '$line' must be version \"=$expected\"" >&2
+      status=1
+    fi
+  done < <(grep -E '^(rdump|rdump-contracts|rdump-mcp) = \{ version = ' "$manifest" || true)
 done
 exit "$status"

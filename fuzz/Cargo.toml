@@ -25,3 +25,10 @@ path = "fuzz_targets/rql_parse.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "preset_expansion"
+path = "fuzz_targets/preset_expansion.rs"
+test = false
+doc = false
+bench = false

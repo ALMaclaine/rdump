@@ -1,0 +1,2 @@
+[presets]
+rust = "ext:rs"

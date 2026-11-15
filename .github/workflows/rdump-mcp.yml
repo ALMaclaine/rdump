@@ -7,8 +7,13 @@ name: rdump-mcp
 # - Required lanes: test (cargo xtask ci on Linux), platforms (macOS/Windows tests), smoke.
 # - Informational lanes: semver (PR API compatibility), vet (audit coverage), stable (PR, current
 #   compiler on the locked graph), fresh-deps (scheduled latest dependency resolution on stable),
-#   perf-review (tags/manual), fuzz-smoke (manual).
+#   perf-review (tags/manual).
+# - Scheduled (weekly) lanes: advisories (RustSec scan of the locked graph), fuzz-smoke (also
+#   manual; builds the fuzz harnesses and runs each target briefly; a crash fails the run).
 # - Release: release-build (no secrets) -> publish (single job, `release` environment).
+#   Tags must point at a commit on main; Windows tests are required on tag runs.
+# - Toolchain pins in this file must equal rust-toolchain.toml (checked by
+#   `cargo xtask toolchain-pins`).
 # - Response owner: rdump maintainer.
 # - Actions are pinned to commit SHAs (trusted build boundary, standards section 5).
 
@@ -58,9 +63,10 @@ jobs:
         os: [macos-latest, windows-latest]
     timeout-minutes: 45
     runs-on: ${{ matrix.os }}
-    # Release binaries ship for macOS and Windows (CI-006). Windows starts
-    # informational until a baseline run establishes its test contract.
-    continue-on-error: ${{ matrix.os == 'windows-latest' }}
+    # Release binaries ship for macOS and Windows (CI-006). Windows is informational on
+    # branch runs until a baseline establishes its test contract, but required on tag runs:
+    # an untested Windows archive is never published.
+    continue-on-error: ${{ matrix.os == 'windows-latest' && !startsWith(github.ref, 'refs/tags/') }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
@@ -183,10 +189,16 @@ jobs:
     timeout-minutes: 30
     runs-on: ubuntu-latest
     env:
-      RDUMP_PERF_METADATA_MAX_MS: "1500"
-      RDUMP_PERF_SEMANTIC_MAX_MS: "2500"
-      RDUMP_PERF_MIXED_MAX_MS: "3000"
-      RDUMP_PERF_PATH_MAX_MS: "1200"
+      # Budgets are about 5x the local release median (Apple M-series, 2026-11-15; each case
+      # reports the median of 5 samples after one warm-up): metadata 14 ms, semantic 20,
+      # mixed 21, path 11, large summary 140, large path 240. Hosted runners are slower;
+      # tighten after a recorded CI baseline.
+      RDUMP_PERF_METADATA_MAX_MS: "75"
+      RDUMP_PERF_SEMANTIC_MAX_MS: "100"
+      RDUMP_PERF_MIXED_MAX_MS: "110"
+      RDUMP_PERF_PATH_MAX_MS: "60"
+      RDUMP_PERF_LARGE_SUMMARY_MAX_MS: "700"
+      RDUMP_PERF_LARGE_PATH_MAX_MS: "1200"
       RDUMP_PERF_HIGHLIGHT_WARM_MAX_MS: "500"
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
@@ -201,12 +213,33 @@ jobs:
           cargo test --locked --release -p rdump --test perf_smoke -- --ignored --test-threads=1
           cargo test --locked --release -p rdump --test highlight_perf -- --ignored --test-threads=1
 
-  fuzz-smoke:
-    name: fuzz-smoke (manual)
-    if: github.event_name == 'workflow_dispatch'
-    timeout-minutes: 20
+  advisories:
+    # `test` (and so `cargo xtask deny`) does not run on schedule; scan the locked graph
+    # weekly so a new RustSec advisory is reported without waiting for the next push.
+    name: advisories (scheduled)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    timeout-minutes: 15
     runs-on: ubuntu-latest
-    continue-on-error: true
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: "1.98.1"
+      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        with:
+          tool: cargo-deny@0.19.8
+      - name: RustSec advisories (shipped and dev graphs)
+        run: |
+          cargo deny --workspace --all-features --locked check advisories
+          cargo deny --workspace --all-features --locked check --config deny-dev.toml advisories
+
+  fuzz-smoke:
+    name: fuzz-smoke
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
     env:
       RUSTUP_TOOLCHAIN: nightly-2026-10-19
     steps:
@@ -219,8 +252,14 @@ jobs:
       - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
         with:
           tool: cargo-fuzz@0.13.2
-      - name: Bounded RQL parser fuzz run (lockfile drift checked by the wrapper)
-        run: cargo xtask fuzz rql_parse fuzz/corpus/rql_parse
+      - name: Build every fuzz harness (catches rdump API drift)
+        run: |
+          (cd fuzz && cargo fuzz build)
+          git diff --exit-code -- fuzz/Cargo.lock
+      - name: Bounded fuzz runs (lockfile drift checked by the wrapper)
+        run: |
+          cargo xtask fuzz rql_parse fuzz/corpus/rql_parse
+          cargo xtask fuzz preset_expansion fuzz/corpus/preset_expansion
       - name: Retain crash artifacts
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -266,6 +305,8 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
+          # Full history on Linux for the tag-on-main check.
+          fetch-depth: ${{ matrix.os == 'ubuntu-latest' && '0' || '1' }}
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: "1.98.1"
@@ -273,12 +314,13 @@ jobs:
       - name: Check tag matches every published crate version
         shell: bash
         run: ./scripts/check-release-tag.sh "$TAG"
-      - name: Regenerate generated docs
+      - name: Check the tagged commit is on main
         if: matrix.os == 'ubuntu-latest'
-        run: ./scripts/regenerate-generated-docs.sh
-      - name: Verify generated docs are committed
+        shell: bash
+        run: ./scripts/check-tag-on-main.sh
+      - name: Regenerate generated docs and reject drift (including untracked files)
         if: matrix.os == 'ubuntu-latest'
-        run: git diff --exit-code -- docs/generated
+        run: cargo xtask generated-docs
       - name: Build release binaries
         shell: bash
         run: cargo build --release --locked --target "$TARGET" -p rdump -p rdump-mcp
@@ -287,25 +329,36 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
+          if command -v sha256sum >/dev/null 2>&1; then
+            sum() { sha256sum "$@"; }
+          else
+            sum() { shasum -a 256 "$@"; }
+          fi
           for bin in rdump rdump-mcp; do
             cp "target/$TARGET/release/$bin$BIN_EXT" "dist/$bin$BIN_EXT"
-            archive="dist/$bin-$TAG-$TARGET.$ARCHIVE_EXT"
+            archive="$bin-$TAG-$TARGET.$ARCHIVE_EXT"
             if [ "$ARCHIVE_EXT" = zip ]; then
-              7z a "$archive" "./dist/$bin$BIN_EXT"
+              7z a "dist/$archive" "./dist/$bin$BIN_EXT"
             else
-              tar -czf "$archive" -C dist "$bin$BIN_EXT"
+              tar -czf "dist/$archive" -C dist "$bin$BIN_EXT"
             fi
+            # Digest recorded by the job that built the archive; publish verifies it.
+            (cd dist && sum "$archive" > "$archive.sha256")
           done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-${{ matrix.target }}
-          path: dist/*.${{ matrix.archive_ext }}
+          path: |
+            dist/*.${{ matrix.archive_ext }}
+            dist/*.${{ matrix.archive_ext }}.sha256
           if-no-files-found: error
           retention-days: 7
 
   publish:
     # Single gated publication step: runs only after every release target built.
-    # Configure the `release` environment with required reviewers (docs/rust-oe-decisions.md).
+    # CARGO_REGISTRY_TOKEN must be a secret of the `release` environment (required reviewers,
+    # deployments limited to protected v* tags), not a repository secret: environment rules
+    # guard only environment-scoped secrets (docs/rust-oe-decisions.md, owner configuration).
     name: publish
     needs: [release-build]
     if: startsWith(github.ref, 'refs/tags/v')
@@ -323,22 +376,34 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: "1.98.1"
       - name: Check tag matches every published crate version
         run: ./scripts/check-release-tag.sh "$TAG"
+      - name: Check the tagged commit is on main
+        run: ./scripts/check-tag-on-main.sh
+      # Download each expected artifact by exact name into its own directory: a stray
+      # `release-*` artifact from another job in this run cannot replace a real archive.
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: release-*
-          path: dist
-          merge-multiple: true
-      - name: Checksums
-        working-directory: dist
-        run: |
-          set -euo pipefail
-          sha256sum -- * > SHA256SUMS
-          cat SHA256SUMS
+          name: release-x86_64-unknown-linux-gnu
+          path: artifacts/x86_64-unknown-linux-gnu
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-x86_64-apple-darwin
+          path: artifacts/x86_64-apple-darwin
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-aarch64-apple-darwin
+          path: artifacts/aarch64-apple-darwin
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-x86_64-pc-windows-msvc
+          path: artifacts/x86_64-pc-windows-msvc
+      - name: Verify archives and write SHA256SUMS
+        run: ./scripts/verify-release-artifacts.sh artifacts dist
       - name: Publish to crates.io
         # --no-verify: packaging was verified by the smoke lane's workspace dry run, and
         # verification would run dependency build scripts with the registry token present.

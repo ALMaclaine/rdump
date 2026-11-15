@@ -134,13 +134,6 @@ user-id = 189
 user-login = "BurntSushi"
 user-name = "Andrew Gallant"
 
-[[publisher.h2]]
-version = "0.4.13"
-when = "2026-01-05"
-user-id = 359
-user-login = "seanmonstar"
-user-name = "Sean McArthur"
-
 [[publisher.hashbrown]]
 version = "0.14.5"
 when = "2024-04-28"

@@ -17,7 +17,7 @@ cli = ["dep:clap"]
 async = ["dep:tokio", "dep:tokio-stream", "dep:futures"]
 
 [dependencies]
-rdump-contracts = { version = "0.1.1", path = "../rdump-contracts" }
+rdump-contracts = { version = "=0.1.1", path = "../rdump-contracts" }
 clap = { version = "4.5.60", features = ["derive"], optional = true }
 anyhow = "1.0.102"
 ignore = "0.4.25"
