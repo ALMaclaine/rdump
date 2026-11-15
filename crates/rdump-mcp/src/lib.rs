@@ -138,14 +138,19 @@ impl CancelSignal {
 
 #[derive(Clone)]
 struct SearchProgressSink {
-    progress_token: String,
+    /// The client's token, echoed unchanged (a string or an integer).
+    progress_token: Value,
     notifications_tx: Sender<JsonRpcNotification>,
+    /// Last `progress` value sent for this request; MCP requires each
+    /// notification's value to be larger than the previous one.
+    sequence: Arc<AtomicU64>,
 }
 
 #[derive(Clone)]
 struct SearchProgressEmitter {
-    progress_token: String,
+    progress_token: Value,
     notifications_tx: Sender<JsonRpcNotification>,
+    sequence: Arc<AtomicU64>,
     metrics: Arc<SessionCacheMetrics>,
 }
 
@@ -239,7 +244,7 @@ impl RdumpServer {
                         .session_metrics
                         .invalid_tokens
                         .fetch_add(1, Ordering::Relaxed);
-                    return Err(McpError::invalid_request(message));
+                    return continuation_error_result(message);
                 },
             }
         }
@@ -405,7 +410,13 @@ impl RdumpServer {
             guard.disarm();
         }
 
-        let mut response = response??;
+        // Unknown, expired, or mismatched sessions are reported like every
+        // other search failure: as an `isError` tool result, not a JSON-RPC
+        // error.
+        let mut response = match response {
+            Ok(Ok(response)) => response,
+            Ok(Err(err)) | Err(err) => return continuation_error_result(err.to_string()),
+        };
         response.stats.semaphore_wait_millis = elapsed_millis(queue_wait_started);
         self.maybe_attach_queue_overload_diagnostic(&mut response);
         let text = format_search_response_text(&response);
@@ -514,7 +525,7 @@ impl RdumpServer {
     pub(crate) fn register_progress_sink(
         &self,
         request_id: String,
-        progress_token: String,
+        progress_token: Value,
         notifications_tx: Sender<JsonRpcNotification>,
     ) {
         let _replaced = lock_recovering(&self.progress_sinks).insert(
@@ -522,6 +533,7 @@ impl RdumpServer {
             SearchProgressSink {
                 progress_token,
                 notifications_tx,
+                sequence: Arc::new(AtomicU64::new(0)),
             },
         );
     }
@@ -537,6 +549,7 @@ impl RdumpServer {
             .map(|sink| SearchProgressEmitter {
                 progress_token: sink.progress_token,
                 notifications_tx: sink.notifications_tx,
+                sequence: sink.sequence,
                 metrics: Arc::clone(&self.session_metrics),
             })
     }
@@ -1015,66 +1028,71 @@ fn elapsed_millis(start: Instant) -> u64 {
     u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
-/// Converts a count to the JSON progress number, saturating at `u64::MAX`.
-fn progress_count(count: usize) -> u64 {
-    u64::try_from(count).unwrap_or(u64::MAX)
-}
-
 impl SearchProgressEmitter {
+    /// Sends one `notifications/progress` for `event`.
+    ///
+    /// `progress` is a per-request sequence number (1, 2, 3, ...), so it
+    /// increases with every notification as MCP requires; the phase and its
+    /// counts are in `message`, because the phases' own counts restart (for
+    /// example `discover` 4000/4000 is followed by `materialize` 0).
+    /// `total` is sent only with the final notification.
     fn emit(&self, event: &rdump::contracts::ProgressEvent) {
-        let params = match event {
+        let (message, finished) = match event {
             rdump::contracts::ProgressEvent::Started {
                 root,
                 queue_wait_millis,
                 ..
-            } => serde_json::json!({
-                "progressToken": self.progress_token,
-                "progress": 0,
-                "total": 100,
-                "message": format!(
-                    "started search under `{root}` (queue_wait_ms={queue_wait_millis})"
-                ),
-            }),
+            } => (
+                format!("started search under `{root}` (queue_wait_ms={queue_wait_millis})"),
+                false,
+            ),
             rdump::contracts::ProgressEvent::Phase {
                 name,
                 completed_items,
                 total_items,
                 ..
-            } => serde_json::json!({
-                "progressToken": self.progress_token,
-                "progress": progress_count(*completed_items),
-                "total": total_items.map(progress_count),
-                "message": format!("phase `{name}`"),
-            }),
+            } => (
+                match total_items {
+                    Some(total) => format!("phase `{name}` {completed_items}/{total}"),
+                    None => format!("phase `{name}` {completed_items}"),
+                },
+                false,
+            ),
             rdump::contracts::ProgressEvent::Result {
                 path,
                 emitted_results,
                 ..
-            } => serde_json::json!({
-                "progressToken": self.progress_token,
-                "progress": progress_count(*emitted_results),
-                "message": format!("emitted result for `{path}`"),
-            }),
+            } => (
+                format!("emitted result {emitted_results} for `{path}`"),
+                false,
+            ),
             rdump::contracts::ProgressEvent::Finished {
                 returned_files,
                 returned_matches,
                 truncated,
                 ..
-            } => {
-                let completed = progress_count((*returned_files).max(1));
-                serde_json::json!({
-                    "progressToken": self.progress_token,
-                    "progress": completed,
-                    "total": completed,
-                    "message": format!(
-                        "finished (files={returned_files}, matches={returned_matches}, truncated={truncated})"
-                    ),
-                })
-            },
+            } => (
+                format!(
+                    "finished (files={returned_files}, matches={returned_matches}, truncated={truncated})"
+                ),
+                true,
+            ),
             // `ProgressEvent` is non-exhaustive: events added later are not
             // forwarded until this server knows how to render them.
             rdump::contracts::ProgressEvent::Unknown | _ => return,
         };
+        let progress = self
+            .sequence
+            .fetch_add(1, Ordering::Relaxed)
+            .saturating_add(1);
+        let mut params = serde_json::json!({
+            "progressToken": self.progress_token,
+            "progress": progress,
+            "message": message,
+        });
+        if finished && let Some(object) = params.as_object_mut() {
+            drop(object.insert("total".to_owned(), Value::from(progress)));
+        }
         let notification =
             JsonRpcNotification::new("notifications/progress".to_string(), Some(params));
         // Progress is advisory: when the bounded notification queue is full
@@ -1373,8 +1391,65 @@ impl McpHandler for RdumpServer {
 /// # Errors
 /// Returns an error if the stdio transport fails; see [`stdio::run`].
 pub async fn run_stdio() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    check_environment()?;
     stdio::run(RdumpServer::default()).await?;
     Ok(())
+}
+
+/// Numeric `RDUMP_MCP_*` settings and whether `0` is a meaningful value
+/// (`0` disables the default budget and skips the shutdown drain).
+const NUMERIC_ENV_VARS: &[(&str, bool)] = &[
+    ("RDUMP_MCP_MAX_CONCURRENT_SEARCHES", false),
+    ("RDUMP_MCP_SESSION_TTL_SECONDS", false),
+    ("RDUMP_MCP_MAX_CACHED_SESSIONS", false),
+    (MAX_CACHED_SESSION_BYTES_ENV, false),
+    ("RDUMP_MCP_QUEUE_OVERLOAD_MILLIS", false),
+    (stdio::SHUTDOWN_DRAIN_ENV, true),
+    (search::MAX_EXECUTION_BUDGET_ENV, false),
+    (search::DEFAULT_EXECUTION_BUDGET_ENV, true),
+];
+
+/// Rejects a numeric `RDUMP_MCP_*` setting that does not parse, so a typo
+/// such as `60s` fails at startup instead of silently using the default.
+///
+/// # Errors
+/// Returns a message naming the first invalid variable.
+fn check_environment() -> Result<(), String> {
+    for &(name, allow_zero) in NUMERIC_ENV_VARS {
+        check_numeric_setting(name, std::env::var_os(name).as_deref(), allow_zero)?;
+    }
+    Ok(())
+}
+
+/// Checks one setting's value; unset is always valid.
+///
+/// # Errors
+/// Returns a message naming `name` when the value is not a non-negative
+/// integer (a positive one when `allow_zero` is false).
+fn check_numeric_setting(
+    name: &str,
+    value: Option<&std::ffi::OsStr>,
+    allow_zero: bool,
+) -> Result<(), String> {
+    let Some(value) = value else {
+        return Ok(());
+    };
+    let expected = if allow_zero {
+        "a non-negative integer"
+    } else {
+        "a positive integer"
+    };
+    let parsed = value
+        .to_str()
+        .and_then(|text| text.trim().parse::<u64>().ok());
+    match parsed {
+        Some(0) if !allow_zero => Err(format!("{name} must be {expected}, got `0`")),
+        Some(_) => Ok(()),
+        None => Err(format!(
+            "{name} must be {expected}, got `{}`",
+            value.to_string_lossy()
+        )),
+    }
 }
 
 /// Loads the merged rdump configuration on the blocking pool (file I/O); a
@@ -1383,6 +1458,18 @@ async fn load_config_blocking() -> McpResult<rdump::config::Config> {
     tokio::task::spawn_blocking(|| rdump::config::load_config().unwrap_or_default())
         .await
         .map_err(|err| McpError::internal(format!("config load task failed: {err}")))
+}
+
+/// The tool result for a continuation token or session that cannot be used.
+fn continuation_error_result(message: String) -> McpResult<ToolResult> {
+    let error = rdump::request::contract_error(
+        types::ErrorCode::InvalidRequest,
+        message,
+        Some("continuation_token".to_string()),
+        false,
+        Some("Rerun the search without `continuation_token` (use `offset` to resume).".to_string()),
+    );
+    tool_error_result(&error, format!("Invalid continuation: {}", error.message))
 }
 
 /// The tool result for a search cancelled before it started executing.
@@ -1430,8 +1517,13 @@ const MAX_CACHED_SESSION_BYTES_ENV: &str = "RDUMP_MCP_MAX_CACHED_SESSION_BYTES";
 const DEFAULT_MAX_CACHED_SESSION_BYTES: usize = 256 * 1024 * 1024;
 
 fn default_max_cached_session_bytes() -> usize {
-    std::env::var(MAX_CACHED_SESSION_BYTES_ENV)
-        .ok()
+    cached_session_bytes_from(std::env::var(MAX_CACHED_SESSION_BYTES_ENV).ok().as_deref())
+}
+
+/// The session byte budget for an [`MAX_CACHED_SESSION_BYTES_ENV`] value:
+/// a positive integer, or the default when unset, empty, zero, or invalid.
+fn cached_session_bytes_from(value: Option<&str>) -> usize {
+    value
         .and_then(|value| value.trim().parse::<usize>().ok())
         .filter(|value| *value > 0)
         .unwrap_or(DEFAULT_MAX_CACHED_SESSION_BYTES)
@@ -1726,9 +1818,11 @@ mod tests {
         };
         let evicted = server
             .search_tool(resume(first.continuation_token), None)
-            .await;
-        assert!(
-            evicted.is_err(),
+            .await
+            .expect("an unusable token is a tool error, not a protocol error");
+        assert_eq!(
+            evicted.is_error,
+            Some(true),
             "the evicted session can no longer be resumed"
         );
         let live = decode_response(
@@ -1887,18 +1981,12 @@ mod tests {
         let metrics = Arc::new(SessionCacheMetrics::default());
         let (notifications_tx, _notifications_rx) = tokio::sync::mpsc::channel(1);
         let emitter = SearchProgressEmitter {
-            progress_token: "p".to_string(),
+            progress_token: Value::from("p"),
             notifications_tx,
+            sequence: Arc::new(AtomicU64::new(0)),
             metrics: Arc::clone(&metrics),
         };
-        let event: rdump::contracts::ProgressEvent = serde_json::from_value(serde_json::json!({
-            "kind": "phase",
-            "session_id": "s",
-            "name": "evaluate",
-            "completed_items": 1,
-            "total_items": null
-        }))
-        .expect("phase event literal");
+        let event = phase_event("evaluate", 1, None);
         emitter.emit(&event);
         emitter.emit(&event);
         emitter.emit(&event);
@@ -1906,6 +1994,222 @@ mod tests {
             metrics.progress_dropped.load(Ordering::Relaxed),
             2,
             "events beyond the queue capacity are dropped and counted"
+        );
+    }
+
+    fn phase_event(
+        name: &str,
+        completed: usize,
+        total: Option<usize>,
+    ) -> rdump::contracts::ProgressEvent {
+        serde_json::from_value(serde_json::json!({
+            "kind": "phase",
+            "session_id": "s",
+            "name": name,
+            "completed_items": completed,
+            "total_items": total,
+        }))
+        .expect("phase event literal")
+    }
+
+    /// Audit (a5): an unusable continuation token was a JSON-RPC `-32600`
+    /// error while every other search failure is an `isError` tool result.
+    #[tokio::test]
+    async fn a_malformed_continuation_token_is_a_tool_error() {
+        let server = RdumpServer::default();
+        let result = server
+            .search_tool(
+                SearchArgs {
+                    continuation_token: Some("not-a-token".to_string()),
+                    ..SearchArgs::default()
+                },
+                None,
+            )
+            .await
+            .expect("a tool result, not a protocol error");
+        assert_eq!(result.is_error, Some(true));
+        assert_eq!(
+            server
+                .session_metrics
+                .invalid_tokens
+                .load(Ordering::Relaxed),
+            1
+        );
+    }
+
+    /// A numeric setting that does not parse fails startup and names the
+    /// variable (it used to fall back to the default silently).
+    #[test]
+    fn invalid_numeric_settings_are_rejected_by_name() {
+        let os = |text: &str| std::ffi::OsString::from(text);
+        assert!(check_numeric_setting("V", None, false).is_ok());
+        assert!(check_numeric_setting("V", Some(&os("60000")), false).is_ok());
+        assert!(check_numeric_setting("V", Some(&os(" 5 ")), false).is_ok());
+        assert!(check_numeric_setting("V", Some(&os("0")), true).is_ok());
+        for bad in ["60s", "", "-1", "1.5", "ten"] {
+            let err = check_numeric_setting("RDUMP_MCP_X", Some(&os(bad)), true)
+                .expect_err("unparsable values are rejected");
+            assert!(
+                err.contains("RDUMP_MCP_X") && err.contains(bad),
+                "the message names the variable and value: {err}"
+            );
+        }
+        assert!(
+            check_numeric_setting("V", Some(&os("0")), false).is_err(),
+            "zero is rejected where it has no meaning"
+        );
+        assert!(
+            NUMERIC_ENV_VARS
+                .iter()
+                .any(|(name, _)| *name == search::MAX_EXECUTION_BUDGET_ENV),
+            "the budget ceiling is checked at startup"
+        );
+    }
+
+    #[test]
+    fn the_session_byte_budget_override_is_parsed_and_validated() {
+        assert_eq!(cached_session_bytes_from(Some("4096")), 4096);
+        for ignored in [None, Some("0"), Some("x")] {
+            assert_eq!(
+                cached_session_bytes_from(ignored),
+                DEFAULT_MAX_CACHED_SESSION_BYTES,
+                "{ignored:?} keeps the default"
+            );
+        }
+    }
+
+    /// The session-cache resource reports the live cache and its settings.
+    #[tokio::test]
+    async fn the_session_cache_resource_reports_live_counts() {
+        let (runtime, root) = hello_runtime(3);
+        let mut server = RdumpServer::with_search_runtime(runtime);
+        server.max_cached_session_bytes = 123_456_789;
+        let before = server.session_cache_text();
+        assert!(before.contains("active_sessions=0"), "{before}");
+        drop(
+            server
+                .search_tool(one_per_page(&root), None)
+                .await
+                .expect("search"),
+        );
+        let text = server.session_cache_text();
+        for expected in [
+            "active_sessions=1",
+            "sessions_created=1",
+            "max_cached_session_bytes=123456789",
+            "progress_dropped=0",
+        ] {
+            assert!(text.contains(expected), "missing {expected}: {text}");
+        }
+        assert!(
+            !text.contains("retained_bytes=0\n"),
+            "a cached pager retains state: {text}"
+        );
+    }
+
+    /// Expired sessions are pruned when the server prunes, not only lazily on
+    /// the next insert.
+    #[tokio::test]
+    async fn prune_expired_sessions_removes_idle_sessions() {
+        let (runtime, root) = hello_runtime(3);
+        let mut server = RdumpServer::with_search_runtime(runtime);
+        server.session_ttl = Duration::from_millis(1);
+        drop(
+            server
+                .search_tool(one_per_page(&root), None)
+                .await
+                .expect("search"),
+        );
+        assert_eq!(lock_sessions(&server.search_sessions).len(), 1);
+        std::thread::sleep(Duration::from_millis(20));
+        server.prune_expired_sessions();
+        assert!(
+            lock_sessions(&server.search_sessions).is_empty(),
+            "the idle session is pruned"
+        );
+        assert_eq!(
+            server.session_metrics.evicted_ttl.load(Ordering::Relaxed),
+            1
+        );
+    }
+
+    /// `explain_query` expands the requested presets (an unknown one fails).
+    #[tokio::test]
+    async fn explain_query_expands_the_requested_presets() {
+        let server = RdumpServer::default();
+        let result = server
+            .explain_query_tool(ExplainQueryArgs {
+                query: "ext:rs".to_string(),
+                presets: vec!["rdump-test-preset-that-does-not-exist".to_string()],
+            })
+            .await
+            .expect("tool result");
+        assert_eq!(
+            result.is_error,
+            Some(true),
+            "an unknown preset is reported, so presets are not ignored"
+        );
+    }
+
+    /// MCP: the progress token is echoed unchanged (an integer stays an
+    /// integer) and `progress` increases with every notification, even though
+    /// phase counts restart (`discover` 4000/4000, then `materialize` 0).
+    #[test]
+    fn progress_echoes_the_token_and_only_increases() {
+        let (notifications_tx, mut notifications_rx) = tokio::sync::mpsc::channel(16);
+        let emitter = SearchProgressEmitter {
+            progress_token: serde_json::json!(42),
+            notifications_tx,
+            sequence: Arc::new(AtomicU64::new(0)),
+            metrics: Arc::new(SessionCacheMetrics::default()),
+        };
+        emitter.emit(&phase_event("discover", 4000, Some(4000)));
+        emitter.emit(&phase_event("materialize", 0, None));
+        emitter.emit(&phase_event("evaluate", 3, Some(4000)));
+        let finished: rdump::contracts::ProgressEvent = serde_json::from_value(serde_json::json!({
+            "kind": "finished",
+            "session_id": "s",
+            "returned_files": 0,
+            "returned_matches": 0,
+            "truncated": false,
+        }))
+        .expect("finished event literal");
+        emitter.emit(&finished);
+
+        let mut params = Vec::new();
+        while let Ok(notification) = notifications_rx.try_recv() {
+            params.push(notification.params.expect("progress params"));
+        }
+        let tokens: Vec<_> = params
+            .iter()
+            .map(|p| p.get("progressToken").cloned())
+            .collect();
+        assert!(
+            tokens
+                .iter()
+                .all(|token| token == &Some(serde_json::json!(42))),
+            "the integer token is echoed as an integer: {tokens:?}"
+        );
+        let progress: Vec<u64> = params
+            .iter()
+            .filter_map(|p| p.get("progress").and_then(Value::as_u64))
+            .collect();
+        assert_eq!(
+            progress,
+            vec![1, 2, 3, 4],
+            "strictly increasing: {params:?}"
+        );
+        assert_eq!(
+            params
+                .last()
+                .and_then(|p| p.get("total"))
+                .and_then(Value::as_u64),
+            Some(4),
+            "the final notification completes the total: {params:?}"
+        );
+        assert!(
+            params.first().and_then(|p| p.get("total")).is_none(),
+            "no total before the end: {params:?}"
         );
     }
 

@@ -4,13 +4,16 @@
 
 - Launch `rdump-mcp` as a long-lived stdio subprocess.
 - Requests are independent and safe to pipeline within the configured concurrency limit.
-- At most 64 requests execute at once; beyond that the server stops reading stdin until one finishes.
-- Search work runs in blocking tasks. Sending `notifications/cancelled` with the request's `requestId` stops that search at its next per-file check, or at once if it is still waiting for a search slot; as the MCP specification asks, the cancelled request then gets no response, and any continuation session it created is dropped.
-- Request ids are compared by JSON value (`1` and `"1"` are different requests). A request whose id is still in flight is answered with `invalid_request` and not executed.
-- A panic in a request handler is answered with an internal error.
-- Notifications (messages without an `id`) are never answered. Errors for lines that cannot be tied to a request (oversized, not UTF-8, not JSON-RPC) carry `"id": null`.
-- Shutdown: close stdin. In-flight requests may finish and be answered for up to `RDUMP_MCP_SHUTDOWN_DRAIN_MS` (default 10000); then they are cancelled, and after a further 5 s the server exits, abandoning output the client has not read (even if a stdout write is blocked). If stdout is closed (broken pipe), in-flight searches are cancelled and the server exits with status 0.
-- Backpressure: a client that keeps 64 requests waiting on an unread stdout stops the server from reading stdin until stdout drains or closes.
+- Send `initialize` first: until then, every request except `initialize` and `ping` is answered with `invalid_request`.
+- stdin is always read, so closing stdin and `notifications/cancelled` take effect even when the server is busy. At most 64 requests execute at once; up to 256 more (32 MiB of request text) wait in arrival order, and further requests are answered at once with `server_overloaded` (retry later). `ping` is answered immediately, even at capacity.
+- Search work runs in blocking tasks. Sending `notifications/cancelled` with the request's `requestId` stops that search at its next per-file check, or at once if it is still queued or waiting for a search slot; as the MCP specification asks, the cancelled request then gets no response, and any continuation session it created is dropped. The id can be reused immediately.
+- Request ids are compared by JSON value (`1` and `"1"` are different requests). Ids must be strings or integers that fit in 64 bits; `null`, fractional, larger, boolean, array, and object ids are rejected with `invalid_request`. A request whose id is still queued or in flight is answered with `invalid_request` and not executed.
+- One JSON-RPC object per line: batches (arrays), a missing or wrong `"jsonrpc": "2.0"`, and a non-string `method` are rejected with `invalid_request`; `params` that is not an object gets `invalid_params`.
+- A panic in a request handler is answered with a generic internal error.
+- Notifications (messages without an `id`) are never answered and never run work: only `notifications/cancelled` has an effect. A request method sent without an id (for example `tools/call`) is ignored. Errors for lines that cannot be tied to a request (oversized, not UTF-8, not JSON, invalid id) carry `"id": null`.
+- No output line exceeds the 10 MiB message limit: a response that would (JSON escaping can make a response several times larger than its raw content) is replaced by an error naming the limit (an `isError` tool result for `tools/call`); lower the output limits or use `summary`/`paths`.
+- Shutdown: close stdin. Queued and in-flight requests may finish and be answered for up to `RDUMP_MCP_SHUTDOWN_DRAIN_MS` (default 10000); then queued requests are answered with a cancellation error, in-flight work is cancelled, and after a further 5 s the server exits, abandoning output the client has not read (even if a stdout write is blocked). This bound holds at any load. If stdout is closed (broken pipe), in-flight searches are cancelled and the server exits with status 0.
+- Numeric `RDUMP_MCP_*` settings must be integers; a value that does not parse (for example `60s`) stops the server at startup with a message naming the variable.
 
 ## Safe defaults
 
@@ -35,7 +38,8 @@
 
 - Resources expose docs, capabilities, active config, and presets.
 - `rdump://docs/session-cache` exposes live session-cache limits, eviction counters, and `progress_dropped` (progress notifications dropped because the client read too slowly) for operators.
+- An unknown, expired, or mismatched `continuation_token` is answered like any other search failure: an `isError` tool result with an `invalid_request` error envelope.
 - `rdump://docs/schema-examples` exposes sample request and response payloads for contract validation.
-- Hosts that include `_meta.progressToken` on `tools/call` requests for `search` receive `notifications/progress` updates before the final tool result.
+- Hosts that include `_meta.progressToken` on `tools/call` requests for `search` receive `notifications/progress` updates before the final tool result. The token is echoed unchanged (a number stays a number); `progress` is a sequence number that increases with every notification, the phase and its counts are in `message`, and `total` is set on the final notification.
 - Prompts expose onboarding and conservative search workflow guidance.
 - Tool results can be returned with `is_error=true` and a typed error payload; do not assume protocol-level failure for all tool errors.
