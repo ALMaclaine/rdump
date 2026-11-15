@@ -2,8 +2,7 @@
 //!
 //! `rdump` provides a library-first, semantic code search API. Export groups:
 //! - **Library API**: `SearchOptions`, `SearchResult`, `Match`,
-//!   `SearchResultIterator`, `search_iter`, and `search`. `SqlDialect` is
-//!   re-exported for convenience.
+//!   `SearchResultIterator`, `search_iter`, `search`, and `SqlDialect`.
 //! - **CLI API**: `Cli`, `Commands`, `SearchArgs`, and related enums remain
 //!   public for consumers that embed or extend the CLI.
 //!
@@ -45,8 +44,21 @@
 //! - `async` &mdash; optional Tokio-backed helpers for async runtimes (not required for sync use)
 //!   ```toml
 //!   [dependencies]
-//!   rdump = { version = "0.1", features = ["async"] }
+//!   rdump = { version = "0.2", features = ["async"] }
 //!   ```
+//!
+//! ## Errors
+//! Errors are [`anyhow::Error`]s. `{err}` is the top-level message and `{err:#}` the
+//! whole cause chain. [`request::explicit_error_code`] returns the contract
+//! [`ErrorCode`](rdump_contracts::ErrorCode) when the error carries one, and
+//! `err.chain()` reaches underlying causes such as [`std::io::Error`].
+//!
+//! ## Custom backends
+//! A [`SearchBackend`] owns discovery, metadata, and file reads, but configuration is
+//! not routed through it: presets resolve from `.rdump.toml` at `root` on the *host*
+//! filesystem and from the per-user global config, whatever backend is in use. Pass
+//! queries without presets (or give `root` a host path you control) when the backend is
+//! virtual.
 
 // Dev-dependencies used only by integration tests (unused_crate_dependencies is forbidden).
 #[cfg(test)]
@@ -115,9 +127,34 @@ pub use crate::planner::{
     explain_query, explain_query_with_runtime, repo_language_inventory,
     repo_language_inventory_with_runtime, serialize_query_ast, simplify_query,
 };
-/// SQL dialect used for SQL-aware searches; re-exported so callers can configure
-/// dialects without reaching into internal modules.
-pub use crate::predicates::code_aware::SqlDialect;
+/// SQL dialect used for SQL-aware searches (each has its own tree-sitter query profile).
+///
+/// Defined here rather than in the `#[doc(hidden)]` predicate modules, so it is part of
+/// the supported API.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SqlDialect {
+    /// Dialect-neutral SQL.
+    Generic,
+    /// PostgreSQL.
+    Postgres,
+    /// MySQL / MariaDB.
+    Mysql,
+    /// SQLite.
+    Sqlite,
+}
+
+impl SqlDialect {
+    /// The language-profile key for this dialect (e.g. `sqlpg`).
+    pub fn key(&self) -> &'static str {
+        match self {
+            SqlDialect::Generic => "sql",
+            SqlDialect::Postgres => "sqlpg",
+            SqlDialect::Mysql => "sqlmysql",
+            SqlDialect::Sqlite => "sqlsqlite",
+        }
+    }
+}
+
 #[cfg(feature = "async")]
 pub use async_api::{
     SearchAsyncStream, search_all_async, search_all_async_with_runtime, search_async,
@@ -899,7 +936,9 @@ pub struct SearchReport {
 
 impl SearchReport {
     /// Classifies the report: `PolicySuppressed` when every result's content was
-    /// suppressed, `PartialSuccess` when any content was skipped, else `FullSuccess`.
+    /// suppressed; `PartialSuccess` when any content was skipped, a file was skipped after
+    /// a per-file error, discovery could not read an entry or left files below the
+    /// default depth limit, or a semantic budget ran out; else `FullSuccess`.
     #[must_use]
     pub fn status(&self) -> rdump_contracts::SearchStatus {
         if !self.results.is_empty()
@@ -910,11 +949,15 @@ impl SearchReport {
         {
             return rdump_contracts::SearchStatus::PolicySuppressed;
         }
-        if self
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.kind == content::DiagnosticKind::ContentSkipped)
-        {
+        let incomplete = self.stats.unreadable_entries > 0
+            || self.stats.semantic_budget_exhaustions > 0
+            || self.diagnostics.iter().any(|diagnostic| {
+                matches!(
+                    diagnostic.kind,
+                    content::DiagnosticKind::ContentSkipped | content::DiagnosticKind::WalkWarning
+                )
+            });
+        if incomplete {
             return rdump_contracts::SearchStatus::PartialSuccess;
         }
         rdump_contracts::SearchStatus::FullSuccess
@@ -1522,14 +1565,17 @@ pub fn search_iter(query: &str, options: SearchOptions) -> Result<SearchResultIt
 /// - `options`: Search configuration
 ///
 /// # Returns
-/// A vector of matching results. Short-circuits on the first error from the
-/// iterator.
+/// A vector of matching results. Per-file errors follow [`SearchOptions::error_mode`]:
+/// under `skip_errors` (the default) a failing file is left out (use
+/// [`search_with_stats`] to see why); under `fail_fast` the first one is returned as the
+/// error. `search_all_async` (feature `async`) behaves the same way.
 ///
 /// # Errors
 /// - Invalid query syntax
 /// - Unknown preset name
 /// - Root directory missing or inaccessible
-/// - First per-file error encountered during iteration
+/// - An exhausted execution budget, or an invalid `RDUMP_MAX_SEARCH_MILLIS`
+/// - The first per-file error, under `ErrorMode::FailFast`
 ///
 /// # Examples
 /// Basic usage:

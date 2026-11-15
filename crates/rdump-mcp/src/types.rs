@@ -37,6 +37,11 @@ pub struct SearchArgs {
     /// Result shape: paths, matches, snippets, full, or summary.
     pub output: Option<OutputMode>,
     /// Output limits; omitted fields use the defaults and `null` means the server maximum.
+    /// Unknown limit names are rejected.
+    #[serde(
+        default,
+        deserialize_with = "rdump_contracts::deserialize_request_limits"
+    )]
     pub limits: Option<Limits>,
     /// Lines of context around matches in snippet output.
     pub context_lines: Option<usize>,

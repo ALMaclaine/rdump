@@ -202,7 +202,9 @@ fn request_path_output_is_sorted_and_includes_metadata() {
             other @ (SearchItem::Summary { .. }
             | SearchItem::Matches { .. }
             | SearchItem::Snippets { .. }
-            | SearchItem::Full { .. }) => {
+            | SearchItem::Full { .. }
+            | SearchItem::Unknown
+            | _) => {
                 panic!("expected path item, got {other:?}")
             },
         })
@@ -245,7 +247,9 @@ fn request_path_output_is_sorted_and_includes_metadata() {
             other @ (SearchItem::Summary { .. }
             | SearchItem::Matches { .. }
             | SearchItem::Snippets { .. }
-            | SearchItem::Full { .. }) => {
+            | SearchItem::Full { .. }
+            | SearchItem::Unknown
+            | _) => {
                 panic!("expected path item, got {other:?}")
             },
         }
@@ -417,7 +421,9 @@ fn request_runtime_search_uses_backend_path_metadata_without_host_filesystem() {
         other @ (SearchItem::Summary { .. }
         | SearchItem::Matches { .. }
         | SearchItem::Snippets { .. }
-        | SearchItem::Full { .. }) => {
+        | SearchItem::Full { .. }
+        | SearchItem::Unknown
+        | _) => {
             panic!("expected path item, got {other:?}")
         },
     }

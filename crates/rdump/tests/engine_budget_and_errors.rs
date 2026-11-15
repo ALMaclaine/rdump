@@ -189,21 +189,33 @@ fn cancellation_during_discovery_is_classified_as_cancelled() {
     assert_eq!(classify_error(&err).code, ErrorCode::SearchCancelled);
 }
 
+/// Fifth-pass audit: a budget that ran out during discovery was an `Err`, while one that
+/// ran out a moment later was a truncated page, so the outcome depended on timing. Both
+/// now end the search the same way.
 #[test]
-fn a_budget_exhausted_during_discovery_is_a_budget_error() {
+fn a_budget_exhausted_during_discovery_truncates_like_any_other_budget_cut() {
     let temp = tempdir().unwrap();
     write_files(temp.path(), 3_000);
     let mut tiny = request(temp.path(), "contains:item_2999");
     tiny.execution_budget_ms = Some(1);
-    let err = SearchRequestPager::with_runtime(SearchRuntime::real_fs(), &tiny, "s", None)
-        .expect_err("walking 3,000 files takes longer than 1 ms");
-    let contract = classify_error(&err);
-    assert_eq!(
-        contract.code,
-        ErrorCode::SearchBudgetExceeded,
-        "{contract:?}"
+    let mut pager = SearchRequestPager::with_runtime(SearchRuntime::real_fs(), &tiny, "s", None)
+        .expect("a discovery budget cut is a truncated response, not an error");
+    let page = pager.next_page(|_| {}).expect("page");
+    assert!(page.truncated);
+    assert_eq!(page.truncation_reason.as_deref(), Some("execution_budget"));
+    assert_eq!(page.next_offset, None);
+    let budget_errors: Vec<_> = page
+        .errors
+        .iter()
+        .filter(|error| error.code == ErrorCode::SearchBudgetExceeded)
+        .collect();
+    assert_eq!(budget_errors.len(), 1, "{:?}", page.errors);
+    assert!(
+        budget_errors
+            .iter()
+            .all(|error| error.remediation.retryable)
     );
-    assert!(contract.remediation.retryable);
+    assert!(pager.is_finished());
 }
 
 #[test]

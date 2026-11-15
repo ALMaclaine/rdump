@@ -174,6 +174,8 @@ pub(crate) struct SearchRawIterator {
     cancellation: Option<SearchCancellationToken>,
     cancelled: bool,
     remaining_candidate_bytes: usize,
+    /// A budget error raised during discovery, returned as the first item.
+    pending_budget_error: Option<anyhow::Error>,
 }
 
 impl fmt::Debug for SearchRawIterator {
@@ -201,7 +203,7 @@ impl SearchRawIterator {
             crate::request::apply_profile_budget_defaults(profile, &mut profiled);
         }
         let options = &profiled;
-        let clock = Arc::new(SearchClock::started(search_time_budget(options)));
+        let clock = Arc::new(SearchClock::started(search_time_budget(options)?));
         let canonical_root = backend
             .normalize_root(&options.root)
             .map_err(|err| classify_as(ErrorCode::InvalidRequest, err))?;
@@ -215,7 +217,7 @@ impl SearchRawIterator {
         .map_err(|err| classify_as(ErrorCode::QueryValidation, err))?;
 
         let walk_started = Instant::now();
-        let discovery = backend.discover_with_interrupt(
+        let discovered = backend.discover_with_interrupt(
             &DiscoveryRequest {
                 root: canonical_root.clone(),
                 display_root: options.root.clone(),
@@ -225,7 +227,20 @@ impl SearchRawIterator {
                 ignore_debug: options.ignore_debug,
             },
             &DiscoveryInterrupt::new(clock.deadline(), clock.budget(), cancellation.clone()),
-        )?;
+        );
+        // A budget that runs out during discovery ends the search exactly as one that runs
+        // out later does: the iterator yields the budget error once and stops, so request
+        // pages report `truncation_reason: "execution_budget"` whichever phase it hit.
+        let (discovery, pending_budget_error) = match discovered {
+            Ok(discovery) => (discovery, None),
+            Err(err)
+                if crate::request::explicit_error_code(&err)
+                    == Some(ErrorCode::SearchBudgetExceeded) =>
+            {
+                (crate::backend::DiscoveryReport::default(), Some(err))
+            },
+            Err(err) => return Err(err),
+        };
 
         let candidates: Vec<CandidateEntry> = discovery
             .candidates
@@ -262,6 +277,21 @@ impl SearchRawIterator {
             walk_millis: saturating_millis(walk_started.elapsed()),
             ..Default::default()
         };
+
+        let mut diagnostics = discovery.diagnostics;
+        // Files below the *default* depth cap were left out without the caller asking
+        // for a depth limit; say so instead of reporting a complete search.
+        if options.max_depth.is_none() && stats.max_depth_skipped > 0 {
+            diagnostics.push(SearchDiagnostic::walk_warning(
+                None,
+                format!(
+                    "{} file(s) deeper than the default depth limit of {} were not searched; \
+                     set max_depth to search deeper",
+                    stats.max_depth_skipped,
+                    crate::limits::DEFAULT_MAX_DEPTH
+                ),
+            ));
+        }
 
         let metadata_evaluator = Evaluator::new(
             ast.clone(),
@@ -303,7 +333,7 @@ impl SearchRawIterator {
             canonical_root,
             options: options.clone(),
             stats,
-            diagnostics: discovery.diagnostics,
+            diagnostics,
             clock,
             budget_exhausted: false,
             metadata_evaluator,
@@ -314,6 +344,7 @@ impl SearchRawIterator {
             cancellation,
             cancelled: false,
             remaining_candidate_bytes,
+            pending_budget_error,
         })
     }
 
@@ -331,6 +362,12 @@ impl SearchRawIterator {
 
     pub(crate) fn was_cancelled(&self) -> bool {
         self.cancelled
+    }
+
+    /// Why discovery may have missed files, when it did: unreadable entries or files
+    /// below the default depth cap. Such a search is incomplete, not a full success.
+    pub(crate) fn discovery_gap_message(&self) -> Option<String> {
+        discovery_gap_message(&self.stats, self.options.max_depth.is_none())
     }
 
     /// Whether the search stopped because its execution budget ran out.
@@ -400,6 +437,11 @@ impl Iterator for SearchRawIterator {
     type Item = Result<RawSearchItem>;
 
     fn next(&mut self) -> Option<Self::Item> {
+        if let Some(err) = self.pending_budget_error.take() {
+            self.budget_exhausted = true;
+            self.refresh_runtime_stats();
+            return Some(Err(err));
+        }
         loop {
             if self.budget_exhausted {
                 return None;
@@ -570,18 +612,63 @@ impl Iterator for SearchRawIterator {
 
 impl std::iter::FusedIterator for SearchRawIterator {}
 
+/// Describes the files discovery may have missed (see
+/// [`SearchRawIterator::discovery_gap_message`]); `default_depth` is whether the depth
+/// cap was the default rather than one the caller set.
+pub(crate) fn discovery_gap_message(stats: &SearchStats, default_depth: bool) -> Option<String> {
+    let mut gaps = Vec::new();
+    if stats.unreadable_entries > 0 {
+        gaps.push(format!(
+            "{} entr{} could not be read",
+            stats.unreadable_entries,
+            if stats.unreadable_entries == 1 {
+                "y"
+            } else {
+                "ies"
+            }
+        ));
+    }
+    if default_depth && stats.max_depth_skipped > 0 {
+        gaps.push(format!(
+            "{} file(s) were below the default depth limit of {}",
+            stats.max_depth_skipped,
+            crate::limits::DEFAULT_MAX_DEPTH
+        ));
+    }
+    (!gaps.is_empty()).then(|| format!("Discovery may have missed files: {}", gaps.join("; ")))
+}
+
 /// The execution budget: `options.execution_budget_ms` when positive, otherwise a
 /// positive `RDUMP_MAX_SEARCH_MILLIS` from the environment, otherwise none.
-fn search_time_budget(options: &SearchOptions) -> Option<Duration> {
+///
+/// # Errors
+/// An `RDUMP_MAX_SEARCH_MILLIS` that is not a whole number of milliseconds (for example
+/// `5s`) is an invalid request: ignoring it would silently run without a budget.
+fn search_time_budget(options: &SearchOptions) -> Result<Option<Duration>> {
     if let Some(value) = options.execution_budget_ms.filter(|value| *value > 0) {
-        return Some(Duration::from_millis(value));
+        return Ok(Some(Duration::from_millis(value)));
     }
+    let Some(raw) = std::env::var_os("RDUMP_MAX_SEARCH_MILLIS") else {
+        return Ok(None);
+    };
+    parse_budget_env(&raw.to_string_lossy())
+}
 
-    std::env::var("RDUMP_MAX_SEARCH_MILLIS")
-        .ok()
-        .and_then(|value| value.parse::<u64>().ok())
-        .filter(|value| *value > 0)
-        .map(Duration::from_millis)
+/// Parses an `RDUMP_MAX_SEARCH_MILLIS` value; `0` or empty means no budget.
+fn parse_budget_env(raw: &str) -> Result<Option<Duration>> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let millis = trimmed.parse::<u64>().map_err(|err| {
+        classify_as(
+            ErrorCode::InvalidRequest,
+            anyhow!(
+                "RDUMP_MAX_SEARCH_MILLIS must be a whole number of milliseconds, got {trimmed:?}: {err}"
+            ),
+        )
+    })?;
+    Ok((millis > 0).then(|| Duration::from_millis(millis)))
 }
 
 fn budget_error(clock: &SearchClock) -> Option<anyhow::Error> {
@@ -656,4 +743,39 @@ pub(crate) fn validate_ast_predicates(
 fn is_semantic_key(key: &PredicateKey) -> bool {
     predicates::semantic_predicate_keys().contains(key)
         || predicates::react_predicate_keys().contains(key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_budget_env;
+    use std::time::Duration;
+
+    /// Fifth-pass audit: `RDUMP_MAX_SEARCH_MILLIS=5s` was silently ignored, so the search
+    /// ran with no budget at all.
+    #[test]
+    fn invalid_budget_env_values_are_errors_that_name_the_variable() {
+        for bad in ["5s", "-1", "1.5", "lots"] {
+            let Err(err) = parse_budget_env(bad) else {
+                panic!("{bad:?} must be rejected");
+            };
+            assert!(
+                format!("{err}").contains("RDUMP_MAX_SEARCH_MILLIS"),
+                "{err}"
+            );
+            assert_eq!(
+                crate::request::explicit_error_code(&err),
+                Some(rdump_contracts::ErrorCode::InvalidRequest)
+            );
+        }
+        assert_eq!(
+            parse_budget_env("250").ok().flatten(),
+            Some(Duration::from_millis(250))
+        );
+        assert_eq!(
+            parse_budget_env(" 250 ").ok().flatten(),
+            Some(Duration::from_millis(250))
+        );
+        assert!(parse_budget_env("0").is_ok_and(|budget| budget.is_none()));
+        assert!(parse_budget_env("").is_ok_and(|budget| budget.is_none()));
+    }
 }

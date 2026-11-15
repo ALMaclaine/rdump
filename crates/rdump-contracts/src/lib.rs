@@ -31,7 +31,9 @@ const fn default_true() -> bool {
 ///
 /// New variants may be added in minor releases. Rust code must match with a wildcard
 /// arm; a value this version does not know deserializes as `Unknown`, so an older
-/// client still parses a response from a newer server. rdump never produces `Unknown`.
+/// client still parses a response from a newer server. rdump never produces `Unknown`,
+/// and serializing it is an error (the original value is not kept, so writing anything
+/// would misreport it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
@@ -53,7 +55,7 @@ pub enum SearchStatus {
     /// reported; the accompanying error says why.
     Failed,
     /// A value introduced by a newer rdump that this version does not know.
-    #[serde(other)]
+    #[serde(other, skip_serializing)]
     #[schemars(skip)]
     Unknown,
 }
@@ -94,18 +96,32 @@ pub enum LanguageSupportTier {
 }
 
 /// Whether a result represents a whole file or specific ranges within it.
+///
+/// Response-only: new variants may be added in minor releases. Rust code must match with
+/// a wildcard arm; a value this version does not know deserializes as `Unknown` (never
+/// produced by rdump; serializing it is an error).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum ResultKind {
     /// The file matched as a whole (only metadata/path predicates applied).
     WholeFile,
     /// The file matched at one or more line/byte ranges.
     Ranged,
+    /// A value introduced by a newer rdump that this version does not know.
+    #[serde(other, skip_serializing)]
+    #[schemars(skip)]
+    Unknown,
 }
 
 /// How the backend produced [`FileIdentity::resolved_path`].
+///
+/// Response-only: new variants may be added in minor releases. Rust code must match with
+/// a wildcard arm; a value this version does not know deserializes as `Unknown` (never
+/// produced by rdump; serializing it is an error).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum PathResolution {
     /// The backend supplied its preferred normalized identity path.
     ///
@@ -115,6 +131,10 @@ pub enum PathResolution {
     /// The backend could not provide its preferred normalized identity path and
     /// fell back to a less-stable projection.
     Fallback,
+    /// A value introduced by a newer rdump that this version does not know.
+    #[serde(other, skip_serializing)]
+    #[schemars(skip)]
+    Unknown,
 }
 
 /// Identity of a file in a result, in several projections.
@@ -150,7 +170,9 @@ pub struct PathMetadata {
 ///
 /// New variants may be added in minor releases. Rust code must match with a wildcard
 /// arm; a value this version does not know deserializes as `Unknown`, so an older
-/// client still parses a response from a newer server. rdump never produces `Unknown`.
+/// client still parses a response from a newer server. rdump never produces `Unknown`,
+/// and serializing it is an error (the original value is not kept, so writing anything
+/// would misreport it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
@@ -164,7 +186,7 @@ pub enum SemanticSkipReason {
     /// The semantic time or match budget ran out before the file was evaluated.
     BudgetExhausted,
     /// A value introduced by a newer rdump that this version does not know.
-    #[serde(other)]
+    #[serde(other, skip_serializing)]
     #[schemars(skip)]
     Unknown,
 }
@@ -349,10 +371,13 @@ impl<'de> Deserialize<'de> for LimitValue {
 
 /// Output limits for a search. Omitted fields use the profile default.
 ///
-/// Unknown fields are rejected, so a misspelled limit (for example `max_result`) is an
-/// error instead of silently running with the default.
+/// `Limits` also appears in responses (for example
+/// [`CapabilityMetadata::default_limits`]), so the type itself ignores unknown fields:
+/// a newer server may report a limit this version does not know. Requests are strict
+/// instead: [`SearchRequest::limits`] is read with [`deserialize_request_limits`], so a
+/// misspelled limit (for example `max_result`) is an error rather than silently running
+/// with the default.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
 pub struct Limits {
     /// Maximum number of result items (files) returned.
     #[serde(default, skip_serializing_if = "LimitValue::is_unset")]
@@ -375,6 +400,86 @@ pub struct Limits {
     /// Maximum number of per-file errors recorded before stopping.
     #[serde(default, skip_serializing_if = "LimitValue::is_unset")]
     pub max_errors: LimitValue,
+}
+
+/// The request-side wire form of [`Limits`]: the same fields, unknown fields rejected.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StrictLimits {
+    #[serde(default)]
+    max_results: LimitValue,
+    #[serde(default)]
+    max_matches_per_file: LimitValue,
+    #[serde(default)]
+    max_bytes_per_file: LimitValue,
+    #[serde(default)]
+    max_total_bytes: LimitValue,
+    #[serde(default)]
+    max_match_bytes: LimitValue,
+    #[serde(default)]
+    max_snippet_bytes: LimitValue,
+    #[serde(default)]
+    max_errors: LimitValue,
+}
+
+impl From<StrictLimits> for Limits {
+    fn from(strict: StrictLimits) -> Self {
+        Self {
+            max_results: strict.max_results,
+            max_matches_per_file: strict.max_matches_per_file,
+            max_bytes_per_file: strict.max_bytes_per_file,
+            max_total_bytes: strict.max_total_bytes,
+            max_match_bytes: strict.max_match_bytes,
+            max_snippet_bytes: strict.max_snippet_bytes,
+            max_errors: strict.max_errors,
+        }
+    }
+}
+
+/// The result of [`deserialize_request_limits`].
+pub type RequestLimitsResult<E> = Result<Option<Limits>, E>;
+
+/// Deserializes an optional request-side [`Limits`], rejecting unknown fields.
+///
+/// Use with `#[serde(default, deserialize_with = "...")]` on request types that embed
+/// `Option<Limits>` (as [`SearchRequest::limits`] does); pair it with
+/// [`request_limits_schema`] so the published schema says the object is closed.
+///
+/// # Errors
+/// Fails on an unknown field or an invalid limit value.
+pub fn deserialize_request_limits<'de, D>(deserializer: D) -> RequestLimitsResult<D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<StrictLimits>::deserialize(deserializer)?.map(Limits::from))
+}
+
+/// JSON Schema for an optional request-side [`Limits`]: the `Limits` object with
+/// `additionalProperties: false`, or `null`.
+pub fn request_limits_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    let mut object = Limits::json_schema(generator);
+    let _previous = object.insert(
+        "additionalProperties".to_string(),
+        schemars::Schema::from(false).to_value(),
+    );
+    schemars::json_schema!({ "anyOf": [object, { "type": "null" }] })
+}
+
+/// Schema stand-in for [`SearchRequest::limits`] (see [`request_limits_schema`]).
+struct RequestLimitsSchema;
+
+impl JsonSchema for RequestLimitsSchema {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> Cow<'static, str> {
+        Cow::Borrowed("RequestLimits")
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        request_limits_schema(generator)
+    }
 }
 
 /// How paths are rendered in result `path` fields.
@@ -437,8 +542,10 @@ pub struct SearchRequest {
     /// Result shape; defaults per surface.
     #[serde(default)]
     pub output: Option<OutputMode>,
-    /// Output limits; omitted limits use the execution profile defaults.
-    #[serde(default)]
+    /// Output limits; omitted limits use the execution profile defaults. Unknown limit
+    /// names are rejected.
+    #[serde(default, deserialize_with = "deserialize_request_limits")]
+    #[schemars(with = "RequestLimitsSchema")]
     pub limits: Option<Limits>,
     /// Lines of context around matches in snippet output.
     #[serde(default)]
@@ -548,7 +655,9 @@ impl Default for SearchRequest {
 ///
 /// New variants may be added in minor releases. Rust code must match with a wildcard
 /// arm; a value this version does not know deserializes as `Unknown`, so an older
-/// client still parses a response from a newer server. rdump never produces `Unknown`.
+/// client still parses a response from a newer server. rdump never produces `Unknown`,
+/// and serializing it is an error (the original value is not kept, so writing anything
+/// would misreport it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
@@ -574,7 +683,7 @@ pub enum ErrorCode {
     /// An unexpected internal error (a bug).
     Internal,
     /// A value introduced by a newer rdump that this version does not know.
-    #[serde(other)]
+    #[serde(other, skip_serializing)]
     #[schemars(skip)]
     Unknown,
 }
@@ -748,8 +857,12 @@ pub struct SearchResponse {
 /// `content_state` describes whether content was loaded or withheld by policy
 /// (absent when not applicable); `semantic_skip_reasons` lists why semantic
 /// predicates were not evaluated.
+///
+/// Response-only: new item kinds may be added in minor releases. Rust code must match
+/// with a wildcard arm; an unknown `kind` deserializes as [`SearchItem::Unknown`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum SearchItem {
     /// A matching path with metadata.
     Path {
@@ -868,6 +981,11 @@ pub enum SearchItem {
         /// Whether this item was shortened by limits.
         item_truncated: bool,
     },
+    /// An item kind introduced by a newer rdump that this version does not know; its
+    /// fields are discarded. Never produced by rdump; serializing it is an error.
+    #[serde(other, skip_serializing)]
+    #[schemars(skip)]
+    Unknown,
 }
 
 /// One match within a file.
@@ -1102,7 +1220,9 @@ pub struct ErrorEnvelope {
 ///
 /// New variants may be added in minor releases. Rust code must match with a wildcard
 /// arm; a value this version does not know deserializes as `Unknown`, so an older
-/// client still parses a response from a newer server. rdump never produces `Unknown`.
+/// client still parses a response from a newer server. rdump never produces `Unknown`,
+/// and serializing it is an error (the original value is not kept, so writing anything
+/// would misreport it).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
@@ -1153,7 +1273,7 @@ pub enum ProgressEvent {
     },
     /// An event kind introduced by a newer rdump that this version does not know;
     /// its fields are discarded.
-    #[serde(other)]
+    #[serde(other, skip_serializing)]
     #[schemars(skip)]
     Unknown,
 }
@@ -1161,8 +1281,9 @@ pub enum ProgressEvent {
 #[cfg(test)]
 mod tests {
     use super::{
-        ErrorCode, LimitValue, Limits, ProgressEvent, SearchRequest, SearchResponse, SearchStats,
-        SearchStatus, SemanticSkipReason,
+        CapabilityMetadata, ErrorCode, LimitValue, Limits, PathResolution, ProgressEvent,
+        ResultKind, SearchItem, SearchRequest, SearchResponse, SearchStats, SearchStatus,
+        SemanticSkipReason,
     };
 
     #[test]
@@ -1180,6 +1301,42 @@ mod tests {
         // Known values still parse to themselves.
         let known: SearchStatus = serde_json::from_str("\"failed\"").expect("known");
         assert_eq!(known, SearchStatus::Failed);
+        // Response-only enums are forward-compatible too.
+        let kind: ResultKind = serde_json::from_str("\"partial_file\"").expect("result kind");
+        assert_eq!(kind, ResultKind::Unknown);
+        let resolution: PathResolution =
+            serde_json::from_str("\"virtual\"").expect("path resolution");
+        assert_eq!(resolution, PathResolution::Unknown);
+        let item: SearchItem =
+            serde_json::from_str(r#"{"kind":"counts","path":"a.rs","n":3}"#).expect("item");
+        assert_eq!(item, SearchItem::Unknown);
+    }
+
+    /// Fifth-pass audit: `Unknown` re-serialized as `"unknown"`, so a proxy that parsed
+    /// and re-emitted a response silently replaced the newer value. The original is not
+    /// kept, so serializing `Unknown` must fail instead.
+    #[test]
+    fn unknown_values_refuse_to_serialize() {
+        assert!(serde_json::to_string(&SearchStatus::Unknown).is_err());
+        assert!(serde_json::to_string(&ErrorCode::Unknown).is_err());
+        assert!(serde_json::to_string(&SemanticSkipReason::Unknown).is_err());
+        assert!(serde_json::to_string(&ProgressEvent::Unknown).is_err());
+        assert!(serde_json::to_string(&ResultKind::Unknown).is_err());
+        assert!(serde_json::to_string(&PathResolution::Unknown).is_err());
+        assert!(serde_json::to_string(&SearchItem::Unknown).is_err());
+        // Known values are unaffected.
+        assert_eq!(
+            serde_json::to_string(&SearchStatus::Failed).expect("known"),
+            "\"failed\""
+        );
+    }
+
+    /// Request-side enums stay strict: an unknown `output` is a request error.
+    #[test]
+    fn request_enums_reject_unknown_values() {
+        let err = serde_json::from_str::<SearchRequest>(r#"{"query":"x","output":"table"}"#)
+            .expect_err("unknown output mode");
+        assert!(err.to_string().contains("table"), "{err}");
     }
 
     #[test]
@@ -1279,8 +1436,20 @@ mod tests {
 
     #[test]
     fn misspelled_limits_and_request_fields_are_rejected() {
-        let err = serde_json::from_str::<Limits>(r#"{"max_result":1}"#).expect_err("typo");
-        assert!(err.to_string().contains("max_result"), "{err}");
+        // `Limits` is also a response type: a limit from a newer server is ignored there.
+        let newer = serde_json::from_str::<Limits>(r#"{"max_results":1,"max_future":2}"#)
+            .expect("response-side limits stay open");
+        assert_eq!(newer.max_results, LimitValue::Value(1));
+        let capabilities = serde_json::from_value::<CapabilityMetadata>(serde_json::json!({
+            "schema_version": "rdump.v9",
+            "supported_outputs": ["paths"],
+            "default_context_lines": 2,
+            "stability": [],
+            "default_limits": { "max_results": 50, "max_future": 3 },
+            "coordinate_semantics": { "line_numbers": "", "columns": "", "byte_ranges": "" },
+            "execution_profiles": ["agent"]
+        }));
+        assert!(capabilities.is_ok(), "{capabilities:?}");
         let typo = serde_json::from_str::<SearchRequest>(r#"{"query":"x","exection_budget_ms":5}"#)
             .expect_err("typo");
         assert!(typo.to_string().contains("exection_budget_ms"), "{typo}");

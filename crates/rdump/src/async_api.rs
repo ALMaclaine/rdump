@@ -50,6 +50,13 @@ static SEARCH_SEMAPHORE: LazyLock<Arc<Semaphore>> = LazyLock::new(|| {
 });
 static ASYNC_SESSION_COUNTER: AtomicU64 = AtomicU64::new(1);
 
+/// The Tokio runtime the async API runs on, or an error when called outside one (instead
+/// of the panic `tokio::task::spawn_blocking` would raise).
+fn current_runtime() -> Result<tokio::runtime::Handle> {
+    tokio::runtime::Handle::try_current()
+        .context("rdump's async API must be called from within a Tokio 1.x runtime")
+}
+
 /// Stream of search results returned by the async API.
 ///
 /// Dropping the stream cancels the underlying search (see the module docs).
@@ -84,9 +91,13 @@ impl Stream for SearchAsyncStream {
 /// A stream of `Result<SearchResult>` items.
 ///
 /// # Errors
-/// Returns `Err` only if the process-wide search limiter has been closed. Invalid
-/// query syntax, an unknown preset, or a missing or inaccessible root are delivered
-/// as the stream's first (and only) item, as are per-file errors in later items.
+/// Returns `Err` only when called outside a Tokio 1.x runtime or if the process-wide
+/// search limiter has been closed. Invalid query syntax, an unknown preset, or a missing
+/// or inaccessible root are delivered as the stream's first (and only) item.
+///
+/// Every per-file error is delivered as an `Err` item, whatever
+/// [`SearchOptions::error_mode`] says: like [`crate::search_iter`], the
+/// stream leaves skipping to the consumer. [`search_all_async`] applies the error mode.
 ///
 /// # Examples
 /// ```rust
@@ -146,7 +157,7 @@ where
 /// returned `Err`; see the module docs for progress-event timing.
 ///
 /// # Errors
-/// Returns an error only if the process-wide search limiter has been closed.
+/// Same as [`search_async`].
 pub async fn search_async_with_runtime_and_progress<F>(
     runtime: SearchRuntime,
     query: &str,
@@ -156,6 +167,7 @@ pub async fn search_async_with_runtime_and_progress<F>(
 where
     F: FnMut(rdump_contracts::ProgressEvent) + Send + 'static,
 {
+    let runtime_handle = current_runtime()?;
     let query = query.to_string();
     let policy = search_execution_policy();
     let (tx, rx) = mpsc::channel(policy.async_channel_capacity);
@@ -176,11 +188,15 @@ where
 
     let root = options.root.display().to_string();
     let runtime = runtime.clone();
-    let handle = tokio::task::spawn_blocking(move || {
+    let handle = runtime_handle.spawn_blocking(move || {
+        // Query/preset errors are reported by `search_raw_iter` below; here the raw query
+        // stands in for an effective query that cannot be resolved.
+        let effective_query = crate::planner::resolve_effective_query(&query, &options)
+            .unwrap_or_else(|_| query.clone());
         progress(rdump_contracts::ProgressEvent::Started {
             session_id: session_id.clone(),
             query: query.clone(),
-            effective_query: query.clone(),
+            effective_query,
             root,
             queue_wait_millis,
         });
@@ -253,7 +269,7 @@ where
     });
 
     // Detached watcher: surfaces a panicked/cancelled blocking task as a stream error.
-    let _join_watcher = tokio::spawn(async move {
+    let _join_watcher = runtime_handle.spawn(async move {
         if let Err(err) = handle.await {
             // A failed send means the receiver was dropped: the caller cancelled.
             drop(
@@ -284,11 +300,18 @@ where
 /// # Returns
 /// A vector of all matching files with their content loaded.
 ///
+/// Per-file errors follow [`SearchOptions::error_mode`] exactly as in the synchronous
+/// [`crate::search`]: under `skip_errors` (the default) a failing file is
+/// skipped; under `fail_fast` the first one is returned as the error. An exhausted
+/// execution budget or a cancellation is always an error.
+///
 /// # Errors
+/// - Called outside a Tokio 1.x runtime
 /// - Invalid query syntax
 /// - Unknown preset name
 /// - Root directory missing or inaccessible
-/// - First per-file error encountered during iteration
+/// - An exhausted execution budget
+/// - The first per-file error, under `fail_fast`
 ///
 /// # Examples
 /// ```rust
@@ -300,7 +323,7 @@ where
 /// #   let dir = tempdir()?;
 /// #   std::fs::write(dir.path().join("main.rs"), "fn main() {}")?;
 /// #   let options = SearchOptions { root: dir.path().to_path_buf(), ..Default::default() };
-/// let results = search_all_async("func:main", SearchOptions::default()).await?;
+/// let results = search_all_async("func:main", options).await?;
 /// assert!(!results.is_empty());
 /// #   Ok(())
 /// # }
@@ -322,8 +345,33 @@ pub async fn search_all_async_with_runtime(
     query: &str,
     options: SearchOptions,
 ) -> Result<Vec<SearchResult>> {
-    use futures::StreamExt;
-
-    let stream = search_async_with_runtime(runtime, query, options).await?;
-    stream.collect::<Vec<_>>().await.into_iter().collect()
+    let runtime_handle = current_runtime()?;
+    let permit = SEARCH_SEMAPHORE
+        .clone()
+        .acquire_owned()
+        .await
+        .context("search limiter is closed")?;
+    let cancellation = SearchCancellationToken::new();
+    // Dropping this future cancels the search, as dropping a stream does.
+    let _cancel_on_drop = CancelOnDrop::new(cancellation.clone());
+    let query = query.to_string();
+    let task = runtime_handle.spawn_blocking(move || {
+        let _permit = permit;
+        let error_mode = options.error_mode;
+        // The same collector as the synchronous `search`, so both honor `error_mode`.
+        crate::backend::collect_search_report(
+            &runtime,
+            &query,
+            &options,
+            error_mode,
+            Some(cancellation),
+        )
+        .map(|report| report.results)
+    });
+    task.await.map_err(|err| {
+        crate::request::classify_as(
+            rdump_contracts::ErrorCode::AsyncJoin,
+            anyhow::anyhow!("search task failed to join: {err}"),
+        )
+    })?
 }

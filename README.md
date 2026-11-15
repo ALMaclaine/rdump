@@ -2,9 +2,9 @@
 
 **`rdump` is a next-generation, command-line tool for developers. It finds and processes files by combining filesystem metadata, content matching, and deep structural code analysis.**
 
-[![Build Status](https://img.shields.io/github/actions/workflow/status/user/repo/rust.yml?branch=main)](https://github.com/user/repo/actions)
+[![Build Status](https://img.shields.io/github/actions/workflow/status/almaclaine/rdump/rdump-mcp.yml?branch=main)](https://github.com/almaclaine/rdump/actions/workflows/rdump-mcp.yml)
 [![Crates.io](https://img.shields.io/crates/v/rdump.svg)](https://crates.io/crates/rdump)
-[![License](https://img.shields.io/crates/l/rdump.svg)](https://github.com/user/repo/blob/main/LICENSE)
+[![License](https://img.shields.io/crates/l/rdump.svg)](https://crates.io/crates/rdump)
 
 It's a developer's swiss-army knife for code discovery. It goes beyond the text-based search of tools like `grep` and `ripgrep` by using **tree-sitter** to parse your code into a syntax tree. This allows you to ask questions that are impossible for other tools to answer efficiently:
 
@@ -203,7 +203,7 @@ Pre-compiled binaries for Linux, macOS, and Windows are available on the [**GitH
 
 ### From Source
 To build `rdump` from source, you'll need `git` and the Rust toolchain.```sh
-git clone https://github.com/user/repo.git
+git clone https://github.com/almaclaine/rdump.git
 cd rdump
 cargo build --release
 # The executable will be at ./target/release/rdump
@@ -216,32 +216,32 @@ cargo build --release
 
 -   **Find potential hardcoded secrets, ignoring test data:**
     ```sh
-    rdump "str:/[A-Za-z0-9_\\-]{20,}/ & !path:test"
+    rdump search "str:/[A-Za-z0-9_\\-]{20,}/ & !path:test"
     ```
 -   **Locate all disabled or skipped tests:**
     ```sh
-    rdump "(comment:ignore | comment:skip) & name:*test*"
+    rdump search "(comment:ignore | comment:skip) & name:*test*"
     ```
 -   **Find all raw SQL queries that are not in a `db` or `repository` package:**
     ```sh
-    rdump "str:/SELECT.*FROM/ & !(path:/db/ | path:/repository/)"
+    rdump search "str:/SELECT.*FROM/ & !(path:/db/ | path:/repository/)"
     ```
 
 ### Refactoring & Maintenance
 
 -   **Find all call sites of a function to analyze its usage before changing its signature:**
     ```sh
-    rdump "call:process_payment" --format hunks -C 3
+    rdump search "call:process_payment" --format hunks -C 3
     ```
 -   **Identify "god files" that might need to be broken up:**
     List Go files over 50KB.
     ```sh
-    rdump "ext:go & size:>50kb" --format find
+    rdump search "ext:go & size:>50kb" --format find
     ```
 -   **Clean up dead code:** Find functions that have no corresponding calls within the project.
     ```sh
     # This is a two-step process, but rdump helps find the candidates
-    rdump "ext:py & func:." --format json > funcs.json
+    rdump search "ext:py & func:." --format json > funcs.json
     # Then, a script could check which function names from funcs.json are never found with a `call:` query.
     ```
 
@@ -249,30 +249,30 @@ cargo build --release
 
 -   **Find all React components using `useState` but not `useCallback`, which could indicate performance issues:**
     ```sh
-    rdump "ext:tsx & hook:useState & !hook:useCallback"
+    rdump search "ext:tsx & hook:useState & !hook:useCallback"
     ```
 -   **List all custom hooks defined in the project:**
     ```sh
-    rdump "customhook:." --format hunks
+    rdump search "customhook:." --format hunks
     ```
 -   **Find all usages of a specific component, e.g., `<Button>`, that are missing a `disabled` prop:**
     ```sh
-    rdump "element:Button & !prop:disabled"
+    rdump search "element:Button & !prop:disabled"
     ```
 
 ### DevOps & Automation
 
 -   **Find all Dockerfiles that don't pin to a specific image digest:**
     ```sh
-    rdump "name:Dockerfile & !contains:/@sha256:/"
+    rdump search "name:Dockerfile & !contains:/@sha256:/"
     ```
 -   **List all TOML configuration files larger than 1KB that have been changed in the last 2 days:**
     ```sh
-    rdump "ext:toml & size:>1kb & modified:<2d" --format find
+    rdump search "ext:toml & size:>1kb & modified:>2d" --format find
     ```
 -   **Pipe files to another command:** Delete all `.tmp` files older than a week.
     ```sh
-    rdump "ext:tmp & modified:>7d" --format paths | xargs rm -v
+    rdump search "ext:tmp & modified:<7d" --format paths | xargs rm -v
     ```
 
 ---
@@ -295,7 +295,7 @@ Your shell (Bash, Zsh, etc.) interprets characters like `&` and `|` before `rdum
     -   The shell tries to run `rdump ext:rs` in the background. This is not what you want.
 -   **INCORRECT:** `rdump ext:rs && contains:foo`
     -   `rdump` doesn't understand the `&&` operator. Its operator is a single `&`.
--   **CORRECT:** `rdump "ext:rs & contains:foo"`
+-   **CORRECT:** `rdump search "ext:rs & contains:foo"`
     -   The shell passes the entire string `"ext:rs & contains:foo"` as a single argument to `rdump`, which can then parse it correctly.
 
 ### Evaluation Order & Performance Tips
@@ -321,7 +321,7 @@ Your shell (Bash, Zsh, etc.) interprets characters like `&` and `|` before `rdum
 | `in` | `in:"src/api"` | Matches if a file is in the *exact* directory `src/api`. Not recursive. |
 | `in` | `in:"src/**"` | With a glob, matches files recursively under `src`. |
 | `size`| `size:>=10kb` | Filters by size. Operators: `>`, `<`, `=`. Units: `b`, `kb`, `mb`, `gb`. |
-| `modified`| `modified:<2d` | Filters by modification time. Operators: `>`, `<`, `=`. Units: `s`, `m`, `h`, `d`, `w`, `y`. |
+| `modified`| `modified:>2d` | Filters by modification time. `>2d`: changed within the last 2 days (newer than now − 2d); `<2d`: older than that; `=` matches a date. Units: `s`, `m`, `h`, `d`, `w`, `y`. |
 
 ### Predicate Reference: Content
 
@@ -366,15 +366,15 @@ For files with `.jsx` and `.tsx` extensions.
 ### Advanced Querying Techniques
 
 -   **The "Match Any" Wildcard:** Using a single dot `.` as a value for a semantic predicate means "match any value".
-    -   `rdump "ext:rs & struct:."` &mdash; Find all Rust files that contain **any** struct definition.
-    -   `rdump "ext:py & !import:."` &mdash; Find all Python files that have **no** import statements.
+    -   `rdump search "ext:rs & struct:."` &mdash; Find all Rust files that contain **any** struct definition.
+    -   `rdump search "ext:py & !import:."` &mdash; Find all Python files that have **no** import statements.
 
 -   **Searching for Absence:** The `!` operator is very powerful when combined with the wildcard.
-    -   `rdump "ext:js & !func:."` &mdash; Find JavaScript files that contain no functions (e.g., pure data/config files).
+    -   `rdump search "ext:js & !func:."` &mdash; Find JavaScript files that contain no functions (e.g., pure data/config files).
 
 -   **Negating Groups:** Find Rust files that are *not* in the `tests` or `benches` directory.
     ```sh
-    rdump "ext:rs & !(path:tests/ | path:benches/)"
+    rdump search "ext:rs & !(path:tests/ | path:benches/)"
     ```
 
 ---
@@ -382,7 +382,7 @@ For files with `.jsx` and `.tsx` extensions.
 ## 6. Command Reference
 
 ### `rdump search`
-The primary command. Can be run as the default subcommand (e.g., `rdump "ext:rs"` is the same as `rdump search "ext:rs"`).
+The primary command. Always name it: `rdump search "ext:rs"` (there is no default subcommand).
 
 **Usage:** `rdump search [OPTIONS] <QUERY_PARTS>...`
 
@@ -444,12 +444,12 @@ Manages saved query shortcuts in your global config file.
 ### The `config.toml` File
 `rdump` merges settings from a global and a local config file. Local settings override global ones.
 
--   **Global Config:** `~/.config/rdump/config.toml`
--   **Local Config:** `.rdump.toml` (in the current directory or any parent).
+- **Global config:** `rdump/config.toml` in the platform config directory (`~/.config/rdump/` on Linux, `~/Library/Application Support/rdump/` on macOS, `%APPDATA%\rdump\` on Windows; `rdump config path` prints it).
+- **Local config:** `.rdump.toml` at the search root only (parent directories are not searched). Config files must be regular files owned by you.
 
 The primary use is for `presets`:
 ```toml
-# In ~/.config/rdump/config.toml
+# In the global config (`rdump config path`)
 [presets]
 rust-src = "ext:rs & !path:tests/"
 js-check = "ext:js | ext:jsx"
@@ -488,7 +488,7 @@ rust-src = "ext:rs & path:src/ & !path:tests/"
 
 ```toml
 [dependencies]
-rdump = "0.1"
+rdump = "0.2"
 tempfile = "3" # for the examples below
 ```
 
@@ -554,11 +554,12 @@ fn main() -> anyhow::Result<()> {
 
     let options = SearchOptions {
         root: dir.path().to_path_buf(),
-        presets: vec!["rust".to_string()],
         hidden: true,
         no_ignore: false,
         max_depth: Some(5),
         sql_dialect: None,
+        // Every other field keeps its default; presets come from your config files.
+        ..Default::default()
     };
 
     let results = search("func:main", options)?;
@@ -663,37 +664,68 @@ fn main() -> anyhow::Result<()> {
 
 ### Async Support
 
-`rdump` is synchronous; integrate with async via `spawn_blocking`:
+Enable the `async` feature for a Tokio-based API: `search_async` streams results with
+backpressure and `search_all_async` collects them (it follows `error_mode` exactly like
+`search`). Both must run inside a Tokio runtime.
+
+```toml
+[dependencies]
+rdump = { version = "0.2", features = ["async"] }
+```
 
 ```rust
-use rdump::{search, SearchOptions};
+use rdump::{search_all_async, SearchOptions};
 use tempfile::tempdir;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let dir = tempdir()?;
     std::fs::write(dir.path().join("main.rs"), "fn main() {}")?;
-    let root = dir.path().to_path_buf();
 
-    let results = tokio::task::spawn_blocking(move || {
-        search(
-            "func:main",
-            SearchOptions {
-                root,
-                ..Default::default()
-            },
-        )
-    })
-    .await??;
+    let results = search_all_async(
+        "func:main",
+        SearchOptions {
+            root: dir.path().to_path_buf(),
+            ..Default::default()
+        },
+    )
+    .await?;
 
     println!("Found {}", results.len());
     Ok(())
 }
 ```
 
+Without the feature, call the synchronous API from `tokio::task::spawn_blocking`.
+
 ### Query Language Reference (Core Predicates)
 
-| Predicate | Description | Example |\n|-----------|-------------|---------|\n| `ext:` | File extension | `ext:rs` |\n| `name:` | File name glob | `name:*test*.rs` |\n| `path:` | Substring in path | `path:src/lib` |\n| `size:` | File size | `size:>10kb` |\n| `modified:` | Modified time | `modified:<2d` |\n| `contains:` | Literal content | `contains:\"TODO\"` |\n| `matches:` | Regex content | `matches:\"fn [a-z_]+\"` |\n| `func:` | Function or method | `func:main` |\n| `class:`/`struct:` | Type definitions | `struct:User` |\n| `call:` | Function/method call | `call:process` |\n| `import:` | Imports/uses | `import:serde` |\n| `hook:` | React hook | `hook:useState` |\n| `customhook:` | Custom React hook | `customhook:useAuth` |\n\nCombine with `&`, `|`, `!`, and parentheses: `ext:rs & (func:new | func:default)`.\n\n### Links\n- Rustdoc: run `cargo doc --open` locally; docs.rs after publish\n- Examples: `examples/basic_search.rs`, `examples/streaming_search.rs`\n\n---\n\n## 10. Extending `rdump`: Adding a New Language\n*** End Patch
+| Predicate | Description | Example |
+|-----------|-------------|---------|
+| `ext:` | File extension | `ext:rs` |
+| `name:` | File name glob | `name:*test*.rs` |
+| `path:` | Substring in path | `path:src/lib` |
+| `size:` | File size | `size:>10kb` |
+| `modified:` | Modified time | `modified:<2d` |
+| `contains:` | Literal content | `contains:"TODO"` |
+| `matches:` | Regex content | `matches:"fn [a-z_]+"` |
+| `func:` | Function or method | `func:main` |
+| `class:`/`struct:` | Type definitions | `struct:User` |
+| `call:` | Function/method call | `call:process` |
+| `import:` | Imports/uses | `import:serde` |
+| `hook:` | React hook | `hook:useState` |
+| `customhook:` | Custom React hook | `customhook:useAuth` |
+
+Combine with `&`, `|`, `!`, and parentheses: `ext:rs & (func:new | func:default)`.
+
+### Links
+- Rustdoc: run `cargo doc --open` locally; docs.rs after publish
+- Examples: `examples/basic_search.rs`, `examples/streaming_search.rs`
+
+---
+
+## 10. Extending `rdump`: Adding a New Language
+
 Adding support for a new language is possible if there is a tree-sitter grammar available for it. This involves:
 1.  Adding the `tree-sitter-` grammar crate as a dependency in `Cargo.toml`.
 2.  Creating a new module in `src/predicates/code_aware/profiles/` (e.g., `lua.rs`).
@@ -716,8 +748,8 @@ Adding support for a new language is possible if there is a tree-sitter grammar 
 ## 11. Performance Benchmarks
 (Illustrative) `rdump` is designed for accuracy and expressiveness, but it's still fast. On a large codebase (e.g., the Linux kernel):
 - `ripgrep "some_string"`: ~0.1s
-- `rdump "contains:some_string"`: ~0.5s
-- `rdump "ext:c & func:some_func"`: ~2.0s
+- `rdump search "contains:some_string"`: ~0.5s
+- `rdump search "ext:c & func:some_func"`: ~2.0s
 
 `rdump` will never beat `ripgrep` on raw text search, but `ripgrep` can't do structural search at all. The power of `rdump` is combining these search paradigms.
 
@@ -822,107 +854,107 @@ Benchmarked on: MacBook Pro M1, 16GB RAM, SSD
 
 ```bash
 # Find all singleton implementations
-rdump "ext:rs & (contains:static & contains:Mutex) | contains:lazy_static"
+rdump search "ext:rs & (contains:static & contains:Mutex) | contains:lazy_static"
 
 # Find all error handling
-rdump "ext:rs & (contains:Result | contains:Option | contains:anyhow)"
+rdump search "ext:rs & (contains:Result | contains:Option | contains:anyhow)"
 
 # Find async functions
-rdump "ext:rs & contains:async fn"
+rdump search "ext:rs & contains:async fn"
 
 # Find all pub functions
-rdump "ext:rs & matches:'pub\\s+(async\\s+)?fn'"
+rdump search "ext:rs & matches:'pub\\s+(async\\s+)?fn'"
 
 # Find functions with too many parameters
-rdump "ext:rs & matches:'fn\\s+\\w+\\s*\\([^)]{100,}\\)'"
+rdump search "ext:rs & matches:'fn\\s+\\w+\\s*\\([^)]{100,}\\)'"
 ```
 
 #### Code Quality Checks
 
 ```bash
 # Find TODOs with assignees
-rdump "matches:'TODO\\([^)]+\\)' & comment:TODO"
+rdump search "matches:'TODO\\([^)]+\\)' & comment:TODO"
 
 # Find magic numbers
-rdump "ext:rs & matches:'[^0-9][0-9]{4,}[^0-9]' & !path:test"
+rdump search "ext:rs & matches:'[^0-9][0-9]{4,}[^0-9]' & !path:test"
 
 # Find long lines (>120 chars)
-rdump "matches:'^.{120,}$'" --format=hunks
+rdump search "matches:'^.{120,}$'" --format=hunks
 
 # Find duplicated string literals
-rdump "str:'error' & !path:test" --format=hunks
+rdump search "str:'error' & !path:test" --format=hunks
 
 # Find files with no documentation
-rdump "ext:rs & !contains://! & !contains:///  & func:pub"
+rdump search "ext:rs & !contains://! & !contains:///  & func:pub"
 ```
 
 #### Security Audits
 
 ```bash
 # Find potential SQL injection
-rdump "contains:format! & contains:SELECT"
+rdump search "contains:format! & contains:SELECT"
 
 # Find hardcoded credentials
-rdump "str:password | str:secret | str:api_key"
+rdump search "str:password | str:secret | str:api_key"
 
 # Find uses of unsafe
-rdump "ext:rs & contains:unsafe"
+rdump search "ext:rs & contains:unsafe"
 
 # Find panic points
-rdump "ext:rs & (contains:panic! | contains:unwrap() | contains:expect()"
+rdump search "ext:rs & (contains:panic! | contains:unwrap() | contains:expect()"
 
 # Find external command execution
-rdump "ext:py & (import:subprocess | import:os & contains:system)"
+rdump search "ext:py & (import:subprocess | import:os & contains:system)"
 ```
 
 #### Refactoring Helpers
 
 ```bash
 # Find all implementations of a trait
-rdump "ext:rs & impl:Serialize"
+rdump search "ext:rs & impl:Serialize"
 
 # Find all callers of a function
-rdump "call:deprecated_function"
+rdump search "call:deprecated_function"
 
 # Find unused imports (candidates)
-rdump "ext:rs & import:regex" --format=paths | while read f; do
+rdump search "ext:rs & import:regex" --format=paths | while read f; do
   if ! grep -q 'Regex\|regex::' "$f"; then echo "$f"; fi
 done
 
 # Find large functions (by line count in hunk)
-rdump "ext:rs & func:." --format=hunks | awk '/^---/{if(c>50)print f;f=$2;c=0}{c++}'
+rdump search "ext:rs & func:." --format=hunks | awk '/^---/{if(c>50)print f;f=$2;c=0}{c++}'
 ```
 
 #### Documentation Generation
 
 ```bash
 # Extract all public API
-rdump "ext:rs & (contains:pub fn | contains:pub struct | contains:pub enum)"
+rdump search "ext:rs & (contains:pub fn | contains:pub struct | contains:pub enum)"
 
 # Find all examples in documentation
-rdump "ext:rs & contains:/// # Example"
+rdump search "ext:rs & contains:/// # Example"
 
 # List all modules
-rdump "name:mod.rs | name:lib.rs" --format=paths
+rdump search "name:mod.rs | name:lib.rs" --format=paths
 
 # Find all feature flags
-rdump "ext:rs & contains:#[cfg(feature"
+rdump search "ext:rs & contains:#[cfg(feature"
 ```
 
 #### Performance Analysis
 
 ```bash
 # Find potential N+1 queries
-rdump "ext:rs & (contains:for & contains:.await)"
+rdump search "ext:rs & (contains:for & contains:.await)"
 
 # Find blocking calls in async context
-rdump "ext:rs & contains:async & (contains:std::fs | contains:std::net)"
+rdump search "ext:rs & contains:async & (contains:std::fs | contains:std::net)"
 
 # Find clone() usage (potential optimization)
-rdump "ext:rs & contains:.clone()" --format=hunks -C 2
+rdump search "ext:rs & contains:.clone()" --format=hunks -C 2
 
 # Find allocations in hot paths
-rdump "path:src/core & (contains:Vec::new | contains:String::new | contains:Box::new)"
+rdump search "path:src/core & (contains:Vec::new | contains:String::new | contains:Box::new)"
 ```
 
 ### Appendix G: Integration Examples
@@ -932,38 +964,38 @@ rdump "path:src/core & (contains:Vec::new | contains:String::new | contains:Box:
 **Batch processing with xargs:**
 ```bash
 # Format all Rust files that contain TODO
-rdump "ext:rs & comment:TODO" --format=paths | xargs rustfmt
+rdump search "ext:rs & comment:TODO" --format=paths | xargs rustfmt
 
 # Delete all generated files
-rdump "name:*.generated.*" --format=paths | xargs rm -v
+rdump search "name:*.generated.*" --format=paths | xargs rm -v
 
 # Count lines in matching files
-rdump "ext:py & path:src/" --format=paths | xargs wc -l
+rdump search "ext:py & path:src/" --format=paths | xargs wc -l
 ```
 
 **Using with git:**
 ```bash
 # Find TODOs in staged files
-git diff --cached --name-only | xargs -I {} rdump "path:{}" --format=hunks
+git diff --cached --name-only | xargs -I {} rdump search "path:{}" --format=hunks
 
 # Search only tracked files
-git ls-files | xargs -I {} rdump "path:{} & contains:FIXME"
+git ls-files | xargs -I {} rdump search "path:{} & contains:FIXME"
 
 # Find changes in specific functions
-rdump "func:handle_request" --format=paths | xargs git log --oneline --
+rdump search "func:handle_request" --format=paths | xargs git log --oneline --
 ```
 
 **Combining with other tools:**
 ```bash
 # Syntax check all matching files
-rdump "ext:py & modified:<1d" --format=paths | xargs python -m py_compile
+rdump search "ext:py & modified:>1d" --format=paths | xargs python -m py_compile
 
 # Run tests for modified modules
-rdump "ext:rs & modified:<1h & path:src/" --format=paths | \
+rdump search "ext:rs & modified:>1h & path:src/" --format=paths | \
   sed 's|src/|tests/|;s|\\.rs|_test.rs|' | xargs cargo test
 
 # Generate documentation index
-rdump "ext:md & path:docs/" --format=json | \
+rdump search "ext:md & path:docs/" --format=json | \
   jq -r '.[].path' | sort | sed 's|^|* |'
 ```
 
@@ -983,7 +1015,7 @@ jobs:
 
       - name: Check for TODOs in production code
         run: |
-          count=$(rdump "!path:test & comment:TODO" --format=count)
+          count=$(rdump search "!path:test & comment:TODO" --format=paths | wc -l)
           if [ "$count" -gt "10" ]; then
             echo "Too many TODOs: $count"
             exit 1
@@ -991,15 +1023,15 @@ jobs:
 
       - name: Check for console.log
         run: |
-          if rdump "ext:ts & !path:test & call:console.log" --format=count | grep -v "^0$"; then
+          if rdump search "ext:ts & !path:test & call:console.log" --format=paths | grep -q .; then
             echo "Found console.log in production code"
-            rdump "ext:ts & call:console.log & !path:test" --format=hunks
+            rdump search "ext:ts & call:console.log & !path:test" --format=hunks
             exit 1
           fi
 
       - name: Audit large files
         run: |
-          rdump "(ext:ts | ext:js) & size:>100kb" --format=find
+          rdump search "(ext:ts | ext:js) & size:>100kb" --format=find
 ```
 
 **GitLab CI:**
@@ -1009,7 +1041,7 @@ code-quality:
     - cargo install rdump
     - |
       # Check architectural boundaries
-      violations=$(rdump "path:ui/ & import:database" --format=count)
+      violations=$(rdump search "path:ui/ & import:database" --format=paths | wc -l)
       if [ "$violations" != "0" ]; then
         echo "UI layer should not import database directly"
         exit 1
@@ -1051,7 +1083,7 @@ code-quality:
 **Vim/Neovim:**
 ```vim
 " Add to .vimrc or init.vim
-command! -nargs=1 Rdump cexpr system('rdump ' . shellescape(<q-args>) . ' --format=hunks')
+command! -nargs=1 Rdump cexpr system('rdump search ' . shellescape(<q-args>) . ' --format=hunks')
 nnoremap <leader>rf :Rdump func:<C-r><C-w><CR>
 nnoremap <leader>rd :Rdump def:<C-r><C-w><CR>
 ```
@@ -1066,16 +1098,16 @@ Possible causes:
 1. Files are in `.gitignore`
    - Solution: Use `--no-ignore` flag
 2. Query syntax error (silent failure)
-   - Solution: Use `--verbose` to see parsed query
+   - Solution: Use `rdump query explain "<query>"` to see the parsed query
 3. Wrong predicate for file type
    - Solution: Check with `rdump lang describe <language>`
 
 ```bash
 # Debug query
-rdump --verbose "your query here"
+rdump query explain "your query here"
 
 # Check if files are ignored
-rdump --no-ignore "ext:rs" --format=count
+rdump search --no-ignore "ext:rs" --format=paths | wc -l
 ```
 
 **Issue: Query is very slow**
@@ -1090,13 +1122,13 @@ Possible causes:
 
 ```bash
 # Slow (content predicate evaluated for ALL files)
-rdump "contains:fn main & ext:rs"
+rdump search "contains:fn main & ext:rs"
 
 # Fast (ext: filters first, then content only on .rs files)
-rdump "ext:rs & contains:fn main"
+rdump search "ext:rs & contains:fn main"
 
 # Even faster
-rdump "ext:rs & path:src/ & contains:fn main"
+rdump search "ext:rs & path:src/ & contains:fn main"
 ```
 
 **Issue: Shell interprets query operators**
@@ -1112,7 +1144,7 @@ Solution: Always quote the entire query
 rdump ext:rs & contains:fn
 
 # Correct
-rdump "ext:rs & contains:fn"
+rdump search "ext:rs & contains:fn"
 ```
 
 **Issue: Different results on different platforms**
@@ -1139,8 +1171,8 @@ Possible causes:
 # Check what predicates are available
 rdump lang describe rust
 
-# Use verbose to see parsing
-rdump --verbose "ext:rs & struct:User"
+# See how the query is parsed
+rdump query explain "ext:rs & struct:User"
 ```
 
 #### Error Messages
@@ -1158,16 +1190,16 @@ rdump --verbose "ext:rs & struct:User"
 
 ```bash
 # Check timing breakdown
-time rdump --verbose "your query" --format=count 2>&1 | grep -E "time|files"
+time rdump search "your query" --format=summary
 
 # Reduce scope
-rdump "path:src/ & ext:rs & func:main"  # Instead of just "func:main"
+rdump search "path:src/ & ext:rs & func:main"  # Instead of just "func:main"
 
 # Use appropriate format
-rdump "ext:rs" --format=count    # Fastest, just count
-rdump "ext:rs" --format=paths    # Fast, just paths
-rdump "ext:rs" --format=hunks    # Medium, relevant parts
-rdump "ext:rs" --format=markdown # Slower, full content
+rdump search "ext:rs" --format=paths | wc -l   # Fastest: paths only, no content
+rdump search "ext:rs" --format=paths    # Fast, just paths
+rdump search "ext:rs" --format=hunks    # Medium, relevant parts
+rdump search "ext:rs" --format=markdown # Slower, full content
 ```
 
 ### Appendix I: Migration Guide
@@ -1176,15 +1208,15 @@ rdump "ext:rs" --format=markdown # Slower, full content
 
 | grep/ripgrep | rdump |
 |--------------|-------|
-| `grep -r "pattern" .` | `rdump "contains:pattern"` |
-| `rg -t rust "pattern"` | `rdump "ext:rs & contains:pattern"` |
-| `rg -l "pattern"` | `rdump "contains:pattern" --format=paths` |
-| `rg -c "pattern"` | `rdump "contains:pattern" --format=count` |
-| `rg -C 3 "pattern"` | `rdump "contains:pattern" --format=hunks -C 3` |
-| `rg --glob "*.rs" "pattern"` | `rdump "ext:rs & contains:pattern"` |
+| `grep -r "pattern" .` | `rdump search "contains:pattern"` |
+| `rg -t rust "pattern"` | `rdump search "ext:rs & contains:pattern"` |
+| `rg -l "pattern"` | `rdump search "contains:pattern" --format=paths` |
+| `rg -c "pattern"` | `rdump search "contains:pattern" --format=summary` |
+| `rg -C 3 "pattern"` | `rdump search "contains:pattern" --format=hunks -C 3` |
+| `rg --glob "*.rs" "pattern"` | `rdump search "ext:rs & contains:pattern"` |
 
 **Advantages of rdump over grep:**
-- Add metadata filters: `& size:>10kb & modified:<7d`
+- Add metadata filters: `& size:>10kb & modified:>7d` (changed in the last week)
 - Semantic search: `& func:main` instead of text matching
 - Structured output: `--format=json`
 
@@ -1192,10 +1224,10 @@ rdump "ext:rs" --format=markdown # Slower, full content
 
 | find | rdump |
 |------|-------|
-| `find . -name "*.rs"` | `rdump "ext:rs" --format=paths` |
-| `find . -size +100k` | `rdump "size:>100kb" --format=paths` |
-| `find . -mtime -7` | `rdump "modified:<7d" --format=paths` |
-| `find . -name "*.rs" -exec grep -l "fn main" {} \;` | `rdump "ext:rs & contains:fn main" --format=paths` |
+| `find . -name "*.rs"` | `rdump search "ext:rs" --format=paths` |
+| `find . -size +100k` | `rdump search "size:>100kb" --format=paths` |
+| `find . -mtime -7` | `rdump search "modified:>7d" --format=paths` |
+| `find . -name "*.rs" -exec grep -l "fn main" {} \;` | `rdump search "ext:rs & contains:fn main" --format=paths` |
 
 **Advantages of rdump over find:**
 - Content search built-in
@@ -1207,7 +1239,7 @@ rdump "ext:rs" --format=markdown # Slower, full content
 
 | semgrep | rdump |
 |---------|-------|
-| `semgrep -e 'function $NAME() { ... }'` | `rdump "func:."` |
+| `semgrep -e 'function $NAME() { ... }'` | `rdump search "func:."` |
 | `semgrep --config=ruleset.yaml` | `rdump -p preset-name "query"` |
 
 **When to use rdump vs semgrep:**
@@ -1217,7 +1249,7 @@ rdump "ext:rs" --format=markdown # Slower, full content
 ---
 
 ## 13. Contributing
-Contributions are welcome! Please check the [GitHub Issues](https://github.com/user/repo/issues).
+Contributions are welcome! Please check the [GitHub Issues](https://github.com/almaclaine/rdump/issues).
 
 ---
 

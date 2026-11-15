@@ -1,7 +1,7 @@
 //! Contract-level search execution shared by the SDK, CLI JSON output, and MCP server.
 //!
-//! A [`SearchRequest`](rdump_contracts::SearchRequest) is resolved into [`SearchOptions`] plus output [`Limits`](rdump_contracts::Limits), executed
-//! through a [`SearchRuntime`], and shaped into a paged [`SearchResponse`](rdump_contracts::SearchResponse). Every byte and
+//! A [`rdump_contracts::SearchRequest`] is resolved into [`SearchOptions`] plus output [`rdump_contracts::Limits`], executed
+//! through a [`SearchRuntime`], and shaped into a paged [`rdump_contracts::SearchResponse`]. Every byte and
 //! count budget in the response is enforced here (see the `DEFAULT_*` constants).
 
 use anyhow::Result;
@@ -183,6 +183,8 @@ pub struct SearchRequestPager {
     /// A budget error seen while skipping to `offset`, reported on the first page.
     deferred_budget_error: Option<anyhow::Error>,
     budget_reported: bool,
+    /// Whether discovery gaps (unreadable entries, default depth cap) were reported.
+    gaps_reported: bool,
 }
 
 impl SearchRequestPager {
@@ -200,15 +202,21 @@ impl SearchRequestPager {
 
     /// Starts paging `request` on `runtime`, skipping to `request.offset`.
     ///
+    /// An execution budget that runs out, during discovery or later, is not an error: the
+    /// next page is returned with `truncation_reason: "execution_budget"`. Presets are
+    /// read from the host filesystem even when `runtime` has a custom backend.
+    ///
     /// # Errors
-    /// Fails on invalid queries or presets, an inaccessible root, or a per-file error
-    /// while skipping to the offset under the request's error mode.
+    /// Fails on invalid queries or presets, a `max_results` of 0, an inaccessible root,
+    /// an invalid `RDUMP_MAX_SEARCH_MILLIS`, cancellation during discovery, or a per-file
+    /// error while skipping to the offset under the request's error mode.
     pub fn with_runtime(
         runtime: SearchRuntime,
         request: &SearchRequest,
         session_id: impl Into<String>,
         cancellation: Option<SearchCancellationToken>,
     ) -> Result<Self> {
+        validate_request_limits(request.limits.as_ref())?;
         let output = request.output.unwrap_or(OutputMode::Snippets);
         let limits = resolve_limits(request.limits);
         let context_lines = request.context_lines.unwrap_or(DEFAULT_CONTEXT_LINES);
@@ -235,6 +243,7 @@ impl SearchRequestPager {
             finished: false,
             deferred_budget_error: None,
             budget_reported: false,
+            gaps_reported: false,
         };
         pager.skip_to_offset(request.offset)?;
         // Time between pages is idle; only page production counts against the budget.
@@ -298,6 +307,17 @@ impl SearchRequestPager {
 
         let mut results = Vec::new();
         let mut errors = Vec::new();
+        // Files discovery could not see make the search partial, never a full success;
+        // reported once, on the first page.
+        if !self.gaps_reported {
+            self.gaps_reported = true;
+            if let Some(message) = self.raw_iter.discovery_gap_message() {
+                errors.push(contract_error_for_code(
+                    ErrorCode::SearchExecution,
+                    &message,
+                ));
+            }
+        }
         let mut page_diagnostics = Vec::new();
         let mut truncated = false;
         let mut truncation_reason = None;
@@ -1194,6 +1214,8 @@ fn summarize_results_for_stats(results: &[SearchItem]) -> ResultCounts {
                 matches!(result_kind, rdump_contracts::ResultKind::WholeFile),
                 content_state.as_deref(),
             ),
+            // rdump never produces item kinds it does not know.
+            SearchItem::Unknown | _ => (false, None),
         };
 
         if whole_file_match {
@@ -1225,6 +1247,20 @@ fn content_state_label(state: &crate::ContentState) -> String {
         crate::ContentState::LoadedLossy => "loaded_lossy".to_string(),
         crate::ContentState::Skipped { reason } => format!("skipped:{}", reason.as_str()),
     }
+}
+
+/// Rejects limits that make paging impossible: `max_results: 0` yields empty pages
+/// whose `next_offset` never advances, so a paging loop would never end.
+fn validate_request_limits(limits: Option<&Limits>) -> Result<()> {
+    if limits.is_some_and(|limits| limits.max_results == LimitValue::Value(0)) {
+        return Err(classify_as(
+            ErrorCode::InvalidRequest,
+            anyhow::anyhow!(
+                "limits.max_results must be at least 1 (use null or omit it for the default)"
+            ),
+        ));
+    }
+    Ok(())
 }
 
 fn resolve_limits(limits: Option<Limits>) -> ResolvedLimits {
@@ -1392,6 +1428,7 @@ pub(crate) fn estimate_search_item_bytes(item: &SearchItem) -> usize {
                 + semantic_skip_reasons.len() * SCALAR_BYTES
                 + SCALAR_BYTES * 10
         },
+        SearchItem::Unknown | _ => SCALAR_BYTES,
     }
 }
 
@@ -1434,7 +1471,7 @@ fn item_is_policy_suppressed(item: &SearchItem) -> bool {
         | SearchItem::Full { content_state, .. } => content_state
             .as_deref()
             .is_some_and(|state| state.starts_with("skipped:")),
-        SearchItem::Path { .. } => false,
+        SearchItem::Path { .. } | SearchItem::Unknown | _ => false,
     }
 }
 
@@ -1695,6 +1732,7 @@ fn item_path(item: &SearchItem) -> &str {
         | SearchItem::Matches { path, .. }
         | SearchItem::Snippets { path, .. }
         | SearchItem::Full { path, .. } => path,
+        SearchItem::Unknown | _ => "",
     }
 }
 
@@ -1735,16 +1773,22 @@ pub fn error_envelope(error: ContractError, status: SearchStatus) -> ErrorEnvelo
 /// execution budgets, cancellation, per-file I/O) return it so that [`classify_error`]
 /// does not have to guess from message text.
 ///
-/// [`classify_as`] builds one from another error in one of two ways:
+/// [`classify_as`] builds one from another error in one of three ways:
 ///
 /// - A bare message with no cause (for example `anyhow!("Invalid query syntax: ...")`)
 ///   becomes the classified error's own message, so `Display` is unchanged and nothing
 ///   is lost.
-/// - Any other error is wrapped: `Display` is a short label for the class (for example
-///   `search failed`) and [`source`](std::error::Error::source) is the wrapped error
-///   itself, so every wrapped cause, including an `io::Error` at the top of the wrapped
-///   error, is reachable through [`anyhow::Error::chain`] and
-///   [`anyhow::Error::root_cause`]. `{err:#}` then reads `search failed: <wrapped chain>`.
+/// - An error with causes (for example `io_err.context("Failed to read file x")`) keeps
+///   its top-level message as `Display` and its causes as
+///   [`source`](std::error::Error::source): `{err}` reads as before, and every cause,
+///   including an `io::Error`, is reachable through [`anyhow::Error::chain`] and
+///   [`anyhow::Error::root_cause`].
+/// - A typed error with no cause (for example a bare `io::Error`) becomes the `source`,
+///   and `Display` is a short label for the class (for example `search failed`), so the
+///   typed error stays reachable through `chain()`; `{err:#}` reads
+///   `search failed: <error>`.
+///
+/// [`inner`](Self::inner) always returns the wrapped error unchanged.
 #[derive(Debug)]
 pub struct ClassifiedError {
     code: ErrorCode,
@@ -1793,23 +1837,40 @@ impl ClassifiedError {
     }
 }
 
+impl ClassifiedError {
+    /// Whether the wrapped error has causes of its own (and so supplies `Display`).
+    fn wraps_chain(&self) -> bool {
+        self.inner
+            .as_ref()
+            .is_some_and(|inner| inner.source().is_some())
+    }
+}
+
 impl std::fmt::Display for ClassifiedError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.message)
+        match &self.inner {
+            // The wrapped chain's top-level message; its causes follow through `source`.
+            Some(inner) if self.wraps_chain() => std::fmt::Display::fmt(inner, f),
+            _ => f.write_str(&self.message),
+        }
     }
 }
 
 impl std::error::Error for ClassifiedError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        self.inner
-            .as_ref()
-            .map(|inner| -> &(dyn std::error::Error + 'static) { inner.as_ref() })
+        let inner: &(dyn std::error::Error + 'static) = self.inner.as_ref()?.as_ref();
+        if self.wraps_chain() {
+            // The wrapped error's own message is already this error's `Display`.
+            inner.source()
+        } else {
+            Some(inner)
+        }
     }
 }
 
-/// Classifies `err` as `code` without discarding it (see [`ClassifiedError`]): a bare
-/// message keeps its text; any other error becomes the labelled source of the result,
-/// so `err`'s whole chain stays reachable. An error that is already classified anywhere
+/// Classifies `err` as `code` without discarding it (see [`ClassifiedError`]): `{err}`
+/// keeps `err`'s top-level message (a class label is used only for a typed error with
+/// no causes), and `err`'s whole chain stays reachable. An error that is already classified anywhere
 /// in its chain keeps its existing class.
 #[must_use]
 pub fn classify_as(code: ErrorCode, err: anyhow::Error) -> anyhow::Error {
@@ -2001,11 +2062,16 @@ mod classification_tests {
             ))
             .context("Failed to read config"),
         );
-        assert_eq!(
-            format!("{with_context:#}"),
-            "configuration error: Failed to read config: denied"
-        );
+        // A chain keeps its own top-level message: `{err}` stays informative.
+        assert_eq!(format!("{with_context}"), "Failed to read config");
+        assert_eq!(format!("{with_context:#}"), "Failed to read config: denied");
         assert!(with_context.root_cause().is::<std::io::Error>());
+        assert!(
+            with_context
+                .chain()
+                .any(|cause| cause.is::<std::io::Error>())
+        );
+        assert_eq!(explicit_error_code(&with_context), Some(ErrorCode::Config));
 
         let message = classify_as(
             ErrorCode::QueryValidation,
