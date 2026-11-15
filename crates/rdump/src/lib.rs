@@ -582,11 +582,30 @@ pub struct SearchResultMetadata {
 }
 
 /// Category of a [`SearchMaterializationError`].
+///
+/// New variants may be added in minor releases; match with a wildcard arm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum SearchMaterializationFailureKind {
     /// Reading the matched file's content failed.
     ContentReadFailed,
+}
+
+impl SearchMaterializationFailureKind {
+    /// The snake_case name, matching the serialized form.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ContentReadFailed => "content_read_failed",
+        }
+    }
+}
+
+impl std::fmt::Display for SearchMaterializationFailureKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
 }
 
 /// Error returned when a matched file's content cannot be materialized into a result.
@@ -600,7 +619,8 @@ pub struct SearchMaterializationError {
     /// may be explained by the file changing after evaluation. It does not mean
     /// drift was detected (unlike [`SearchResultMetadata::snapshot_drift`]).
     pub snapshot_drift: bool,
-    /// Underlying error message.
+    /// Short explanation of the failure. It does not repeat the underlying error,
+    /// which is this error's cause in the `anyhow` chain.
     pub message: String,
 }
 
@@ -608,10 +628,9 @@ impl std::fmt::Display for SearchMaterializationError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "Failed to materialize {} ({:?}, snapshot_drift={}): {}",
+            "Failed to materialize {} ({}): {}",
             self.path.display(),
             self.kind,
-            self.snapshot_drift,
             self.message
         )
     }
@@ -937,11 +956,11 @@ pub(crate) fn materialize_raw_search_item(raw: Result<RawSearchItem>) -> Result<
             let snapshot_drift = raw.snapshot.is_some();
             let message = if snapshot_drift {
                 format!(
-                    "Materialization for {} may have drifted since evaluation: {e}",
+                    "{} may have changed since it was evaluated",
                     raw.resolved_path.display()
                 )
             } else {
-                e.to_string()
+                "content could not be read".to_string()
             };
             // Keep the read error (often an `io::Error`) as the cause, so callers and
             // `request::classify_error` can see it; the typed error is the context.
@@ -2848,6 +2867,17 @@ mod tests {
             err.chain().any(|cause| cause.is::<std::io::Error>()),
             "the read error stays in the chain: {err:#}"
         );
+        let rendered = format!("{err:#}");
+        assert!(
+            rendered.contains("(content_read_failed)"),
+            "kind is shown in snake_case: {rendered}"
+        );
+        let cause = err.root_cause().to_string();
+        assert_eq!(
+            rendered.matches(cause.as_str()).count(),
+            1,
+            "the cause text is not repeated: {rendered}"
+        );
     }
 
     #[test]
@@ -2861,7 +2891,7 @@ mod tests {
 
         let mut iter =
             SearchResultIterator::new(vec![raw_item(file.clone(), vec![])], empty_stats(), vec![]);
-        let err = iter.next().unwrap().unwrap_err().to_string();
+        let err = format!("{:#}", iter.next().unwrap().unwrap_err());
         assert!(err.contains("restricted.txt"));
         assert!(
             err.contains("Permission denied")

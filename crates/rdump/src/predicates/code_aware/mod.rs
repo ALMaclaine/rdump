@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 mod cache;
 mod execution;
+pub(crate) use execution::compile_semantic_pattern;
 pub mod profiles;
 mod selection;
 

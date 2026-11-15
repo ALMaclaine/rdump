@@ -112,6 +112,9 @@ impl fmt::Display for FileEvaluationError {
 }
 
 /// The file a per-file failure concerns, if `err` names one.
+///
+/// `FileEvaluationError` is attached as anyhow context, which `chain()` cannot downcast,
+/// so a classified wrapper is looked through with [`ClassifiedError::inner`].
 pub(crate) fn failed_file_path(err: &anyhow::Error) -> Option<PathBuf> {
     let direct = err.downcast_ref::<FileEvaluationError>();
     let wrapped = err
@@ -204,8 +207,12 @@ impl SearchRawIterator {
             .map_err(|err| classify_as(ErrorCode::InvalidRequest, err))?;
         let query_to_parse = resolve_effective_query(query, options)?;
         let ast = crate::planner::optimize_ast(parser::parse_query(&query_to_parse)?);
-        validate_ast_predicates(&ast, &predicates::create_predicate_registry())
-            .map_err(|err| classify_as(ErrorCode::QueryValidation, err))?;
+        validate_ast_predicates(
+            &ast,
+            &predicates::create_predicate_registry(),
+            options.semantic_match_mode,
+        )
+        .map_err(|err| classify_as(ErrorCode::QueryValidation, err))?;
 
         let walk_started = Instant::now();
         let discovery = backend.discover_with_interrupt(
@@ -612,7 +619,14 @@ pub(crate) fn attach_resolution_diagnostics(
     diagnostics
 }
 
-pub(crate) fn validate_ast_predicates(node: &AstNode, registry: &PredicateRegistry) -> Result<()> {
+/// Check every predicate in `node` before any file is evaluated: the key must be
+/// registered and the value well-formed, including semantic values under `regex` and
+/// `wildcard` [`SemanticMatchMode`](rdump_contracts::SemanticMatchMode)s.
+pub(crate) fn validate_ast_predicates(
+    node: &AstNode,
+    registry: &PredicateRegistry,
+    semantic_match_mode: rdump_contracts::SemanticMatchMode,
+) -> Result<()> {
     match node {
         AstNode::Predicate(key, value) => {
             if !registry.contains_key(key) {
@@ -622,14 +636,24 @@ pub(crate) fn validate_ast_predicates(node: &AstNode, registry: &PredicateRegist
                 return Err(anyhow!("Unknown predicate: '{}'", key.as_ref()));
             }
             predicates::validate_predicate_value(key, value)?;
+            if is_semantic_key(key) {
+                let _pattern =
+                    predicates::code_aware::compile_semantic_pattern(value, semantic_match_mode)?;
+            }
         },
         AstNode::LogicalOp(_, left, right) => {
-            validate_ast_predicates(left, registry)?;
-            validate_ast_predicates(right, registry)?;
+            validate_ast_predicates(left, registry, semantic_match_mode)?;
+            validate_ast_predicates(right, registry, semantic_match_mode)?;
         },
         AstNode::Not(child) => {
-            validate_ast_predicates(child, registry)?;
+            validate_ast_predicates(child, registry, semantic_match_mode)?;
         },
     }
     Ok(())
+}
+
+/// Whether `key` is evaluated by tree-sitter captures (and so honors the semantic match mode).
+fn is_semantic_key(key: &PredicateKey) -> bool {
+    predicates::semantic_predicate_keys().contains(key)
+        || predicates::react_predicate_keys().contains(key)
 }
