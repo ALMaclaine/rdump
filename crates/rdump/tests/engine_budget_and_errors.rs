@@ -304,6 +304,31 @@ fn semantic_budget_bounds_tree_sitter_parsing_and_querying() {
     );
 }
 
+/// A semantic budget that stops evaluation of a file must not be reported as a complete
+/// search: the response is `partial_success`, not `full_success` (and not `truncated`,
+/// because the search itself ran to completion).
+#[test]
+fn semantic_budget_exhaustion_is_reported_as_partial_success() {
+    let temp = tempdir().unwrap();
+    let mut source = String::from("fn f() {\n");
+    source.push_str(&"(".repeat(400_000));
+    fs::write(temp.path().join("a.rs"), source).unwrap();
+    let mut semantic = request(temp.path(), "name:a.rs & func:zzz");
+    semantic.semantic_budget_ms = Some(100);
+
+    let response = rdump::request::execute_search_request(&semantic).unwrap();
+    assert!(
+        response.stats.semantic_budget_exhaustions >= 1,
+        "{:?}",
+        response.stats
+    );
+    assert_eq!(
+        response.status,
+        rdump::contracts::SearchStatus::PartialSuccess
+    );
+    assert!(!response.truncated);
+}
+
 #[test]
 fn batch_profile_fills_only_an_unset_error_mode() {
     let temp = tempdir().unwrap();

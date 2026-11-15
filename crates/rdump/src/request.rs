@@ -452,7 +452,12 @@ impl SearchRequestPager {
         Ok(SearchResponse {
             schema_version: SCHEMA_VERSION.to_string(),
             schema_reference: "rdump://docs/sdk".to_string(),
-            status: derive_status(&results, &errors, truncated),
+            status: derive_status(
+                &results,
+                &errors,
+                truncated,
+                engine_stats.semantic_budget_exhaustions > 0,
+            ),
             coordinate_semantics: coordinate_semantics(),
             query: self.request.query.clone(),
             effective_query: self.effective_query.clone(),
@@ -1400,15 +1405,19 @@ pub fn coordinate_semantics() -> MatchCoordinateSemantics {
     }
 }
 
+/// The overall status. A semantic budget that ran out on some file makes the search
+/// partial (that file's semantic predicates were not fully evaluated) but not truncated:
+/// the search itself ran to completion.
 fn derive_status(
     results: &[SearchItem],
     errors: &[ContractError],
     truncated: bool,
+    semantic_budget_exhausted: bool,
 ) -> SearchStatus {
     if truncated {
         return SearchStatus::TruncatedSuccess;
     }
-    if !errors.is_empty() {
+    if !errors.is_empty() || semantic_budget_exhausted {
         return SearchStatus::PartialSuccess;
     }
     if !results.is_empty() && results.iter().all(item_is_policy_suppressed) {
@@ -1726,15 +1735,38 @@ pub fn error_envelope(error: ContractError, status: SearchStatus) -> ErrorEnvelo
 /// execution budgets, cancellation, per-file I/O) return it so that [`classify_error`]
 /// does not have to guess from message text.
 ///
-/// When it wraps another error (see [`classify_as`]), its `Display` is the wrapped
-/// error's top-level message and [`source`](std::error::Error::source) continues with
-/// the wrapped error's causes, so `{err:#}` output is unchanged and an `io::Error` cause
-/// stays reachable through [`anyhow::Error::chain`].
+/// [`classify_as`] builds one from another error in one of two ways:
+///
+/// - A bare message with no cause (for example `anyhow!("Invalid query syntax: ...")`)
+///   becomes the classified error's own message, so `Display` is unchanged and nothing
+///   is lost.
+/// - Any other error is wrapped: `Display` is a short label for the class (for example
+///   `search failed`) and [`source`](std::error::Error::source) is the wrapped error
+///   itself, so every wrapped cause, including an `io::Error` at the top of the wrapped
+///   error, is reachable through [`anyhow::Error::chain`] and
+///   [`anyhow::Error::root_cause`]. `{err:#}` then reads `search failed: <wrapped chain>`.
 #[derive(Debug)]
 pub struct ClassifiedError {
     code: ErrorCode,
     message: String,
     inner: Option<anyhow::Error>,
+}
+
+/// The `Display` label of a [`ClassifiedError`] that wraps another error.
+const fn class_label(code: ErrorCode) -> &'static str {
+    match code {
+        ErrorCode::InvalidRequest => "invalid request",
+        ErrorCode::QuerySyntax => "invalid query syntax",
+        ErrorCode::QueryValidation => "invalid query",
+        ErrorCode::Config => "configuration error",
+        ErrorCode::SearchExecution => "search failed",
+        ErrorCode::SearchBudgetExceeded => "search budget exceeded",
+        ErrorCode::SearchCancelled => "search cancelled",
+        ErrorCode::AsyncJoin => "search task failed",
+        ErrorCode::UnsupportedLanguage => "unsupported language",
+        ErrorCode::Internal => "internal error",
+        ErrorCode::Unknown | _ => "error",
+    }
 }
 
 impl ClassifiedError {
@@ -1753,7 +1785,8 @@ impl ClassifiedError {
         self.code
     }
 
-    /// The error this classification wraps, if any (including its own top-level cause).
+    /// The error this classification wraps, if any. It is also this error's
+    /// [`source`](std::error::Error::source).
     #[must_use]
     pub const fn inner(&self) -> Option<&anyhow::Error> {
         self.inner.as_ref()
@@ -1768,41 +1801,40 @@ impl std::fmt::Display for ClassifiedError {
 
 impl std::error::Error for ClassifiedError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        self.inner.as_ref().and_then(|inner| inner.source())
+        self.inner
+            .as_ref()
+            .map(|inner| -> &(dyn std::error::Error + 'static) { inner.as_ref() })
     }
 }
 
-/// Classifies `err` as `code` without discarding it: the result displays `err`'s
-/// top-level message and keeps `err`'s cause chain. An error that is already classified
-/// anywhere in its chain keeps its existing class.
+/// Classifies `err` as `code` without discarding it (see [`ClassifiedError`]): a bare
+/// message keeps its text; any other error becomes the labelled source of the result,
+/// so `err`'s whole chain stays reachable. An error that is already classified anywhere
+/// in its chain keeps its existing class.
 #[must_use]
 pub fn classify_as(code: ErrorCode, err: anyhow::Error) -> anyhow::Error {
     if err.chain().any(|cause| cause.is::<ClassifiedError>()) {
         return err;
     }
+    let bare_message = err.source().is_none()
+        && (err.downcast_ref::<String>().is_some() || err.downcast_ref::<&str>().is_some());
+    if bare_message {
+        return anyhow::Error::new(ClassifiedError::new(code, err.to_string()));
+    }
     anyhow::Error::new(ClassifiedError {
         code,
-        message: err.to_string(),
+        message: class_label(code).to_string(),
         inner: Some(err),
     })
 }
 
-/// Whether any cause of `err`, including causes wrapped by a [`ClassifiedError`], is an
-/// `std::io::Error` that satisfies `predicate`.
+/// Whether any cause in `err`'s chain is an `std::io::Error` that satisfies `predicate`.
 #[must_use]
 pub fn io_error_in_chain(err: &anyhow::Error, predicate: impl Fn(&std::io::Error) -> bool) -> bool {
     err.chain().any(|cause| {
         cause
             .downcast_ref::<std::io::Error>()
             .is_some_and(&predicate)
-            || cause
-                .downcast_ref::<ClassifiedError>()
-                .and_then(ClassifiedError::inner)
-                .is_some_and(|inner| {
-                    inner
-                        .downcast_ref::<std::io::Error>()
-                        .is_some_and(&predicate)
-                })
     })
 }
 
@@ -1942,6 +1974,47 @@ mod classification_tests {
         assert!(
             contract.remediation.retryable,
             "budget errors are retryable"
+        );
+    }
+
+    #[test]
+    fn classified_io_error_stays_reachable_through_chain_and_root_cause() {
+        let io_error = std::io::Error::new(std::io::ErrorKind::NotFound, "gone");
+        let classified = classify_as(ErrorCode::SearchExecution, anyhow::Error::new(io_error));
+        assert!(
+            classified.chain().any(|cause| cause.is::<std::io::Error>()),
+            "chain must include the wrapped io::Error"
+        );
+        assert!(classified.root_cause().is::<std::io::Error>());
+        assert!(io_error_in_chain(&classified, |io| io.kind() == std::io::ErrorKind::NotFound));
+        assert_eq!(format!("{classified:#}"), "search failed: gone");
+        assert_eq!(
+            explicit_error_code(&classified),
+            Some(ErrorCode::SearchExecution)
+        );
+
+        let with_context = classify_as(
+            ErrorCode::Config,
+            anyhow::Error::new(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "denied",
+            ))
+            .context("Failed to read config"),
+        );
+        assert_eq!(
+            format!("{with_context:#}"),
+            "configuration error: Failed to read config: denied"
+        );
+        assert!(with_context.root_cause().is::<std::io::Error>());
+
+        let message = classify_as(
+            ErrorCode::QueryValidation,
+            anyhow::anyhow!("Invalid query syntax: {}", "x"),
+        );
+        assert_eq!(format!("{message:#}"), "Invalid query syntax: x");
+        assert_eq!(
+            explicit_error_code(&message),
+            Some(ErrorCode::QueryValidation)
         );
     }
 }

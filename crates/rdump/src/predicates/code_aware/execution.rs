@@ -4,6 +4,7 @@ use super::{CodeAwareSettings, SqlDialect, profiles};
 use crate::evaluator::{FileContext, MatchResult, ParseDeadlineExceeded};
 use crate::parser::PredicateKey;
 use anyhow::Result;
+use rdump_contracts::SemanticMatchMode;
 use regex::Regex;
 use std::ops::ControlFlow;
 use std::time::Instant;
@@ -43,6 +44,87 @@ pub(super) struct CaptureTarget<'a> {
     pub(super) key: &'a PredicateKey,
     /// Predicate value compared against captured text.
     pub(super) value: &'a str,
+}
+
+/// A semantic predicate value prepared for comparison with captured names.
+///
+/// `regex` and `wildcard` values are compiled once per predicate evaluation (not once
+/// per capture) with the bounded regex builder.
+pub(super) struct TextMatcher<'a> {
+    value: &'a str,
+    mode: SemanticMatchMode,
+    regex: Option<Regex>,
+}
+
+impl<'a> TextMatcher<'a> {
+    /// Prepares `value` for `mode`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when a `regex` or `wildcard` value does not compile within the
+    /// regex size limits.
+    pub(super) fn new(value: &'a str, mode: SemanticMatchMode) -> Result<Self> {
+        let regex = compile_semantic_pattern(value, mode)?;
+        Ok(Self { value, mode, regex })
+    }
+
+    fn matches(&self, captured_text: &str, default_contains: bool) -> bool {
+        let value = self.value;
+        match self.mode {
+            SemanticMatchMode::Exact => {
+                if default_contains {
+                    captured_text.contains(value)
+                } else {
+                    captured_text == value
+                }
+            },
+            SemanticMatchMode::CaseInsensitive => {
+                if default_contains {
+                    captured_text
+                        .to_ascii_lowercase()
+                        .contains(&value.to_ascii_lowercase())
+                } else {
+                    captured_text.eq_ignore_ascii_case(value)
+                }
+            },
+            SemanticMatchMode::Prefix => captured_text.starts_with(value),
+            SemanticMatchMode::Wildcard if value == "." || value == "*" => true,
+            SemanticMatchMode::Regex | SemanticMatchMode::Wildcard => self
+                .regex
+                .as_ref()
+                .is_some_and(|regex| regex.is_match(captured_text)),
+        }
+    }
+}
+
+/// The regex a semantic `value` compiles to under `mode`, if the mode uses one.
+///
+/// # Errors
+///
+/// Returns an error when the pattern is invalid or exceeds the regex size limits.
+pub(crate) fn compile_semantic_pattern(
+    value: &str,
+    mode: SemanticMatchMode,
+) -> Result<Option<Regex>> {
+    match mode {
+        SemanticMatchMode::Regex => crate::predicates::build_bounded_regex(value)
+            .map(Some)
+            .map_err(|err| err.context(format!("Invalid semantic regex {value:?}"))),
+        SemanticMatchMode::Wildcard => {
+            if value == "." || value == "*" {
+                return Ok(None);
+            }
+            let pattern = regex::escape(value)
+                .replace("\\*", ".*")
+                .replace("\\?", ".");
+            crate::predicates::build_bounded_regex(&format!("^{pattern}$"))
+                .map(Some)
+                .map_err(|err| err.context(format!("Invalid semantic wildcard {value:?}")))
+        },
+        SemanticMatchMode::Exact
+        | SemanticMatchMode::CaseInsensitive
+        | SemanticMatchMode::Prefix => Ok(None),
+    }
 }
 
 /// Parse the file for `profile_key`, falling back to generic SQL when a dialect-specific
@@ -108,6 +190,7 @@ pub(super) fn execute_captures(
     settings: &CodeAwareSettings,
 ) -> Result<MatchResult> {
     let CaptureTarget { key, value } = target;
+    let matcher = TextMatcher::new(value, settings.semantic_match_mode)?;
     let mut cursor = QueryCursor::new();
     if let Some(limit) = settings.max_semantic_matches_per_file {
         // tree-sitter takes a u32 limit; larger configured values saturate.
@@ -148,7 +231,7 @@ pub(super) fn execute_captures(
 
             let captured_node = capture.node;
             let captured_text = captured_node.utf8_text(source)?;
-            if is_capture_match(key, value, captured_text, settings) {
+            if is_capture_match(key, &matcher, captured_text) {
                 ranges.push(captured_node.range());
             }
         }
@@ -279,20 +362,16 @@ fn fallback_execution_plan(
     Ok(None)
 }
 
-fn is_capture_match(
-    key: &PredicateKey,
-    value: &str,
-    captured_text: &str,
-    settings: &CodeAwareSettings,
-) -> bool {
+fn is_capture_match(key: &PredicateKey, matcher: &TextMatcher<'_>, captured_text: &str) -> bool {
+    let value = matcher.value;
     match key {
         PredicateKey::Import | PredicateKey::Comment | PredicateKey::Str => {
-            match_text(captured_text, value, settings, true)
+            matcher.matches(captured_text, true)
         },
         PredicateKey::Hook | PredicateKey::CustomHook => {
-            value == "." || match_text(captured_text, value, settings, false)
+            value == "." || matcher.matches(captured_text, false)
         },
-        PredicateKey::Call => match_text(captured_text, value, settings, true),
+        PredicateKey::Call => matcher.matches(captured_text, true),
         PredicateKey::Ext
         | PredicateKey::Name
         | PredicateKey::Path
@@ -318,52 +397,6 @@ fn is_capture_match(
         | PredicateKey::Component
         | PredicateKey::Element
         | PredicateKey::Prop
-        | PredicateKey::Other(_) => {
-            value == "." || match_text(captured_text, value, settings, false)
-        },
+        | PredicateKey::Other(_) => value == "." || matcher.matches(captured_text, false),
     }
-}
-
-fn match_text(
-    captured_text: &str,
-    value: &str,
-    settings: &CodeAwareSettings,
-    default_contains: bool,
-) -> bool {
-    match settings.semantic_match_mode {
-        rdump_contracts::SemanticMatchMode::Exact => {
-            if default_contains {
-                captured_text.contains(value)
-            } else {
-                captured_text == value
-            }
-        },
-        rdump_contracts::SemanticMatchMode::CaseInsensitive => {
-            if default_contains {
-                captured_text
-                    .to_ascii_lowercase()
-                    .contains(&value.to_ascii_lowercase())
-            } else {
-                captured_text.eq_ignore_ascii_case(value)
-            }
-        },
-        rdump_contracts::SemanticMatchMode::Prefix => captured_text.starts_with(value),
-        rdump_contracts::SemanticMatchMode::Regex => Regex::new(value)
-            .map(|regex| regex.is_match(captured_text))
-            .unwrap_or(false),
-        rdump_contracts::SemanticMatchMode::Wildcard => {
-            value == "." || wildcard_match(captured_text, value)
-        },
-    }
-}
-
-fn wildcard_match(captured_text: &str, value: &str) -> bool {
-    if value == "*" {
-        return true;
-    }
-
-    let pattern = regex::escape(value).replace("\\*", ".*");
-    Regex::new(&format!("^{pattern}$"))
-        .map(|regex| regex.is_match(captured_text))
-        .unwrap_or(false)
 }

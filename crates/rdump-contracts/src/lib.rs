@@ -29,14 +29,18 @@ const fn default_true() -> bool {
 
 /// Overall outcome of a search, independent of how many results it returned.
 ///
-/// New variants may be added in minor releases; match with a wildcard arm.
+/// New variants may be added in minor releases. Rust code must match with a wildcard
+/// arm; a value this version does not know deserializes as `Unknown`, so an older
+/// client still parses a response from a newer server. rdump never produces `Unknown`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum SearchStatus {
     /// Every candidate was evaluated and no per-file errors or truncation occurred.
     FullSuccess,
-    /// Results were produced but some files errored or had content skipped.
+    /// Results were produced but some files errored, had content skipped, or had
+    /// semantic evaluation stopped by the semantic budget (see
+    /// `stats.semantic_budget_exhaustions`).
     PartialSuccess,
     /// Results were cut short by a limit or budget; see `truncation_reason`.
     TruncatedSuccess,
@@ -48,6 +52,10 @@ pub enum SearchStatus {
     /// The search did not run or did not complete, and no results are
     /// reported; the accompanying error says why.
     Failed,
+    /// A value introduced by a newer rdump that this version does not know.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
 }
 
 /// Compatibility promise attached to a public surface.
@@ -140,7 +148,9 @@ pub struct PathMetadata {
 
 /// Why semantic (tree-sitter) predicates were not evaluated for a file.
 ///
-/// New variants may be added in minor releases; match with a wildcard arm.
+/// New variants may be added in minor releases. Rust code must match with a wildcard
+/// arm; a value this version does not know deserializes as `Unknown`, so an older
+/// client still parses a response from a newer server. rdump never produces `Unknown`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
@@ -153,6 +163,10 @@ pub enum SemanticSkipReason {
     ContentUnavailable,
     /// The semantic time or match budget ran out before the file was evaluated.
     BudgetExhausted,
+    /// A value introduced by a newer rdump that this version does not know.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
 }
 
 /// Plain-language statement of the coordinate conventions used in match data.
@@ -257,10 +271,12 @@ pub enum SemanticMatchMode {
 /// On the wire a limit is a non-negative integer or `null`. Deserializing
 /// `null` yields [`LimitValue::Unlimited`]; an omitted field (via
 /// `#[serde(default)]` on the container) yields [`LimitValue::Unset`], meaning
-/// "use the profile default". `Unlimited` serializes as `null`; inside
-/// [`Limits`], `Unset` fields are omitted, so a serialized request
-/// deserializes to the same value. Serializing `Unset` on its own writes
-/// `null`, which reads back as `Unlimited`.
+/// "use the profile default". `Unlimited` serializes as `null`.
+///
+/// `Unset` has no wire form: inside [`Limits`] an `Unset` field is omitted, and
+/// serializing an `Unset` value anywhere else is an error (it would otherwise be
+/// written as `null` and read back as `Unlimited`). For the same reason, do not
+/// wrap a `LimitValue` in `Option`: `Some(Unlimited)` and `None` are both `null`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum LimitValue {
     /// Not specified; the execution profile's default applies.
@@ -310,7 +326,10 @@ impl Serialize for LimitValue {
                 let value = u64::try_from(*value).map_err(serde::ser::Error::custom)?;
                 serializer.serialize_u64(value)
             },
-            Self::Unlimited | Self::Unset => serializer.serialize_none(),
+            Self::Unlimited => serializer.serialize_none(),
+            Self::Unset => Err(serde::ser::Error::custom(
+                "LimitValue::Unset has no wire form; omit the field instead",
+            )),
         }
     }
 }
@@ -329,7 +348,11 @@ impl<'de> Deserialize<'de> for LimitValue {
 }
 
 /// Output limits for a search. Omitted fields use the profile default.
+///
+/// Unknown fields are rejected, so a misspelled limit (for example `max_result`) is an
+/// error instead of silently running with the default.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct Limits {
     /// Maximum number of result items (files) returned.
     #[serde(default, skip_serializing_if = "LimitValue::is_unset")]
@@ -378,10 +401,13 @@ pub enum LineEndingMode {
 
 /// A search request, as accepted by the SDK and the MCP `search` tool.
 ///
-/// Unknown fields are ignored (open schema). All fields except `query` are optional.
-/// [`Default`] matches the serde defaults, so `..Default::default()` and an
-/// omitted JSON field mean the same thing.
+/// Unknown fields are rejected, so a misspelled budget or limit is an error instead of
+/// silently running with the default. (The MCP `search` tool accepts its own argument
+/// type, which stays open to client-added fields, and builds this request from it.)
+/// All fields except `query` are optional. [`Default`] matches the serde defaults, so
+/// `..Default::default()` and an omitted JSON field mean the same thing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct SearchRequest {
     /// RQL query string (for example `ext:rs & func:main`). May be empty when
     /// presets supply the query.
@@ -520,7 +546,9 @@ impl Default for SearchRequest {
 
 /// Stable machine-readable error category.
 ///
-/// New variants may be added in minor releases; match with a wildcard arm.
+/// New variants may be added in minor releases. Rust code must match with a wildcard
+/// arm; a value this version does not know deserializes as `Unknown`, so an older
+/// client still parses a response from a newer server. rdump never produces `Unknown`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
@@ -545,6 +573,10 @@ pub enum ErrorCode {
     UnsupportedLanguage,
     /// An unexpected internal error (a bug).
     Internal,
+    /// A value introduced by a newer rdump that this version does not know.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
 }
 
 /// Guidance for recovering from an error.
@@ -839,6 +871,11 @@ pub enum SearchItem {
 }
 
 /// One match within a file.
+///
+/// This is a data-transfer type: rdump produces values that follow the documented
+/// coordinate conventions, but deserialization does not check them (for example that
+/// lines are 1-indexed or that `byte_range[0] <= byte_range[1]`). Validate input from an
+/// untrusted producer before relying on these invariants.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MatchInfo {
     /// First line of the match (1-indexed).
@@ -858,6 +895,9 @@ pub struct MatchInfo {
 }
 
 /// A block of lines around one or more matches.
+///
+/// Like [`MatchInfo`], an unchecked data-transfer type: deserialization does not verify
+/// the documented line conventions.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Snippet {
     /// First line included in the snippet (1-indexed).
@@ -1060,7 +1100,9 @@ pub struct ErrorEnvelope {
 /// Every event carries the `session_id` of the search it belongs to. Progress
 /// is advisory: surfaces may drop events under backpressure.
 ///
-/// New variants may be added in minor releases; match with a wildcard arm.
+/// New variants may be added in minor releases. Rust code must match with a wildcard
+/// arm; a value this version does not know deserializes as `Unknown`, so an older
+/// client still parses a response from a newer server. rdump never produces `Unknown`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
@@ -1109,11 +1151,144 @@ pub enum ProgressEvent {
         /// Whether results were truncated.
         truncated: bool,
     },
+    /// An event kind introduced by a newer rdump that this version does not know;
+    /// its fields are discarded.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{LimitValue, Limits, SearchRequest};
+    use super::{
+        ErrorCode, LimitValue, Limits, ProgressEvent, SearchRequest, SearchResponse, SearchStats,
+        SearchStatus, SemanticSkipReason,
+    };
+
+    #[test]
+    fn unknown_enum_values_from_a_newer_server_still_parse() {
+        let status: SearchStatus = serde_json::from_str("\"cancelled\"").expect("status");
+        assert_eq!(status, SearchStatus::Unknown);
+        let code: ErrorCode = serde_json::from_str("\"rate_limited\"").expect("code");
+        assert_eq!(code, ErrorCode::Unknown);
+        let reason: SemanticSkipReason =
+            serde_json::from_str("\"grammar_missing\"").expect("reason");
+        assert_eq!(reason, SemanticSkipReason::Unknown);
+        let event: ProgressEvent =
+            serde_json::from_str(r#"{"kind":"heartbeat","session_id":"s","n":1}"#).expect("event");
+        assert_eq!(event, ProgressEvent::Unknown);
+        // Known values still parse to themselves.
+        let known: SearchStatus = serde_json::from_str("\"failed\"").expect("known");
+        assert_eq!(known, SearchStatus::Failed);
+    }
+
+    #[test]
+    fn whole_response_with_unknown_values_parses() {
+        let response = serde_json::json!({
+            "schema_version": "rdump.v2",
+            "schema_reference": "rdump://docs/sdk",
+            "status": "some_future_status",
+            "coordinate_semantics": {
+                "line_numbers": "1-indexed lines",
+                "columns": "0-indexed byte columns",
+                "byte_ranges": "0-indexed byte offsets"
+            },
+            "query": "ext:rs",
+            "effective_query": "ext:rs",
+            "root": ".",
+            "output": "summary",
+            "error_mode": "skip_errors",
+            "results": [{
+                "kind": "summary",
+                "path": "a.rs",
+                "file": {
+                    "display_path": "a.rs",
+                    "resolved_path": "/r/a.rs",
+                    "root_relative_path": "a.rs",
+                    "resolution": "canonical"
+                },
+                "fingerprint": "0",
+                "matches": 0,
+                "whole_file_match": true,
+                "result_kind": "whole_file",
+                "matches_truncated": false,
+                "content_state": null,
+                "diagnostic_count": 0,
+                "semantic_skip_reasons": ["future_reason"],
+                "item_truncated": false
+            }],
+            "stats": serde_json::to_value(SearchStats::default()).expect("stats"),
+            "diagnostics": [],
+            "errors": [{
+                "code": "future_code",
+                "message": "m",
+                "field": null,
+                "remediation": {"retryable": false, "suggested_action": null, "docs_uri": null}
+            }],
+            "truncated": false,
+            "truncation_reason": null,
+            "next_offset": null,
+            "continuation_token": null,
+            "page_size": null
+        });
+        let parsed: SearchResponse = serde_json::from_value(response).expect("parse");
+        assert_eq!(parsed.status, SearchStatus::Unknown);
+        assert_eq!(
+            parsed.errors.first().map(|error| error.code),
+            Some(ErrorCode::Unknown)
+        );
+    }
+
+    #[test]
+    fn fallback_variants_are_not_in_the_published_schema() {
+        for schema in [
+            serde_json::to_value(schemars::schema_for!(SearchStatus)).expect("schema"),
+            serde_json::to_value(schemars::schema_for!(ErrorCode)).expect("schema"),
+            serde_json::to_value(schemars::schema_for!(SemanticSkipReason)).expect("schema"),
+            serde_json::to_value(schemars::schema_for!(ProgressEvent)).expect("schema"),
+        ] {
+            let text = schema.to_string();
+            assert!(
+                !text.contains("\"unknown\""),
+                "schema lists unknown: {text}"
+            );
+            assert!(
+                !text.contains("\"Unknown\""),
+                "schema lists Unknown: {text}"
+            );
+        }
+    }
+
+    #[test]
+    fn limit_value_round_trips_on_its_own_or_refuses() {
+        for value in [
+            LimitValue::Unlimited,
+            LimitValue::Value(0),
+            LimitValue::Value(7),
+        ] {
+            let json = serde_json::to_string(&value).expect("serialize");
+            let back: LimitValue = serde_json::from_str(&json).expect("deserialize");
+            assert_eq!(back, value, "round trip through {json}");
+        }
+        assert!(
+            serde_json::to_string(&LimitValue::Unset).is_err(),
+            "Unset must not be written as null (which reads back as Unlimited)"
+        );
+        assert!(serde_json::to_string(&vec![LimitValue::Unset]).is_err());
+    }
+
+    #[test]
+    fn misspelled_limits_and_request_fields_are_rejected() {
+        let err = serde_json::from_str::<Limits>(r#"{"max_result":1}"#).expect_err("typo");
+        assert!(err.to_string().contains("max_result"), "{err}");
+        let typo = serde_json::from_str::<SearchRequest>(r#"{"query":"x","exection_budget_ms":5}"#)
+            .expect_err("typo");
+        assert!(typo.to_string().contains("exection_budget_ms"), "{typo}");
+        let nested =
+            serde_json::from_str::<SearchRequest>(r#"{"query":"x","limits":{"max_result":1}}"#)
+                .expect_err("nested typo");
+        assert!(nested.to_string().contains("max_result"), "{nested}");
+    }
 
     #[test]
     fn limit_schema_matches_the_wire_format() {

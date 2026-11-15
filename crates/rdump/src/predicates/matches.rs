@@ -5,7 +5,6 @@ use crate::evaluator::{FileContext, MatchResult};
 use crate::limits::MAX_REGEX_EVAL_DURATION;
 use crate::parser::PredicateKey;
 use anyhow::Result;
-use regex::RegexBuilder;
 use std::time::Instant;
 use tree_sitter::Range;
 
@@ -18,9 +17,7 @@ impl PredicateEvaluator for MatchesEvaluator {
         value: &str,
     ) -> Result<MatchResult> {
         let content = context.get_content()?;
-        let re = RegexBuilder::new(value)
-            .size_limit(10 * 1024 * 1024) // Cap regex state to avoid pathological patterns
-            .build()?;
+        let re = super::build_bounded_regex(value)?;
 
         let mut ranges = Vec::new();
         let start = Instant::now();

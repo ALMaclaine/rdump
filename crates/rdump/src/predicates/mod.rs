@@ -105,6 +105,24 @@ pub fn react_predicate_keys() -> Vec<PredicateKey> {
     ]
 }
 
+/// Compiled-program size limit for user-supplied regular expressions (10 MiB).
+pub(crate) const REGEX_SIZE_LIMIT: usize = 10 * 1024 * 1024;
+
+/// Lazy-DFA cache limit for user-supplied regular expressions (2 MiB).
+pub(crate) const REGEX_DFA_SIZE_LIMIT: usize = 2 * 1024 * 1024;
+
+/// Compile an untrusted regular expression with explicit program and DFA size limits.
+///
+/// # Errors
+///
+/// Returns the regex error for an invalid pattern or one that exceeds the limits.
+pub(crate) fn build_bounded_regex(pattern: &str) -> Result<regex::Regex> {
+    Ok(RegexBuilder::new(pattern)
+        .size_limit(REGEX_SIZE_LIMIT)
+        .dfa_size_limit(REGEX_DFA_SIZE_LIMIT)
+        .build()?)
+}
+
 /// Check that `value` is well-formed for `key` before any file is evaluated.
 ///
 /// Validates globs (`name:`, glob-shaped `path:`/`in:`), regexes (`matches:`, compiled
@@ -133,9 +151,7 @@ pub fn validate_predicate_value(key: &PredicateKey, value: &str) -> Result<()> {
             Ok(())
         },
         PredicateKey::Matches => {
-            let _regex = RegexBuilder::new(value)
-                .size_limit(10 * 1024 * 1024)
-                .build()?;
+            let _regex = build_bounded_regex(value)?;
             Ok(())
         },
         PredicateKey::Size => {

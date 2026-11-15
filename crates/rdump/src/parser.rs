@@ -6,11 +6,21 @@
 //! recursive grammar, AST builder, and evaluator can exhaust the stack.
 
 use anyhow::{Result, anyhow};
+/// Re-export of pest's parser trait for the generated grammar.
+///
+/// Hidden and outside semver: it exposes the `pest` dependency, which may change
+/// without a major release. Use [`parse_query`] instead.
+#[doc(hidden)]
 pub use pest::Parser;
 use pest::iterators::{Pair, Pairs};
 use pest::pratt_parser::{Assoc, Op, PrattParser};
 use std::sync::LazyLock;
 
+/// The pest-generated grammar and its rule enum.
+///
+/// Hidden and outside semver: grammar changes add or reorder `Rule` variants in any
+/// release. Use [`parse_query`] and [`AstNode`] instead.
+#[doc(hidden)]
 pub use grammar::{RqlParser, Rule};
 
 #[expect(
@@ -36,8 +46,8 @@ pub const MAX_QUERY_BYTES: usize = 64 * 1024;
 /// The grammar, AST builder, and evaluator recurse once per nesting level; without this
 /// bound roughly 1,000 nested `(` abort the process with a stack overflow on an 8 MiB main
 /// thread, and a few hundred suffice on the 2 MiB worker threads used by searches and the
-/// MCP server in debug builds. Parentheses inside quoted values are counted
-/// conservatively, so a value containing many unbalanced `(` can also hit this limit.
+/// MCP server in debug builds. Parentheses inside quoted values are not
+/// counted, because the grammar treats them as value text.
 pub const MAX_QUERY_NESTING: usize = 64;
 
 /// Maximum number of `key:value` predicates in one query.
