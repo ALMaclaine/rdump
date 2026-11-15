@@ -153,7 +153,8 @@ COMMANDS:
     doctest        Run workspace library documentation tests (locked)
     deny           Check dependencies: shipped, dev, and fuzz graphs
     doc            Build documentation
-    features       Check rdump default, no-default, and async feature sets (locked)
+    features       Check rdump default, no-default, and async feature sets, and rdump-mcp
+                   built alone (locked)
     generated-docs Regenerate docs/generated and reject uncommitted drift
     guidance       Verify adopted Rust-OE guidance (requires rust-oe on PATH)
     guidance-lock  Offline check of managed guidance against rust-oe.lock.json
@@ -360,7 +361,7 @@ fn doc(sh: &Shell) -> Result<(), ()> {
 ///
 /// `--all-features` (used by the other tasks) does not prove that the default
 /// CLI build, the library-only build, or the async-only build compile and pass their
-/// library tests on their own.
+/// library tests on their own, nor that rdump-mcp compiles without them.
 ///
 /// # Errors
 /// Returns an error if a required command is unavailable or fails.
@@ -382,7 +383,12 @@ fn features(sh: &Shell) -> Result<(), ()> {
             .run()
             .map_err(|err| eprintln!("feature test failed: {err}"))?;
     }
-    Ok(())
+    // rdump-mcp depends on rdump with `default-features = false`. Every workspace-wide build
+    // unifies rdump's `cli`/`async` features in, so only a build of rdump-mcp on its own (what
+    // `cargo install rdump-mcp` compiles) shows that it does not rely on them.
+    cmd!(sh, "cargo check -p rdump-mcp --all-targets --locked")
+        .run()
+        .map_err(|err| eprintln!("feature check (rdump-mcp alone) failed: {err}"))
 }
 
 /// Regenerate machine-readable docs and require them to be committed.

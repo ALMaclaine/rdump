@@ -4,8 +4,9 @@
 //! repository `.cargo/config.toml` (or `CARGO_ALIAS_DENY` in the environment) turns
 //! `cargo deny check` into any other command, which then "passes" with only a warning. Built-in
 //! commands (`test`, `clippy`, ...) cannot be shadowed. This check reads the config files Cargo
-//! would load for the workspace (the workspace directory, its ancestors, and `CARGO_HOME`) and
-//! the environment, and fails if any alias names a tool below.
+//! would load for the workspace and for the fuzz harness directory (`fuzz/`, the workspace
+//! directory, its ancestors, and `CARGO_HOME`) and the environment, and fails if any alias
+//! names a tool below.
 //!
 //! The parser understands `[alias]` tables and dotted `alias.NAME = ...` keys, the forms Cargo
 //! documents for aliases; an alias defined through an unusual TOML spelling (for example an
@@ -67,9 +68,13 @@ pub fn check(root: &Path) -> Result<(), ()> {
     Err(())
 }
 
-/// Config files Cargo loads for a build in `root`, most specific first.
+/// Config files Cargo loads for a build in `root` or in `root/fuzz`, most specific first.
+///
+/// CI runs `cargo fuzz build` from `fuzz/`, where `fuzz/.cargo/config.toml` also applies;
+/// the ancestors of `root/fuzz` are that directory, `root`, and `root`'s ancestors.
 fn config_files(root: &Path) -> Vec<PathBuf> {
-    let mut dirs: Vec<PathBuf> = root.ancestors().map(|dir| dir.join(".cargo")).collect();
+    let fuzz = root.join("fuzz");
+    let mut dirs: Vec<PathBuf> = fuzz.ancestors().map(|dir| dir.join(".cargo")).collect();
     if let Some(home) = env::var_os("CARGO_HOME") {
         dirs.push(PathBuf::from(home));
     } else if let Some(home) = env::var_os("HOME") {

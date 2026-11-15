@@ -4,7 +4,8 @@
 //! `rust-version`, and the CI workflows (`RUSTUP_TOOLCHAIN` and `toolchain:` inputs, which
 //! override the toolchain file). The dated nightly appears in `tooling/tools.json` and the
 //! workflows. A bump that misses one copy would leave CI on a different compiler without
-//! failing, so this check rejects any disagreement.
+//! failing, so this check rejects any disagreement. Tool installs in the workflows
+//! (`tool: PACKAGE@VERSION`) must likewise equal the versions in `tooling/tools.json`.
 
 use std::fs;
 use std::path::Path;
@@ -57,16 +58,49 @@ fn collect_problems(root: &Path) -> Result<Vec<String>, String> {
             "clippy.toml sets msrv = {msrv}; remove it (clippy reads rust-version)"
         ));
     }
-    problems.extend(check_workflows(root, channel, &nightly)?);
+    let tools = tool_versions(&catalog)?;
+    problems.extend(check_workflows(root, channel, &nightly, &tools)?);
     Ok(problems)
 }
 
+/// `package -> version` for every tool in `tooling/tools.json`.
+///
+/// # Errors
+/// Returns an error when the catalog has no `tools` table or an entry lacks a string field.
+fn tool_versions(catalog: &str) -> Result<Vec<(String, String)>, String> {
+    let value: serde_json::Value = serde_json::from_str(catalog)
+        .map_err(|err| format!("tooling/tools.json is not valid JSON: {err}"))?;
+    let tools = value["tools"]
+        .as_object()
+        .ok_or("tooling/tools.json has no `tools` table")?;
+    tools
+        .iter()
+        .map(|(name, spec)| {
+            let field = |key: &str| {
+                spec[key]
+                    .as_str()
+                    .map(str::to_owned)
+                    .ok_or(format!("tooling/tools.json tool {name} has no string `{key}`"))
+            };
+            Ok((field("package")?, field("version")?))
+        })
+        .collect()
+}
+
 /// Compare every workflow `RUSTUP_TOOLCHAIN:`/`toolchain:` pin with the expected
-/// stable channel or dated nightly. `stable` and other symbolic values are not pins.
+/// stable channel or dated nightly (`stable` and other symbolic values are not pins), and every
+/// `tool: PACKAGE@VERSION` install with `tooling/tools.json`: lanes that call a tool directly
+/// (`cargo vet`, `cargo semver-checks`, `cargo fuzz`) would otherwise run a version the
+/// catalog and `cargo xtask` do not pin.
 ///
 /// # Errors
 /// Returns an error when the workflow directory or a workflow cannot be read.
-fn check_workflows(root: &Path, channel: &str, nightly: &str) -> Result<Vec<String>, String> {
+fn check_workflows(
+    root: &Path,
+    channel: &str,
+    nightly: &str,
+    tools: &[(String, String)],
+) -> Result<Vec<String>, String> {
     let mut problems = Vec::new();
     let workflows = root.join(".github/workflows");
     let mut entries: Vec<_> = fs::read_dir(&workflows)
@@ -88,6 +122,20 @@ fn check_workflows(root: &Path, channel: &str, nightly: &str) -> Result<Vec<Stri
             .display()
             .to_string();
         for (index, line) in text.lines().enumerate() {
+            if let Some((package, version)) = tool_install(line) {
+                match tools.iter().find(|(known, _)| known == package) {
+                    Some((_, pinned)) if pinned == version => {},
+                    Some((_, pinned)) => problems.push(format!(
+                        "{name}:{}: installs {package}@{version}, tooling/tools.json pins {pinned}",
+                        index + 1
+                    )),
+                    None => problems.push(format!(
+                        "{name}:{}: installs {package}@{version}, which tooling/tools.json does not pin",
+                        index + 1
+                    )),
+                }
+                continue;
+            }
             let Some(value) = pin_value(line) else {
                 continue;
             };
@@ -141,6 +189,22 @@ fn pin_value(line: &str) -> Option<&str> {
     (!value.is_empty()).then_some(value)
 }
 
+/// The `(package, version)` of a workflow `tool: PACKAGE@VERSION` line (install-action input).
+/// An unversioned `tool:` yields an empty version, which no catalog entry matches.
+fn tool_install(line: &str) -> Option<(&str, &str)> {
+    let rest = line.trim().trim_start_matches("- ").strip_prefix("tool:")?;
+    let value = rest
+        .split('#')
+        .next()?
+        .trim()
+        .trim_matches('"')
+        .trim_matches('\'');
+    if value.is_empty() {
+        return None;
+    }
+    Some(value.split_once('@').unwrap_or((value, "")))
+}
+
 /// Whether `value` is a numeric Rust version such as `1.98.1`.
 fn is_version(value: &str) -> bool {
     !value.is_empty()
@@ -153,7 +217,21 @@ fn is_version(value: &str) -> bool {
 #[cfg(test)]
 #[expect(clippy::missing_panics_doc, reason = "test assertions")]
 mod tests {
-    use super::{is_version, pin_value, toml_string};
+    use super::{is_version, pin_value, tool_install, toml_string};
+
+    #[test]
+    fn tool_install_lines_are_recognized() {
+        assert_eq!(
+            tool_install("          tool: cargo-vet@0.10.2"),
+            Some(("cargo-vet", "0.10.2"))
+        );
+        assert_eq!(
+            tool_install("  tool: \"cargo-deny@0.19.8\" # pinned"),
+            Some(("cargo-deny", "0.19.8"))
+        );
+        assert_eq!(tool_install("  tool: cargo-fuzz"), Some(("cargo-fuzz", "")));
+        assert_eq!(tool_install("  toolchain: 1.98.1"), None);
+    }
 
     #[test]
     fn workflow_pin_lines_are_recognized() {
