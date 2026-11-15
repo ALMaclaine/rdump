@@ -67,9 +67,8 @@ fn in_process_tests_never_read_the_developers_global_config() {
             resolved.display()
         );
     }
-    let explicit = std::env::var_os("RDUMP_TEST_CONFIG_DIR").is_some_and(|dir| {
-        !Path::new(&dir).ends_with("target/rdump-test-config-home")
-    });
+    let explicit = std::env::var_os("RDUMP_TEST_CONFIG_DIR")
+        .is_some_and(|dir| !Path::new(&dir).ends_with("target/rdump-test-config-home"));
     assert!(
         explicit || !resolved.exists(),
         "{} exists (a debug `cargo run` wrote it?); delete it so tests see no global config",
