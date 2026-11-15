@@ -279,8 +279,18 @@ pub struct DiscoveryReport {
 /// config), whatever the backend.
 pub trait SearchBackend: Send + Sync + fmt::Debug {
     /// Normalizes the caller-supplied root into a backend-stable root path.
+    ///
+    /// # Errors
+    ///
+    /// The root does not exist or is not a directory; the search then fails as an invalid
+    /// request.
     fn normalize_root(&self, root: &Path) -> Result<PathBuf>;
     /// Discovers candidate files plus skip diagnostics for one search session.
+    ///
+    /// # Errors
+    ///
+    /// A failure that prevents discovery as a whole; entries that cannot be read should be
+    /// reported in the [`DiscoveryReport`] instead.
     fn discover(&self, request: &DiscoveryRequest) -> Result<DiscoveryReport>;
     /// [`discover`](Self::discover), stopping early when `interrupt` fires.
     ///
@@ -300,6 +310,10 @@ pub trait SearchBackend: Send + Sync + fmt::Debug {
         self.discover(request)
     }
     /// Normalizes one path into backend identity projections.
+    ///
+    /// # Errors
+    ///
+    /// The path cannot be resolved; the engine skips that candidate.
     fn normalize_path(
         &self,
         root: &Path,
@@ -307,8 +321,16 @@ pub trait SearchBackend: Send + Sync + fmt::Debug {
         path: &Path,
     ) -> Result<BackendPathIdentity>;
     /// Returns backend metadata for predicates, snapshots, and formatting.
+    ///
+    /// # Errors
+    ///
+    /// The metadata cannot be read; a per-file error for that file.
     fn stat(&self, path: &Path) -> Result<BackendMetadata>;
     /// Returns raw file bytes for content loading and semantic evaluation.
+    ///
+    /// # Errors
+    ///
+    /// The bytes cannot be read; a per-file error for that file.
     fn read_bytes(&self, path: &Path) -> Result<Vec<u8>>;
 }
 
@@ -339,6 +361,14 @@ impl SearchRuntime {
     }
 
     /// Runs a streaming search that materializes full [`SearchResult`] values.
+    ///
+    /// # Errors
+    /// - Invalid query syntax or validation failure, or an unknown preset name
+    /// - Root directory missing, inaccessible, or not a directory
+    /// - An invalid `RDUMP_MAX_SEARCH_MILLIS`
+    ///
+    /// Per-file errors and an exhausted execution budget are `Err` items of the iterator,
+    /// whatever [`SearchOptions::error_mode`] says: skipping is left to the caller.
     pub fn search_iter(
         &self,
         query: &str,
@@ -350,6 +380,14 @@ impl SearchRuntime {
     }
 
     /// Runs a streaming search that emits only matching paths.
+    ///
+    /// # Errors
+    /// - Invalid query syntax or validation failure, or an unknown preset name
+    /// - Root directory missing, inaccessible, or not a directory
+    /// - An invalid `RDUMP_MAX_SEARCH_MILLIS`
+    ///
+    /// Per-file errors and an exhausted execution budget are `Err` items of the iterator,
+    /// whatever [`SearchOptions::error_mode`] says: skipping is left to the caller.
     pub fn search_path_iter(
         &self,
         query: &str,
@@ -370,6 +408,15 @@ impl SearchRuntime {
     }
 
     /// Collects results plus engine statistics and diagnostics.
+    ///
+    /// # Errors
+    /// - Invalid query syntax or validation failure, or an unknown preset name
+    /// - Root directory missing, inaccessible, or not a directory
+    /// - An invalid `RDUMP_MAX_SEARCH_MILLIS`
+    /// - An exhausted execution budget, or cancellation
+    /// - The first per-file error under `ErrorMode::FailFast` (or with `sql_strict` /
+    ///   `semantic_strict`); under `ErrorMode::SkipErrors` the file is skipped and reported in
+    ///   the diagnostics
     pub fn search_with_stats(&self, query: &str, options: &SearchOptions) -> Result<SearchReport> {
         collect_search_report(self, query, options, options.error_mode, None)
     }

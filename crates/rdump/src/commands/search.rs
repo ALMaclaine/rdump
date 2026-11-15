@@ -695,6 +695,10 @@ pub(crate) fn perform_search_internal(
 
 /// Performs the search logic and returns the matching files and their hunks.
 /// This function is separated from `run_search` to be testable.
+///
+/// # Errors
+/// The errors of [`crate::search`]: an invalid query or preset, an unusable root, an
+/// exhausted budget, or the first per-file error under `ErrorMode::FailFast`.
 #[deprecated(
     note = "legacy CLI-compat export; prefer request::execute_search_request or search/search_iter"
 )]
