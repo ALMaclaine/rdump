@@ -101,6 +101,41 @@ fn size_hint_upper_bound_counts_a_budget_error_from_discovery() {
     assert!(remaining >= count);
 }
 
+/// Audit finding: `search_paths` ignored `error_mode` — one unreadable file failed the
+/// whole call under the default `skip_errors`, while `search` (and `search_all_async`)
+/// skipped it.
+#[cfg(unix)]
+#[test]
+fn path_collection_honours_error_mode_like_search() {
+    use rdump::contracts::ErrorMode;
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let bad = dir.path().join("bad.rs");
+    std::fs::write(&bad, "fn needle() {}\n").expect("write");
+    std::fs::write(dir.path().join("good.rs"), "fn needle() {}\n").expect("write");
+    std::fs::set_permissions(&bad, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    if std::fs::read(&bad).is_ok() {
+        return; // Running as root: nothing is unreadable.
+    }
+    let mut options = SearchOptions {
+        root: dir.path().to_path_buf(),
+        ..SearchOptions::default()
+    };
+
+    let results =
+        rdump::search("contains:needle", options.clone()).expect("skip_errors skips bad.rs");
+    assert_eq!(results.len(), 1);
+    let paths = rdump::search_paths("contains:needle", options.clone())
+        .expect("search_paths skips it too");
+    assert_eq!(paths.len(), 1, "{paths:?}");
+    assert!(paths.iter().all(|path| path.ends_with("good.rs")), "{paths:?}");
+
+    options.error_mode = ErrorMode::FailFast;
+    assert!(rdump::search("contains:needle", options.clone()).is_err());
+    assert!(rdump::search_paths("contains:needle", options).is_err());
+    std::fs::set_permissions(&bad, std::fs::Permissions::from_mode(0o600)).expect("chmod back");
+}
+
 /// Audit finding: an execution budget of `0` is documented as "no budget from the
 /// caller", the same as omitting it, and a profile fills budgets the caller left unset;
 /// yet `0` with the `agent` or `batch` profile ran with no budget at all.

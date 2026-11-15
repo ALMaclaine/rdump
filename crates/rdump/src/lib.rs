@@ -1521,6 +1521,10 @@ impl std::iter::FusedIterator for SearchPathIterator {}
 /// - Unknown preset name
 /// - Root directory missing or inaccessible
 /// - Empty query with no presets
+/// - An invalid `RDUMP_MAX_SEARCH_MILLIS`
+///
+/// Per-file errors and an exhausted execution budget are `Err` items of the iterator,
+/// whatever [`SearchOptions::error_mode`] says: skipping is left to the caller.
 ///
 /// # Examples
 /// Basic usage:
@@ -1613,8 +1617,27 @@ pub fn search_path_iter(query: &str, options: SearchOptions) -> Result<SearchPat
 }
 
 /// Run an rdump query and collect only matching paths.
+///
+/// Per-file errors follow [`SearchOptions::error_mode`] as in [`search`]: under
+/// `skip_errors` (the default) a failing file is left out; under `fail_fast` (or with
+/// `sql_strict`/`semantic_strict`) the first one is returned as the error.
+///
+/// # Errors
+/// The same as [`search`]: invalid queries or presets, an inaccessible root, an
+/// exhausted execution budget, and the first per-file error under `fail_fast`.
 pub fn search_paths(query: &str, options: SearchOptions) -> Result<Vec<PathBuf>> {
-    search_path_iter(query, options)?.collect()
+    let skip_errors = options.error_mode == ErrorMode::SkipErrors
+        && !options.sql_strict
+        && !options.semantic_strict;
+    let mut paths = Vec::new();
+    for item in search_path_iter(query, options)? {
+        match item {
+            Ok(path) => paths.push(path),
+            Err(err) if skip_errors && !backend::is_search_wide_error(&err) => {},
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(paths)
 }
 
 // =============================================================================
