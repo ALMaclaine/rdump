@@ -93,3 +93,39 @@ fn mcp_docs_track_runtime_and_session_resources() {
         );
     }
 }
+
+/// Every `RDUMP_MCP_*` variable the server reads is documented in the runtime guide's
+/// environment table (seventh-pass audit: `RDUMP_MCP_ALLOWED_ROOTS` and
+/// `RDUMP_MCP_QUEUE_OVERLOAD_MILLIS` were documented in no user-facing guide).
+#[test]
+fn runtime_guide_documents_every_mcp_environment_variable() {
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let guide = fs::read_to_string(manifest_dir.join("docs").join("runtime-guide.md"))
+        .expect("read runtime-guide.md");
+    let mut names = std::collections::BTreeSet::new();
+    for entry in fs::read_dir(manifest_dir.join("src")).expect("read src") {
+        let path = entry.expect("dir entry").path();
+        if path.extension().is_none_or(|ext| ext != "rs") {
+            continue;
+        }
+        let source = fs::read_to_string(&path).expect("read source file");
+        for (start, _) in source.match_indices("\"RDUMP_MCP_") {
+            let rest = source.get(start + 1..).unwrap_or_default();
+            let name: String = rest
+                .chars()
+                .take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_')
+                .collect();
+            // `RDUMP_MCP_X` is a placeholder in unit tests, not a setting.
+            if name != "RDUMP_MCP_X" {
+                let _new = names.insert(name);
+            }
+        }
+    }
+    assert!(names.len() >= 8, "found the settings: {names:?}");
+    for name in names {
+        assert!(
+            guide.contains(&format!("| `{name}` |")),
+            "runtime-guide.md has no environment-table row for `{name}`"
+        );
+    }
+}

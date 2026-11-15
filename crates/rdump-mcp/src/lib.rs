@@ -1408,10 +1408,14 @@ pub async fn run_stdio() -> Result<(), Box<dyn std::error::Error + Send + Sync>>
     Ok(())
 }
 
-/// Numeric `RDUMP_MCP_*` settings and whether `0` is a meaningful value
+/// Numeric settings the server reads (the `RDUMP_MCP_*` set and the rdump fallback it uses)
+/// and whether `0` is a meaningful value
 /// (`0` disables the default budget and skips the shutdown drain).
 const NUMERIC_ENV_VARS: &[(&str, bool)] = &[
     ("RDUMP_MCP_MAX_CONCURRENT_SEARCHES", false),
+    // The fallback for the search-slot count when the variable above is unset (read by
+    // `rdump::default_max_concurrent_searches`).
+    ("RDUMP_MAX_CONCURRENT_SEARCHES", false),
     ("RDUMP_MCP_SESSION_TTL_SECONDS", false),
     ("RDUMP_MCP_MAX_CACHED_SESSIONS", false),
     (MAX_CACHED_SESSION_BYTES_ENV, false),

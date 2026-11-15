@@ -1382,6 +1382,26 @@ async fn e2e_invalid_numeric_setting_fails_startup() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Audit (a7): `RDUMP_MAX_CONCURRENT_SEARCHES`, the fallback for the search-slot count,
+/// was not checked at startup, so `8x` silently meant the default.
+#[tokio::test]
+async fn e2e_invalid_rdump_concurrency_fallback_fails_startup() -> anyhow::Result<()> {
+    let bad = std::ffi::OsStr::new("8x");
+    let mut child = spawn_raw_server_with_env(&[("RDUMP_MAX_CONCURRENT_SEARCHES", bad)])?;
+    let mut stderr = BufReader::new(child.stderr.take().context("missing stderr pipe")?);
+    let status = timeout(Duration::from_secs(10), child.wait())
+        .await
+        .context("server did not exit on an invalid setting")??;
+    ensure!(!status.success(), "an invalid setting must fail startup");
+    let mut message = String::new();
+    let _read = stderr.read_line(&mut message).await?;
+    ensure!(
+        message.contains("RDUMP_MAX_CONCURRENT_SEARCHES") && message.contains("8x"),
+        "stderr names the variable and value: {message}"
+    );
+    Ok(())
+}
+
 /// Audit (a6): startup validation trimmed whitespace and accepted ` 3`, but the
 /// settings were then read untrimmed, failed to parse, and silently fell back
 /// to their defaults. A value startup accepts must be the value used.

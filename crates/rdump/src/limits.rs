@@ -82,6 +82,11 @@ fn contains_jwt(content: &str) -> bool {
 }
 
 /// Canonicalize `path` and ensure it stays under `root`. Returns the canonicalized path.
+///
+/// # Errors
+///
+/// `path` or `root` cannot be canonicalized (missing, unreadable), or `path` resolves
+/// outside `root`.
 pub fn safe_canonicalize(path: &PathBuf, root: &PathBuf) -> anyhow::Result<PathBuf> {
     let canonical_root = dunce::canonicalize(root)?;
     let canonical = dunce::canonicalize(path)?;

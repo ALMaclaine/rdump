@@ -1607,11 +1607,28 @@ pub fn search(query: &str, options: SearchOptions) -> Result<Vec<SearchResult>> 
 }
 
 /// Run an rdump query and return results plus engine-level statistics.
+///
+/// # Errors
+/// - Invalid query syntax or validation failure, or an unknown preset name
+/// - Root directory missing, inaccessible, or not a directory
+/// - An invalid `RDUMP_MAX_SEARCH_MILLIS`
+/// - An exhausted execution budget, or cancellation
+/// - The first per-file error under `ErrorMode::FailFast` (or with `sql_strict` /
+///   `semantic_strict`); under `ErrorMode::SkipErrors` the file is skipped and reported in
+///   the diagnostics
 pub fn search_with_stats(query: &str, options: SearchOptions) -> Result<SearchReport> {
     SearchRuntime::real_fs().search_with_stats(query, &options)
 }
 
 /// Run an rdump query and stream only matching paths.
+///
+/// # Errors
+/// - Invalid query syntax or validation failure, or an unknown preset name
+/// - Root directory missing, inaccessible, or not a directory
+/// - An invalid `RDUMP_MAX_SEARCH_MILLIS`
+///
+/// Per-file errors and an exhausted execution budget are `Err` items of the iterator,
+/// whatever [`SearchOptions::error_mode`] says: skipping is left to the caller.
 pub fn search_path_iter(query: &str, options: SearchOptions) -> Result<SearchPathIterator> {
     SearchRuntime::real_fs().search_path_iter(query, &options)
 }

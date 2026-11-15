@@ -120,9 +120,15 @@ pub fn default_max_concurrent_searches() -> usize {
 const MAX_EXECUTION_POLICY_VALUE: usize = 1 << 20;
 
 fn parse_positive_env(key: &str) -> Option<usize> {
-    std::env::var(key)
-        .ok()
-        .and_then(|value| value.parse::<usize>().ok())
+    parse_positive_value(std::env::var(key).ok().as_deref())
+}
+
+/// A positive policy value: surrounding whitespace is ignored, as `rdump-mcp` validates these
+/// variables at startup; `None` when unset, zero, or invalid. Capped at
+/// [`MAX_EXECUTION_POLICY_VALUE`].
+fn parse_positive_value(value: Option<&str>) -> Option<usize> {
+    value
+        .and_then(|value| value.trim().parse::<usize>().ok())
         .filter(|value| *value > 0)
         .map(|value| value.min(MAX_EXECUTION_POLICY_VALUE))
 }
@@ -143,6 +149,25 @@ mod tests {
         assert!(!token.is_cancelled(), "new token starts uncancelled");
         token.cancel();
         assert!(token.is_cancelled(), "cancel is observed");
+    }
+
+    /// Seventh-pass audit: `rdump-mcp` validated ` 3` at startup (it trims), but this reader
+    /// did not trim, so the value silently meant the default.
+    #[test]
+    fn policy_values_ignore_surrounding_whitespace() {
+        assert_eq!(parse_positive_value(Some(" 3")), Some(3), "leading space");
+        assert_eq!(parse_positive_value(Some("7 ")), Some(7), "trailing space");
+        assert_eq!(parse_positive_value(Some("0")), None, "zero means unset");
+        assert_eq!(
+            parse_positive_value(Some("8x")),
+            None,
+            "invalid means unset"
+        );
+        assert_eq!(
+            parse_positive_value(Some("99999999999")),
+            Some(MAX_EXECUTION_POLICY_VALUE),
+            "capped"
+        );
     }
 
     #[test]
