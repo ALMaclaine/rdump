@@ -92,13 +92,18 @@ fn size_hint_upper_bound_counts_a_budget_error_from_discovery() {
     );
     assert!(remaining >= items.len(), "remaining() {remaining} < items");
 
-    let paths = runtime.search_path_iter("ext:rs", &options).expect("iterator");
-    let (_, upper) = paths.size_hint();
-    let remaining = paths.remaining();
+    let paths = runtime
+        .search_path_iter("ext:rs", &options)
+        .expect("iterator");
+    let (_, path_upper) = paths.size_hint();
+    let path_remaining = paths.remaining();
     let count = paths.count();
     assert_eq!(count, 1);
-    assert!(upper.is_some_and(|upper| count <= upper), "{upper:?}");
-    assert!(remaining >= count);
+    assert!(
+        path_upper.is_some_and(|bound| count <= bound),
+        "{path_upper:?}"
+    );
+    assert!(path_remaining >= count);
 }
 
 /// Audit finding: `search_paths` ignored `error_mode` — one unreadable file failed the
@@ -125,10 +130,13 @@ fn path_collection_honours_error_mode_like_search() {
     let results =
         rdump::search("contains:needle", options.clone()).expect("skip_errors skips bad.rs");
     assert_eq!(results.len(), 1);
-    let paths = rdump::search_paths("contains:needle", options.clone())
-        .expect("search_paths skips it too");
+    let paths =
+        rdump::search_paths("contains:needle", options.clone()).expect("search_paths skips it too");
     assert_eq!(paths.len(), 1, "{paths:?}");
-    assert!(paths.iter().all(|path| path.ends_with("good.rs")), "{paths:?}");
+    assert!(
+        paths.iter().all(|path| path.ends_with("good.rs")),
+        "{paths:?}"
+    );
 
     options.error_mode = ErrorMode::FailFast;
     assert!(rdump::search("contains:needle", options.clone()).is_err());
@@ -220,24 +228,29 @@ mod async_contract {
     }
 
     fn run_search_in_child(test_name: &str, env: Vec<(&'static str, PathBuf)>) {
-        common::run_in_child_with_env(test_name, fixture, |_| env, |root| {
-            let runtime = tokio::runtime::Runtime::new().expect("runtime");
-            runtime.block_on(async {
-                let mut stream = rdump::search_async("ext:rs", options(root))
-                    .await
-                    .expect("stream");
-                let mut found = 0usize;
-                while let Some(item) = stream.next().await {
-                    let _result = item.expect("result");
-                    found += 1;
-                }
-                assert_eq!(found, 1);
-                let all = rdump::search_all_async("ext:rs", options(root))
-                    .await
-                    .expect("collect");
-                assert_eq!(all.len(), 1);
-            });
-        });
+        common::run_in_child_with_env(
+            test_name,
+            fixture,
+            |_| env,
+            |root| {
+                let runtime = tokio::runtime::Runtime::new().expect("runtime");
+                runtime.block_on(async {
+                    let mut stream = rdump::search_async("ext:rs", options(root))
+                        .await
+                        .expect("stream");
+                    let mut found = 0usize;
+                    while let Some(item) = stream.next().await {
+                        let _result = item.expect("result");
+                        found += 1;
+                    }
+                    assert_eq!(found, 1);
+                    let all = rdump::search_all_async("ext:rs", options(root))
+                        .await
+                        .expect("collect");
+                    assert_eq!(all.len(), 1);
+                });
+            },
+        );
     }
 
     /// Audit finding: `RDUMP_MAX_CONCURRENT_SEARCHES` above Tokio's semaphore maximum
@@ -246,7 +259,10 @@ mod async_contract {
     fn a_huge_concurrency_setting_does_not_panic_the_async_api() {
         run_search_in_child(
             "async_contract::a_huge_concurrency_setting_does_not_panic_the_async_api",
-            vec![("RDUMP_MAX_CONCURRENT_SEARCHES", PathBuf::from(usize::MAX.to_string()))],
+            vec![(
+                "RDUMP_MAX_CONCURRENT_SEARCHES",
+                PathBuf::from(usize::MAX.to_string()),
+            )],
         );
     }
 
@@ -256,7 +272,10 @@ mod async_contract {
     fn a_huge_channel_capacity_does_not_panic_the_async_api() {
         run_search_in_child(
             "async_contract::a_huge_channel_capacity_does_not_panic_the_async_api",
-            vec![("RDUMP_SEARCH_CHANNEL_CAPACITY", PathBuf::from(usize::MAX.to_string()))],
+            vec![(
+                "RDUMP_SEARCH_CHANNEL_CAPACITY",
+                PathBuf::from(usize::MAX.to_string()),
+            )],
         );
     }
 }

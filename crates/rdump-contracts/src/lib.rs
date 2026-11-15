@@ -1224,6 +1224,9 @@ pub struct CapabilityMetadata {
     pub execution_profiles: Vec<ExecutionProfile>,
 }
 
+/// The result of [`deserialize_known_values`].
+type KnownValuesResult<T, E> = Result<Vec<T>, E>;
+
 /// One element of a response list: a value this version knows, or anything else.
 #[derive(Deserialize)]
 #[serde(untagged)]
@@ -1236,7 +1239,7 @@ enum KnownOrIgnored<T> {
 /// [`CapabilityMetadata::supported_outputs`]), dropping values this version does not know,
 /// so a newer server's list still parses. The enums themselves stay strict, so a request
 /// naming an unknown value is still rejected.
-fn deserialize_known_values<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+fn deserialize_known_values<'de, D, T>(deserializer: D) -> KnownValuesResult<T, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: Deserialize<'de>,
