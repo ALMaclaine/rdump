@@ -6,8 +6,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Concurrency and cancellation settings shared by all searches in the process.
 ///
-/// Each field is read once from the environment (positive integers only; anything else
-/// falls back to the default) and cached for the process lifetime.
+/// Each field is read once from the environment and cached for the process lifetime.
+/// Only positive integers are accepted (anything else falls back to the default), and
+/// values above 1,048,576 are lowered to it: Tokio panics on a semaphore or channel past
+/// its own maximum.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SearchExecutionPolicy {
     /// Maximum searches run concurrently by the async API
@@ -109,11 +111,20 @@ pub fn default_max_concurrent_searches() -> usize {
     EXECUTION_POLICY.max_concurrent_searches
 }
 
+/// Largest value any `SearchExecutionPolicy` field takes from the environment.
+///
+/// The async API builds a Tokio semaphore and bounded channel from these values, and
+/// Tokio panics above its own maximum (`usize::MAX >> 3` permits), so a larger setting
+/// would make every async search panic. It is far above any useful concurrency or
+/// channel depth.
+const MAX_EXECUTION_POLICY_VALUE: usize = 1 << 20;
+
 fn parse_positive_env(key: &str) -> Option<usize> {
     std::env::var(key)
         .ok()
         .and_then(|value| value.parse::<usize>().ok())
         .filter(|value| *value > 0)
+        .map(|value| value.min(MAX_EXECUTION_POLICY_VALUE))
 }
 
 fn default_parallelism() -> usize {

@@ -1154,7 +1154,8 @@ impl SearchResultIterator {
         }
     }
 
-    /// Get an upper bound on the remaining results without advancing the iterator.
+    /// Get an upper bound on the remaining items (results and `Err` items, such as an
+    /// exhausted execution budget) without advancing the iterator.
     pub fn remaining(&self) -> usize {
         match &self.inner {
             SearchResultIteratorInner::Buffered { inner, .. } => inner.len(),
@@ -1433,7 +1434,8 @@ impl SearchPathIterator {
         }
     }
 
-    /// Returns an upper bound on the remaining paths without advancing the iterator.
+    /// Returns an upper bound on the remaining items (paths and `Err` items, such as an
+    /// exhausted execution budget) without advancing the iterator.
     pub fn remaining(&self) -> usize {
         match &self.inner {
             SearchPathIteratorInner::Buffered { inner, .. } => inner.len(),
