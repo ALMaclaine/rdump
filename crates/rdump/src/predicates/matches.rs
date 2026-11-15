@@ -112,9 +112,9 @@ mod tests {
         };
         let found: Vec<&str> = ranges
             .iter()
-            .map(|range| &content[range.start_byte..range.end_byte])
+            .filter_map(|range| content.get(range.start_byte..range.end_byte))
             .collect();
         assert_eq!(found, ["needle one", "needle two"]);
-        assert_eq!(ranges[1].start_point.row, 3);
+        assert_eq!(ranges.get(1).map(|range| range.start_point.row), Some(3));
     }
 }
