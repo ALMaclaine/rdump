@@ -8,6 +8,27 @@
 - `error_mode=fail_fast` stops on the first per-file failure.
 - `RDUMP_MAX_CONCURRENT_SEARCHES` and `RDUMP_MCP_MAX_CONCURRENT_SEARCHES` tune concurrency.
 
+## MCP server settings
+
+Every `RDUMP_MCP_*` variable the server reads. Numeric values are integers (surrounding
+whitespace is ignored); one that does not parse, or is `0` where the table does not give `0`
+a meaning, stops the server at startup with a message naming the variable.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `RDUMP_MCP_ALLOWED_ROOTS` | unset (any readable root) | Platform path list (`:` on Unix, `;` on Windows) of directories searches may use; a root outside every entry, or one that does not exist, is `invalid_request`. When set but no entry resolves, every search is denied. Canonical-prefix check, not race-free confinement |
+| `RDUMP_MCP_MAX_CONCURRENT_SEARCHES` | available parallelism (or 4) | Searches running at once; others wait for a slot |
+| `RDUMP_MCP_QUEUE_OVERLOAD_MILLIS` | 200 | A search that waited at least this long for a slot gets a `queue_overload` diagnostic |
+| `RDUMP_MCP_DEFAULT_EXECUTION_BUDGET_MS` | 60000 | Budget for a search that sets none and no budget-carrying profile; `0` disables it |
+| `RDUMP_MCP_MAX_EXECUTION_BUDGET_MS` | 600000 | Cap on a client's `execution_budget_ms` |
+| `RDUMP_MCP_SESSION_TTL_SECONDS` | 900 | Lifetime of a cached continuation session |
+| `RDUMP_MCP_MAX_CACHED_SESSIONS` | 16 | Continuation sessions kept in memory |
+| `RDUMP_MCP_MAX_CACHED_SESSION_BYTES` | 268435456 (256 MiB) | Estimated state of all cached sessions; least recently used are evicted |
+| `RDUMP_MCP_SHUTDOWN_DRAIN_MS` | 10000 | After stdin closes, how long queued and running requests may finish; `0` cancels at once |
+
+The library settings (`RDUMP_MAX_CONCURRENT_SEARCHES`, `RDUMP_SEARCH_CHANNEL_CAPACITY`,
+`RDUMP_MAX_SEARCH_MILLIS`, `RDUMP_LOG_DIAGNOSTICS`) apply as well.
+
 ## Troubleshooting
 
 - Use `rdump query explain` or the MCP `explain_query` tool before broad semantic searches.

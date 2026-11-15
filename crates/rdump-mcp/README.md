@@ -2,6 +2,22 @@
 
 `rdump-mcp` exposes `rdump` search, language metadata, and query-inspection capabilities over the Model Context Protocol.
 
+## Install and run
+
+```sh
+cargo install rdump-mcp
+```
+
+The server speaks MCP over stdin/stdout and takes no arguments except `--help` and
+`--version`. Configure your host to launch the `rdump-mcp` executable, for example:
+
+```json
+{ "mcpServers": { "rdump": { "command": "rdump-mcp" } } }
+```
+
+Set `RDUMP_MCP_ALLOWED_ROOTS` (a platform path list) to restrict which directories may be
+searched; see `docs/runtime-guide.md` for every `RDUMP_MCP_*` setting.
+
 ## Tools
 
 - `search`
@@ -9,6 +25,8 @@
 - `explain_query`
 - `list_languages`
 - `describe_language`
+- `language_matrix`
+- `predicate_catalog`
 - `rql_reference`
 - `sdk_reference`
 - `capability_metadata`
@@ -18,8 +36,14 @@
 - `rdump://docs/rql`
 - `rdump://docs/sdk`
 - `rdump://docs/runtime`
+- `rdump://docs/stdio`
+- `rdump://docs/session-cache`
+- `rdump://docs/schema-examples`
+- `rdump://docs/stability`
 - `rdump://docs/capabilities`
+- `rdump://docs/predicates`
 - `rdump://docs/languages`
+- `rdump://docs/language-matrix`
 - `rdump://docs/examples`
 - `rdump://config/active`
 - `rdump://config/presets`

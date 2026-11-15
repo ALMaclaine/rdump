@@ -249,6 +249,64 @@ async fn e2e_list_tools_contains_expected() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `--version` and `--help` answer without serving, and any other argument is rejected with
+/// exit 2 instead of being ignored (the seventh-pass audit found `rdump-mcp --version` and
+/// `rdump-mcp --root /x` silently started an unconfined server).
+#[test]
+fn e2e_command_line_is_help_version_or_nothing() -> anyhow::Result<()> {
+    let bin = locate_server_binary()?;
+    let run = |args: &[&str]| {
+        std::process::Command::new(&bin)
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+    };
+    let version = run(&["--version"])?;
+    ensure!(version.status.success(), "--version: {version:?}");
+    ensure!(
+        String::from_utf8_lossy(&version.stdout).trim()
+            == concat!("rdump-mcp ", env!("CARGO_PKG_VERSION")),
+        "--version printed {:?}",
+        String::from_utf8_lossy(&version.stdout)
+    );
+    let help = run(&["--help"])?;
+    ensure!(help.status.success(), "--help: {help:?}");
+    ensure!(String::from_utf8_lossy(&help.stdout).contains("Usage: rdump-mcp"));
+    let invalid = run(&["--root", "/tmp"])?;
+    ensure!(
+        invalid.status.code() == Some(2),
+        "an unknown argument exits 2: {invalid:?}"
+    );
+    ensure!(
+        invalid.stdout.is_empty(),
+        "no protocol output for a rejected command line"
+    );
+    ensure!(String::from_utf8_lossy(&invalid.stderr).contains("unexpected argument '--root'"));
+    Ok(())
+}
+
+/// The README is the crates.io page hosts configure the server from, so its "Tools" and
+/// "Resources" lists must name every tool and resource the live server offers (Rust-OE §2;
+/// the seventh-pass audit found 2 of 10 tools and 6 of 14 resources missing).
+#[tokio::test]
+async fn e2e_readme_lists_every_tool_and_resource() -> anyhow::Result<()> {
+    let readme = fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("README.md"))?;
+    let client = initialized_client().await?;
+    let mut missing = Vec::new();
+    for tool in client.list_tools().await? {
+        if !readme.contains(&format!("- `{}`", tool.name)) {
+            missing.push(tool.name);
+        }
+    }
+    for resource in client.list_resources().await? {
+        if !readme.contains(&format!("- `{}`", resource.uri)) {
+            missing.push(resource.uri);
+        }
+    }
+    ensure!(missing.is_empty(), "README.md does not list {missing:?}");
+    Ok(())
+}
+
 #[tokio::test]
 async fn e2e_search_full_output_truncates_content() -> anyhow::Result<()> {
     let client = initialized_client().await?;
