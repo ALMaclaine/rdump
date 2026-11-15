@@ -1149,6 +1149,28 @@ impl SearchResultIterator {
         }
     }
 
+    /// Stops charging time to the execution budget, e.g. while a consumer applies backpressure.
+    #[cfg_attr(
+        not(feature = "async"),
+        allow(dead_code, reason = "only the async API waits on a consumer")
+    )]
+    pub(crate) fn pause_clock(&self) {
+        if let SearchResultIteratorInner::Raw(iter) = &self.inner {
+            iter.pause_clock();
+        }
+    }
+
+    /// Resumes charging time to the execution budget.
+    #[cfg_attr(
+        not(feature = "async"),
+        allow(dead_code, reason = "only the async API waits on a consumer")
+    )]
+    pub(crate) fn resume_clock(&self) {
+        if let SearchResultIteratorInner::Raw(iter) = &self.inner {
+            iter.resume_clock();
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn buffered_raw_items_mut(&mut self) -> Option<&mut [RawSearchItem]> {
         match &mut self.inner {

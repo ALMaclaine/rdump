@@ -343,4 +343,20 @@ mod contract {
             assert!(out.contains("\\u{1b}]0;PWNED\\u{7}"), "{format}: {out:?}");
         }
     }
+
+    /// Audit finding: `rdump query validate` skipped the predicate checks a search runs,
+    /// so it reported "Valid" for `matches:"("`, which every search rejects with exit 2.
+    #[test]
+    fn query_validate_rejects_what_search_rejects() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let validate = rdump(dir.path(), &["query", "validate", r#"matches:"(""#]);
+        assert_eq!(validate.status.code(), Some(2), "{}", stderr(&validate));
+        assert!(
+            !stdout(&validate).contains("Valid"),
+            "{}",
+            stdout(&validate)
+        );
+        let search = rdump(dir.path(), &["search", r#"matches:"(""#]);
+        assert_eq!(search.status.code(), Some(2), "{}", stderr(&search));
+    }
 }

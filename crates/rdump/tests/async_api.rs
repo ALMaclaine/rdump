@@ -473,3 +473,33 @@ async fn test_search_async_with_custom_runtime_emits_progress() {
         rdump::contracts::ProgressEvent::Finished { returned_files, .. } if *returned_files == 1
     )));
 }
+
+/// Time the producer spends blocked on a full channel (consumer backpressure) is not search
+/// work, so a slow consumer must not exhaust the execution budget.
+#[tokio::test]
+async fn test_search_async_slow_consumer_does_not_spend_budget() {
+    let dir = tempdir().unwrap();
+    for index in 0..200 {
+        std::fs::write(dir.path().join(format!("f{index:03}.txt")), "needle\n").unwrap();
+    }
+
+    let mut stream = search_async(
+        "contains:needle",
+        SearchOptions {
+            root: dir.path().to_path_buf(),
+            execution_budget_ms: Some(500),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+
+    let mut count = 0;
+    while let Some(item) = stream.next().await {
+        let _result = item.unwrap();
+        count += 1;
+        // 200 items * 10 ms = 2 s of consumer time, well past the 500 ms budget.
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(count, 200);
+}

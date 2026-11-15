@@ -210,11 +210,15 @@ where
 
         let mut returned_files = 0usize;
         let mut returned_matches = 0usize;
-        for result in &mut iter {
+        while let Some(result) = iter.next() {
             if let Ok(result_ref) = result.as_ref() {
                 returned_matches += result_ref.match_count();
             }
-            if tx.blocking_send(result).is_err() {
+            // Waiting on a slow consumer is not search work; keep it off the budget.
+            iter.pause_clock();
+            let sent = tx.blocking_send(result);
+            iter.resume_clock();
+            if sent.is_err() {
                 task_cancellation.cancel();
                 break;
             }

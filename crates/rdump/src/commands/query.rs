@@ -171,6 +171,15 @@ fn effective(out: &mut impl Write, query: Option<String>, preset: Vec<String>) -
 fn validate(out: &mut impl Write, query: &str, preset: Vec<String>, json: bool) -> Result<()> {
     let options = preset_options(preset);
     let explanation = crate::explain_query(query, &options)?;
+    // Same predicate checks a search runs before evaluating any file, so `validate`
+    // never reports "Valid" for a query a search would reject (e.g. `matches:"("`).
+    let ast = planner::optimize_ast(parser::parse_query(&explanation.effective_query)?);
+    crate::engine::validate_ast_predicates(
+        &ast,
+        &crate::predicates::create_predicate_registry(),
+        options.semantic_match_mode,
+    )
+    .map_err(|err| crate::request::classify_as(rdump_contracts::ErrorCode::QueryValidation, err))?;
     let lints = planner::lint_query(query, &options)?;
     if json {
         writeln!(

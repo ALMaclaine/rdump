@@ -333,7 +333,8 @@ pub fn load_search_content_with_backend(
 ) -> Result<LoadedContent> {
     let metadata = backend
         .stat(resolved_path)
-        .with_context(|| format!("Failed to read metadata for {}", display_path.display()))?;
+        // The backend's `stat` already names the path.
+        ?;
 
     if metadata.size_bytes > MAX_FILE_SIZE {
         return Ok(too_large(display_path));

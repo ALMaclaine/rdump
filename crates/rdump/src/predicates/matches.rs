@@ -21,12 +21,18 @@ impl PredicateEvaluator for MatchesEvaluator {
 
         let mut ranges = Vec::new();
         let start = Instant::now();
-        for (i, line) in content.lines().enumerate() {
+        // Running offset (linear, and exact for `\r\n` endings); lines match `str::lines`.
+        let mut line_start = 0usize;
+        for (i, raw_line) in content.split_inclusive('\n').enumerate() {
+            let start_byte = line_start;
+            line_start += raw_line.len();
+            let line = raw_line
+                .strip_suffix('\n')
+                .map_or(raw_line, |l| l.strip_suffix('\r').unwrap_or(l));
             if i % 100 == 0 && start.elapsed() > MAX_REGEX_EVAL_DURATION {
                 anyhow::bail!("Regex evaluation timed out");
             }
             if re.is_match(line) {
-                let start_byte = content.lines().take(i).map(|l| l.len() + 1).sum();
                 let end_byte = start_byte + line.len();
                 ranges.push(Range {
                     start_byte,
@@ -89,5 +95,26 @@ mod tests {
                 .unwrap()
                 .is_match()
         );
+    }
+
+    /// Byte ranges come from a running offset: exact with `\r\n` endings (the old
+    /// `lines().take(i)` sum assumed one-byte terminators and was quadratic).
+    #[test]
+    fn match_ranges_are_exact_with_crlf_line_endings() {
+        let content = "a\r\nneedle one\r\nb\nneedle two";
+        let file = create_temp_file(content);
+        let mut context = FileContext::new(file.path().to_path_buf(), PathBuf::from("/"));
+        let MatchResult::Hunks(ranges) = MatchesEvaluator
+            .evaluate(&mut context, &PredicateKey::Matches, "needle")
+            .unwrap()
+        else {
+            panic!("matches returns hunks");
+        };
+        let found: Vec<&str> = ranges
+            .iter()
+            .map(|range| &content[range.start_byte..range.end_byte])
+            .collect();
+        assert_eq!(found, ["needle one", "needle two"]);
+        assert_eq!(ranges[1].start_point.row, 3);
     }
 }

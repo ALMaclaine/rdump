@@ -496,9 +496,9 @@ impl SearchBackend for RealFsSearchBackend {
     /// Reads at most [`MAX_FILE_SIZE`](crate::limits::MAX_FILE_SIZE) + 1 bytes, so a file
     /// that grew after its metadata check is never materialized in full (Rust-OE INPUT-1);
     /// the content loader treats an over-limit result as too large.
+    /// Callers add the file-path context, so it is not repeated here.
     fn read_bytes(&self, path: &Path) -> Result<Vec<u8>> {
-        read_bounded(path, crate::limits::MAX_FILE_SIZE)
-            .with_context(|| format!("Failed to read file {}", path.display()))
+        Ok(read_bounded(path, crate::limits::MAX_FILE_SIZE)?)
     }
 }
 

@@ -116,9 +116,7 @@ pub fn print_output_with_backend(
 /// checked against metadata and again against the bytes read (a backend may return more than
 /// it reported), and only the first [`BINARY_SNIFF_BYTES`] bytes decide whether it is binary.
 fn read_file_content(backend: &dyn SearchBackend, path: &Path) -> Result<Option<String>> {
-    let metadata = backend
-        .stat(path)
-        .with_context(|| format!("Failed to read metadata for {}", path.display()))?;
+    let metadata = backend.stat(path)?; // the backend's `stat` already names the path
 
     let too_large = || {
         report_stderr_note(format_args!(
@@ -241,9 +239,7 @@ fn print_find_format(
     time_format: TimeFormat,
 ) -> Result<()> {
     for (path, _) in matching_files {
-        let metadata = backend
-            .stat(path)
-            .with_context(|| format!("Failed to read metadata for {}", path.display()))?;
+        let metadata = backend.stat(path)?; // the backend's `stat` already names the path
         let size_str = format_size(metadata.size_bytes);
         let time_str = metadata
             .modified_unix_millis
