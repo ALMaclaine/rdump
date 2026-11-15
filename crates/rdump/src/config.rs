@@ -1,19 +1,25 @@
 //! Preset configuration: discovery, bounded loading, layering, and preset resolution.
 //!
-//! Two layers are merged: a "global" file (see [`global_config_path`]) and the nearest
-//! local `.rdump.toml` found by walking up from the search root. Local presets override
-//! global presets of the same name.
+//! Two layers are merged: a per-user "global" file (see [`global_config_path`]) and a
+//! local `.rdump.toml` in the search root itself. Local presets override global presets of
+//! the same name. Parent directories of the root are never searched, so a file planted
+//! above a repository (for example in a shared `/tmp`) cannot redefine presets, and the
+//! result does not depend on whether the root was spelled relatively or absolutely.
 //!
-//! Configuration files are external input (Rust-OE INPUT-1): each file is read through a
-//! byte budget of [`MAX_CONFIG_FILE_BYTES`] before TOML parsing.
+//! Configuration files are external input (Rust-OE INPUT-1, INPUT-5). A candidate must be
+//! a regular file (a local `.rdump.toml` must not itself be a symlink) and, on Unix, owned
+//! by the current user; it is then read through a byte budget of [`MAX_CONFIG_FILE_BYTES`]
+//! before TOML parsing. Candidates failing the file checks are ignored with a
+//! [`ConfigDiagnostic`] instead of being opened, so a FIFO cannot block a search. Preset
+//! resolution is bounded by [`MAX_PRESETS`], [`MAX_PRESET_INCLUDE_DEPTH`], the query
+//! bounds, and [`MAX_RESOLVED_PRESET_BYTES`].
 
 use anyhow::{Context, Result, anyhow};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
-use std::ffi::OsString;
 use std::fs;
-use std::io::Read;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 /// Configuration schema version written by this release and assumed for files that omit it.
@@ -34,9 +40,25 @@ pub const MAX_PRESETS: usize = 256;
 /// Deepest chain of preset `includes` that resolution follows.
 pub const MAX_PRESET_INCLUDE_DEPTH: usize = 32;
 
-/// Environment variable that relocates the global configuration directory (used by tests
-/// and isolated environments). The file is `$RDUMP_TEST_CONFIG_DIR/rdump/config.toml`.
+/// Most bytes (queries, descriptions, tags, examples, names) that resolving every preset may
+/// materialize in total (16 MiB).
+///
+/// Each resolved preset carries the metadata of every preset it includes, so without a
+/// total a small file whose presets share one large description resolves into gigabytes.
+pub const MAX_RESOLVED_PRESET_BYTES: usize = 16 * 1024 * 1024;
+
+/// Name of the local configuration file, looked up only in the search root.
+pub const LOCAL_CONFIG_FILE_NAME: &str = ".rdump.toml";
+
+/// Debug-build-only variable that relocates the global configuration directory for tests;
+/// the file is `$RDUMP_TEST_CONFIG_DIR/rdump/config.toml`. Release builds ignore it, so it
+/// cannot redirect a user's configuration reads or writes.
+#[cfg(debug_assertions)]
 const CONFIG_DIR_OVERRIDE_ENV: &str = "RDUMP_TEST_CONFIG_DIR";
+
+/// Pre-0.2 location of the "global" file, relative to the current directory. It is no
+/// longer read; when present, a diagnostic points at [`global_config_path`].
+const LEGACY_GLOBAL_CONFIG: &str = ".rdump/config.toml";
 
 fn default_config_schema_version() -> u32 {
     CONFIG_SCHEMA_VERSION
@@ -48,7 +70,7 @@ fn default_config_schema_version() -> u32 {
 pub enum ConfigScope {
     /// The global file returned by [`global_config_path`].
     Global,
-    /// The nearest `.rdump.toml` at or above the search root.
+    /// The `.rdump.toml` in the search root.
     Local,
 }
 
@@ -237,49 +259,141 @@ struct LayeredPresetDefinition {
     source: ConfigSource,
 }
 
-/// Returns the path of the "global" configuration file.
+/// Returns the path of the per-user "global" configuration file,
+/// `<platform config dir>/rdump/config.toml` (for example `~/.config/rdump/config.toml` on
+/// Linux and `~/Library/Application Support/rdump/config.toml` on macOS): the directory that
+/// also holds the global `ignore` file.
 ///
-/// Resolution order:
-/// 1. `$RDUMP_TEST_CONFIG_DIR/rdump/config.toml` when that variable is set;
-/// 2. `<current directory>/.rdump/config.toml` (keeps writes repo-local instead of
-///    touching host-global directories);
-/// 3. `<platform config dir>/rdump/config.toml` if the current directory is unavailable.
+/// Debug builds check `RDUMP_TEST_CONFIG_DIR` first, for test isolation only.
 ///
-/// Returns `None` only when none of these can be determined.
+/// Returns `None` when the platform config directory cannot be determined.
 #[must_use]
 pub fn global_config_path() -> Option<PathBuf> {
-    global_config_path_from(
-        env::var_os(CONFIG_DIR_OVERRIDE_ENV),
-        env::current_dir().ok(),
-        dirs::config_dir(),
-    )
+    #[cfg(debug_assertions)]
+    let override_dir = env::var_os(CONFIG_DIR_OVERRIDE_ENV).map(PathBuf::from);
+    #[cfg(not(debug_assertions))]
+    let override_dir = None;
+    global_config_path_from(override_dir, dirs::config_dir())
 }
 
 /// Pure resolution behind [`global_config_path`], with every input explicit so tests never
 /// mutate the process environment.
 fn global_config_path_from(
-    override_dir: Option<OsString>,
-    cwd: Option<PathBuf>,
+    override_dir: Option<PathBuf>,
     platform_config_dir: Option<PathBuf>,
 ) -> Option<PathBuf> {
-    if let Some(dir) = override_dir {
-        return Some(PathBuf::from(dir).join("rdump/config.toml"));
-    }
-    if let Some(cwd) = cwd {
-        return Some(cwd.join(".rdump/config.toml"));
-    }
-    platform_config_dir.map(|dir| dir.join("rdump/config.toml"))
+    override_dir
+        .or(platform_config_dir)
+        .map(|dir| dir.join("rdump/config.toml"))
 }
 
-/// Searches for a local `.rdump.toml` in the given directory and its parents.
-fn find_local_config(start_dir: &Path) -> Option<PathBuf> {
-    for ancestor in start_dir.ancestors() {
-        let config_path = ancestor.join(".rdump.toml");
-        if config_path.exists() {
-            return Some(config_path);
-        }
+/// The local configuration candidate for `root`: `.rdump.toml` in `root` itself.
+fn local_config_path(root: &Path) -> PathBuf {
+    root.join(LOCAL_CONFIG_FILE_NAME)
+}
+
+/// A diagnostic when the pre-0.2 `<cwd>/.rdump/config.toml` exists but is no longer read.
+fn legacy_global_config_diagnostic(global_path: Option<&Path>) -> Option<ConfigDiagnostic> {
+    let legacy = env::current_dir().ok()?.join(LEGACY_GLOBAL_CONFIG);
+    if Some(legacy.as_path()) == global_path || fs::symlink_metadata(&legacy).is_err() {
+        return None;
     }
-    None
+    let destination = global_path.map_or_else(
+        || "the platform config directory".to_string(),
+        |path| path.display().to_string(),
+    );
+    Some(ConfigDiagnostic::warning(
+        "legacy_global_config_ignored",
+        format!(
+            "{} is no longer read as the global configuration; move its presets to {destination}.",
+            legacy.display()
+        ),
+        Some(legacy),
+    ))
+}
+
+/// Whether a configuration candidate may be read, checked without opening it.
+enum CandidateCheck {
+    /// No file at the path.
+    Missing,
+    /// A regular file that passed every check.
+    Readable,
+    /// A file that exists but is not read, and why.
+    Ignored(ConfigDiagnostic),
+}
+
+/// Checks a configuration candidate without opening it, so a FIFO or device never blocks.
+///
+/// The local layer is repository-controlled: its file must not be a symlink. The global
+/// layer lives in the user's own config directory, where symlinked dotfiles are common, so
+/// its symlinks are followed. Either way the target must be a regular file and, on Unix,
+/// owned by the current user.
+///
+/// # Errors
+/// Fails when the metadata cannot be read for a reason other than the file being absent.
+fn check_candidate(path: &Path, scope: ConfigScope) -> Result<CandidateCheck> {
+    let metadata = match scope {
+        ConfigScope::Local => fs::symlink_metadata(path),
+        ConfigScope::Global => fs::metadata(path),
+    };
+    let metadata = match metadata {
+        Ok(metadata) => metadata,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(CandidateCheck::Missing),
+        Err(err) => {
+            return Err(anyhow::Error::new(err)
+                .context(format!("Failed to inspect config at {}", path.display())));
+        },
+    };
+    let ignored = |code: &str, why: &str| {
+        Ok(CandidateCheck::Ignored(ConfigDiagnostic::warning(
+            code,
+            format!("Ignoring config {}: {why}.", path.display()),
+            Some(path.to_path_buf()),
+        )))
+    };
+    if metadata.file_type().is_symlink() {
+        return ignored(
+            "config_symlink_ignored",
+            "a local .rdump.toml must not be a symlink",
+        );
+    }
+    if !metadata.is_file() {
+        return ignored("config_not_regular_file", "it is not a regular file");
+    }
+    if !owned_by_current_user(&metadata) {
+        return ignored("config_foreign_owner", "it is owned by another user");
+    }
+    Ok(CandidateCheck::Readable)
+}
+
+/// Whether `metadata` belongs to the current user (Unix); always `true` elsewhere or when
+/// the current user cannot be determined.
+#[cfg(unix)]
+fn owned_by_current_user(metadata: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    current_uid().is_none_or(|uid| metadata.uid() == uid)
+}
+
+#[cfg(not(unix))]
+fn owned_by_current_user(_metadata: &fs::Metadata) -> bool {
+    true
+}
+
+/// The current user's id without a libc dependency: the owner of `/proc/self` (Linux), else
+/// the owner of the home directory unless that is root (containers often run an unprivileged
+/// user with `HOME=/`, where the home owner says nothing about the process).
+#[cfg(unix)]
+fn current_uid() -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+    fs::metadata("/proc/self")
+        .map(|metadata| metadata.uid())
+        .ok()
+        .or_else(|| {
+            dirs::home_dir()
+                .and_then(|home| fs::metadata(home).ok())
+                .map(|metadata| metadata.uid())
+                .filter(|&uid| uid != 0)
+        })
 }
 
 /// Loads the merged configuration for the current directory.
@@ -316,8 +430,13 @@ pub fn load_config_for_dir(start_dir: &Path) -> Result<Config> {
 /// valid TOML for [`Config`], or if any preset has an invalid query, an unknown include, a
 /// reference cycle, or neither a query nor includes.
 pub fn load_config_report_for_dir(start_dir: &Path) -> Result<ConfigReport> {
-    load_config_report_with_global(start_dir, global_config_path().as_deref())
-        .map_err(classify_config_error)
+    let global_path = global_config_path();
+    let mut report = load_config_report_with_global(start_dir, global_path.as_deref())
+        .map_err(classify_config_error)?;
+    report
+        .diagnostics
+        .extend(legacy_global_config_diagnostic(global_path.as_deref()));
+    Ok(report)
 }
 
 /// Classify a configuration-loading failure as [`ErrorCode::Config`] at its source.
@@ -332,9 +451,8 @@ fn load_config_report_with_global(
     start_dir: &Path,
     global_path: Option<&Path>,
 ) -> Result<ConfigReport> {
-    let layers = load_layers_for_dir(start_dir, global_path)?;
+    let (layers, mut diagnostics) = load_layers_for_dir(start_dir, global_path)?;
     let mut merged = Config::default();
-    let mut diagnostics = Vec::new();
     let mut layered_presets = BTreeMap::new();
     let mut sources = Vec::new();
 
@@ -440,9 +558,14 @@ pub(crate) fn join_named_presets(
     let mut expansion = ExpansionBudget::default();
 
     for name in names {
-        let resolved = resolved_presets
-            .get(name)
-            .ok_or_else(|| classify_config_error(anyhow!("Preset '{name}' not found")))?;
+        // Naming an undefined preset is a mistake in the request (CLI exit 2), not a broken
+        // configuration file.
+        let resolved = resolved_presets.get(name).ok_or_else(|| {
+            crate::request::classify_as(
+                rdump_contracts::ErrorCode::InvalidRequest,
+                anyhow!("Preset '{name}' not found"),
+            )
+        })?;
         expansion
             .add(&resolved.query, resolved.contributions.len())
             .map_err(|limit| {
@@ -489,10 +612,36 @@ pub fn save_config_at(config: &Config) -> Result<PathBuf> {
 }
 
 /// Writes `config` to `path` through a partial file and rename.
+///
+/// Refuses to write through a symlinked config directory, and refuses to rewrite an
+/// existing file that has keys [`Config`] does not model (they would be silently dropped).
+/// The existing file's permissions are kept (see [`crate::atomic_write::publish`]).
 fn save_config_to(config: &Config, path: &Path) -> Result<()> {
-    if let Some(parent) = path.parent() {
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        if fs::symlink_metadata(parent).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
+            return Err(anyhow!(
+                "Refusing to write config through symlinked directory {}",
+                parent.display()
+            ));
+        }
         fs::create_dir_all(parent)
             .with_context(|| format!("Failed to create config directory at {parent:?}"))?;
+    }
+    if fs::symlink_metadata(path).is_ok() {
+        let existing = load_config_text(path)?;
+        let unknown = unknown_config_keys(&existing)
+            .with_context(|| format!("Failed to check existing config {}", path.display()))?;
+        if !unknown.is_empty() {
+            return Err(anyhow!(
+                "Refusing to rewrite {}: it has keys rdump does not manage ({}); edit the file \
+                 by hand instead",
+                path.display(),
+                unknown.join(", ")
+            ));
+        }
     }
 
     let mut config = config.clone();
@@ -510,41 +659,95 @@ fn save_config_to(config: &Config, path: &Path) -> Result<()> {
 ///
 /// # Errors
 /// Fails if the file cannot be read, is larger than [`MAX_CONFIG_FILE_BYTES`], is not
-/// UTF-8, or is not valid TOML for [`Config`].
+/// UTF-8, or is not valid TOML for [`Config`]; or if it is not a regular file owned by the
+/// current user (it is checked before being opened, so a FIFO does not block).
 pub fn load_config_file(path: &Path) -> Result<Config> {
-    parse_config_file(path)
+    match check_candidate(path, ConfigScope::Global)? {
+        CandidateCheck::Readable => parse_config_file(path),
+        CandidateCheck::Missing => Err(anyhow!("Config at {} does not exist", path.display())),
+        CandidateCheck::Ignored(diagnostic) => Err(anyhow!(diagnostic.message)),
+    }
+}
+
+/// [`load_config_file`]'s checks and bounded read, returning the raw text.
+fn load_config_text(path: &Path) -> Result<String> {
+    match check_candidate(path, ConfigScope::Global)? {
+        CandidateCheck::Readable => read_bounded_config(path),
+        CandidateCheck::Missing => Err(anyhow!("Config at {} does not exist", path.display())),
+        CandidateCheck::Ignored(diagnostic) => Err(anyhow!(diagnostic.message)),
+    }
+}
+
+/// Dotted paths of keys in `text` that do not survive a parse into [`Config`] and back
+/// (for example a stray top-level `important = "..."` or a misspelled preset field).
+///
+/// The `extends` and `presets` aliases of a preset's `includes` count as known.
+fn unknown_config_keys(text: &str) -> Result<Vec<String>> {
+    let original: toml::Table = toml::from_str(text).context("Invalid TOML")?;
+    let parsed: Config = toml::from_str(text).context("Invalid TOML")?;
+    let round_trip = toml::Table::try_from(&parsed).context("Failed to serialize config")?;
+    let mut unknown = Vec::new();
+    collect_unknown_keys(&original, &round_trip, "", &mut unknown);
+    Ok(unknown)
+}
+
+fn collect_unknown_keys(
+    original: &toml::Table,
+    known: &toml::Table,
+    prefix: &str,
+    unknown: &mut Vec<String>,
+) {
+    // A preset table sits at `presets.<name>`: exactly one dot and the `presets.` prefix.
+    let in_preset = prefix.starts_with("presets.") && prefix.matches('.').count() == 1;
+    for (key, value) in original {
+        let lookup = if in_preset && matches!(key.as_str(), "extends" | "presets") {
+            "includes"
+        } else {
+            key.as_str()
+        };
+        let path = if prefix.is_empty() {
+            key.clone()
+        } else {
+            format!("{prefix}.{key}")
+        };
+        match (value, known.get(lookup)) {
+            (_, None) => unknown.push(path),
+            (toml::Value::Table(inner), Some(toml::Value::Table(known_inner))) => {
+                collect_unknown_keys(inner, known_inner, &path, unknown);
+            },
+            _ => {},
+        }
+    }
 }
 
 /// One loaded configuration file and where it came from.
 type ConfigLayer = (Config, ConfigSource);
 
-fn load_layers_for_dir(start_dir: &Path, global_path: Option<&Path>) -> Result<Vec<ConfigLayer>> {
+/// Loaded layers plus diagnostics for candidates that were ignored.
+type LoadedLayers = (Vec<ConfigLayer>, Vec<ConfigDiagnostic>);
+
+/// Loads the global layer and the root's local layer, returning ignored candidates (and a
+/// legacy-location notice) as diagnostics.
+fn load_layers_for_dir(start_dir: &Path, global_path: Option<&Path>) -> Result<LoadedLayers> {
     let mut layers = Vec::new();
+    let mut diagnostics = Vec::new();
 
-    if let Some(path) = global_path
-        .filter(|path| path.exists())
-        .map(Path::to_path_buf)
-    {
-        layers.push((
-            parse_config_file(&path)?,
-            ConfigSource {
-                scope: ConfigScope::Global,
-                path,
+    let local_path = local_config_path(start_dir);
+    let candidates = global_path
+        .map(|path| (path.to_path_buf(), ConfigScope::Global))
+        .into_iter()
+        .chain(std::iter::once((local_path, ConfigScope::Local)));
+    for (path, scope) in candidates {
+        match check_candidate(&path, scope)? {
+            CandidateCheck::Missing => {},
+            CandidateCheck::Ignored(diagnostic) => diagnostics.push(diagnostic),
+            CandidateCheck::Readable => {
+                layers.push((parse_config_file(&path)?, ConfigSource { scope, path }));
             },
-        ));
+        }
     }
 
-    if let Some(path) = find_local_config(start_dir).filter(|path| path.exists()) {
-        layers.push((
-            parse_config_file(&path)?,
-            ConfigSource {
-                scope: ConfigScope::Local,
-                path,
-            },
-        ));
-    }
-
-    Ok(layers)
+    Ok((layers, diagnostics))
 }
 
 fn parse_config_file(path: &Path) -> Result<Config> {
@@ -555,9 +758,22 @@ fn parse_config_file(path: &Path) -> Result<Config> {
 }
 
 /// Reads at most [`MAX_CONFIG_FILE_BYTES`] bytes, rejecting larger files before parsing.
+///
+/// The opened file is checked to be a regular file before reading (guarding a swap between
+/// [`check_candidate`] and the open; the open itself still follows the path).
 fn read_bounded_config(path: &Path) -> Result<String> {
     let file =
         fs::File::open(path).with_context(|| format!("Failed to read config at {path:?}"))?;
+    let is_file = file
+        .metadata()
+        .with_context(|| format!("Failed to read config at {path:?}"))?
+        .is_file();
+    if !is_file {
+        return Err(anyhow!(
+            "Config at {} is not a regular file",
+            path.display()
+        ));
+    }
     let mut bytes = Vec::new();
     let _read = file
         .take(MAX_CONFIG_FILE_BYTES.saturating_add(1))
@@ -583,12 +799,45 @@ fn resolve_all_presets(
     }
     let mut resolved = BTreeMap::new();
     let mut visiting = BTreeSet::new();
+    let mut total = ResolvedBytes::default();
 
     for name in presets.keys() {
-        let _resolved_preset = resolve_preset(name, presets, &mut visiting, &mut resolved)?;
+        let _resolved_preset =
+            resolve_preset(name, presets, &mut visiting, &mut resolved, &mut total)?;
     }
 
     Ok(resolved)
+}
+
+/// Running total of bytes materialized by preset resolution, bounded by
+/// [`MAX_RESOLVED_PRESET_BYTES`] across every preset.
+#[derive(Debug, Default)]
+struct ResolvedBytes(usize);
+
+impl ResolvedBytes {
+    /// Charge `bytes` before they are copied into another resolved preset.
+    fn charge(&mut self, preset: &str, bytes: usize) -> Result<()> {
+        self.0 = self
+            .0
+            .checked_add(bytes)
+            .filter(|&total| total <= MAX_RESOLVED_PRESET_BYTES)
+            .ok_or_else(|| {
+                config_bound_error(format!(
+                    "Resolving preset '{preset}' would materialize more than \
+                     {MAX_RESOLVED_PRESET_BYTES} bytes of preset queries and metadata"
+                ))
+            })?;
+        Ok(())
+    }
+}
+
+/// Bytes one contribution owns (its strings; the source path is shared per layer and small).
+fn contribution_bytes(contribution: &PresetContribution) -> usize {
+    contribution.preset.len()
+        + contribution.clause.len()
+        + contribution.description.as_ref().map_or(0, String::len)
+        + contribution.tags.iter().map(String::len).sum::<usize>()
+        + contribution.examples.iter().map(String::len).sum::<usize>()
 }
 
 fn resolve_preset(
@@ -596,6 +845,7 @@ fn resolve_preset(
     presets: &BTreeMap<String, LayeredPresetDefinition>,
     visiting: &mut BTreeSet<String>,
     resolved: &mut BTreeMap<String, ResolvedPreset>,
+    total: &mut ResolvedBytes,
 ) -> Result<ResolvedPreset> {
     if let Some(cached) = resolved.get(name) {
         return Ok(cached.clone());
@@ -630,12 +880,23 @@ fn resolve_preset(
     let mut expansion = ExpansionBudget::default();
 
     for include in &spec.includes {
-        let child = resolve_preset(include, presets, visiting, resolved).with_context(|| {
-            format!("Preset '{name}' references unknown or invalid preset '{include}'")
-        })?;
+        let child =
+            resolve_preset(include, presets, visiting, resolved, total).with_context(|| {
+                format!("Preset '{name}' references unknown or invalid preset '{include}'")
+            })?;
         expansion.add_to_preset(name, &child.query, child.contributions.len())?;
+        // The child's contributions (with their metadata) are copied into this preset.
+        total.charge(
+            name,
+            child
+                .contributions
+                .iter()
+                .map(contribution_bytes)
+                .sum::<usize>()
+                .saturating_add(child.query.len()),
+        )?;
         clauses.push(format!("({})", child.query));
-        contributions.extend(child.contributions.clone());
+        contributions.extend(child.contributions.iter().cloned());
     }
 
     if let Some(query) = spec
@@ -741,58 +1002,101 @@ mod tests {
     use super::*;
     use tempfile::tempdir;
 
+    /// Audit finding: an absolute root read `.rdump.toml` from every ancestor (a file
+    /// planted in a shared parent redefined presets), while `.` read none.
     #[test]
-    fn test_find_local_config_in_parent() {
-        let root = tempdir().unwrap();
-        let sub = root.path().join("sub");
-        fs::create_dir(&sub).unwrap();
+    fn local_config_is_read_only_from_the_root_itself() {
+        let parent = tempdir().unwrap();
+        let root = parent.path().join("proj");
+        fs::create_dir(&root).unwrap();
+        write_config(parent.path(), "[presets]\nrust = \"ext:txt\"\n");
 
-        let config_path = root.path().join(".rdump.toml");
-        let _created = fs::File::create(&config_path).unwrap();
+        let without_local = load_config_report_with_global(&root, None).unwrap();
+        assert!(
+            without_local.sources.is_empty(),
+            "parent config must not be read"
+        );
+        assert!(without_local.resolved_presets.is_empty());
 
-        let found_path = find_local_config(&sub).unwrap();
+        write_config(&root, "[presets]\nrust = \"ext:rs\"\n");
+        let report = load_config_report_with_global(&root, None).unwrap();
         assert_eq!(
-            found_path, config_path,
-            "nearest ancestor config should be found"
+            report.sources,
+            vec![ConfigSource {
+                scope: ConfigScope::Local,
+                path: root.join(LOCAL_CONFIG_FILE_NAME),
+            }]
+        );
+        assert_eq!(
+            report
+                .resolved_presets
+                .get("rust")
+                .map(|p| p.query.as_str()),
+            Some("(ext:rs)")
         );
     }
 
+    /// Audit finding: a FIFO named `.rdump.toml` blocked every search (and an MCP request
+    /// past its budget and cancellation) inside `open`.
+    #[cfg(unix)]
     #[test]
-    fn test_find_local_config_not_found() {
+    fn fifo_config_is_ignored_without_blocking() {
         let root = tempdir().unwrap();
-        assert!(
-            find_local_config(root.path()).is_none(),
-            "no config should be found in an empty temp dir"
-        );
+        let fifo = root.path().join(LOCAL_CONFIG_FILE_NAME);
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("run mkfifo");
+        assert!(made.success(), "mkfifo failed");
+
+        let dir = root.path().to_path_buf();
+        let report = within(std::time::Duration::from_secs(10), move || {
+            load_config_report_with_global(&dir, None)
+        })
+        .expect("a FIFO is ignored, not an error");
+        assert!(report.sources.is_empty());
+        let codes: Vec<&str> = report.diagnostics.iter().map(|d| d.code.as_str()).collect();
+        assert_eq!(codes, ["config_not_regular_file"]);
+
+        let fifo_for_load = fifo.clone();
+        let err = within(std::time::Duration::from_secs(10), move || {
+            load_config_file(&fifo_for_load)
+        })
+        .expect_err("loading a FIFO directly is refused");
+        assert!(format!("{err:#}").contains("not a regular file"), "{err:#}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_local_config_is_ignored() {
+        let root = tempdir().unwrap();
+        let target = root.path().join("elsewhere.toml");
+        fs::write(&target, "[presets]\nrust = \"ext:rs\"\n").unwrap();
+        std::os::unix::fs::symlink(&target, root.path().join(LOCAL_CONFIG_FILE_NAME)).unwrap();
+
+        let report = load_config_report_with_global(root.path(), None).unwrap();
+        assert!(report.resolved_presets.is_empty());
+        let codes: Vec<&str> = report.diagnostics.iter().map(|d| d.code.as_str()).collect();
+        assert_eq!(codes, ["config_symlink_ignored"]);
     }
 
     #[test]
     fn test_global_config_path_resolution_order() {
-        let override_dir = OsString::from("/override");
-        let cwd = PathBuf::from("/work");
+        let override_dir = PathBuf::from("/override");
         let platform = PathBuf::from("/platform");
 
         assert_eq!(
-            global_config_path_from(
-                Some(override_dir),
-                Some(cwd.clone()),
-                Some(platform.clone())
-            ),
+            global_config_path_from(Some(override_dir), Some(platform.clone())),
             Some(PathBuf::from("/override/rdump/config.toml")),
             "override dir wins"
         );
         assert_eq!(
-            global_config_path_from(None, Some(cwd), Some(platform.clone())),
-            Some(PathBuf::from("/work/.rdump/config.toml")),
-            "repo-local dir is preferred over the platform dir"
-        );
-        assert_eq!(
-            global_config_path_from(None, None, Some(platform)),
+            global_config_path_from(None, Some(platform)),
             Some(PathBuf::from("/platform/rdump/config.toml")),
-            "platform dir is the last fallback"
+            "the per-user platform config dir is used, never the current directory"
         );
         assert_eq!(
-            global_config_path_from(None, None, None),
+            global_config_path_from(None, None),
             None,
             "no inputs means no path"
         );
@@ -804,8 +1108,7 @@ mod tests {
 
         let fake_home_dir = test_dir.path().join("home");
         let global_config_path =
-            global_config_path_from(Some(fake_home_dir.clone().into_os_string()), None, None)
-                .unwrap();
+            global_config_path_from(Some(fake_home_dir.clone()), None).unwrap();
         fs::create_dir_all(global_config_path.parent().unwrap()).unwrap();
         fs::write(
             &global_config_path,
@@ -871,10 +1174,9 @@ mod tests {
     }
 
     #[test]
-    fn test_save_config_prefers_repo_local_dir() {
+    fn test_save_config_writes_through_a_partial_file() {
         let temp = tempdir().unwrap();
-        let path =
-            global_config_path_from(Some(temp.path().as_os_str().to_owned()), None, None).unwrap();
+        let path = global_config_path_from(Some(temp.path().to_path_buf()), None).unwrap();
         assert!(
             path.ends_with("rdump/config.toml"),
             "override layout is rdump/config.toml"
@@ -991,6 +1293,21 @@ rust = "ext:rs"
             .expect("worker must not panic or overflow")
     }
 
+    /// Run `f` on a production-sized (2 MiB) worker stack and fail the test if it has not
+    /// finished within `limit`, instead of waiting for a runaway computation to complete.
+    fn within<T: Send + 'static>(
+        limit: std::time::Duration,
+        f: impl FnOnce() -> T + Send + 'static,
+    ) -> T {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _worker = std::thread::Builder::new()
+            .stack_size(2 << 20)
+            .spawn(move || drop(tx.send(f())))
+            .expect("spawn worker");
+        rx.recv_timeout(limit)
+            .unwrap_or_else(|err| panic!("did not finish within {limit:?}: {err}"))
+    }
+
     fn write_config(dir: &Path, body: &str) {
         fs::write(
             dir.join(".rdump.toml"),
@@ -1023,10 +1340,10 @@ rust = "ext:rs"
         body.push_str("[presets.p30]\nquery = \"ext:rs\"\n[presets.r30]\nquery = \"ext:rs\"\n");
         write_config(temp.path(), &body);
         let root = temp.path().to_path_buf();
-        let started = std::time::Instant::now();
-        let err = on_worker_stack(move || load_config_report_with_global(&root, None))
-            .expect_err("exponential expansion must be rejected");
-        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+        let err = within(std::time::Duration::from_secs(10), move || {
+            load_config_report_with_global(&root, None)
+        })
+        .expect_err("exponential expansion must be rejected");
         assert!(
             format!("{err:#}").contains("expands to more than"),
             "unexpected error: {err:#}"
@@ -1035,18 +1352,26 @@ rust = "ext:rs"
     }
 
     /// Audit finding: a 20,000-preset include chain (under the 1 MiB file bound)
-    /// overflowed the stack.
+    /// overflowed the stack. The preset-count bound rejects that file outright, so the chain
+    /// here stays under [`MAX_PRESETS`] and must be stopped by the include-depth guard.
     #[test]
     fn long_preset_include_chain_is_rejected_without_stack_overflow() {
+        let length = MAX_PRESETS - 1;
         let temp = tempdir().unwrap();
-        let mut body: String = (0..20_000)
+        let mut body: String = (0..length)
             .map(|k| format!("[presets.c{k}]\nincludes = [\"c{}\"]\n", k + 1))
             .collect();
-        body.push_str("[presets.c20000]\nquery = \"ext:rs\"\n");
+        body.extend(std::iter::once(format!(
+            "[presets.c{length}]\nquery = \"ext:rs\"\n"
+        )));
         write_config(temp.path(), &body);
         let root = temp.path().to_path_buf();
         let err = on_worker_stack(move || load_config_report_with_global(&root, None))
-            .expect_err("a 20,000-preset chain must be rejected");
+            .expect_err("a chain deeper than the include bound must be rejected");
+        assert!(
+            format!("{err:#}").contains("nest deeper than"),
+            "rejected by the depth guard, not another bound: {err:#}"
+        );
         assert_config_bound_error(&err);
     }
 
@@ -1119,6 +1444,160 @@ rust = "ext:rs"
             crate::request::classify_error(&err).code,
             rdump_contracts::ErrorCode::QueryValidation,
             "{err:#}"
+        );
+    }
+
+    #[test]
+    fn unknown_preset_name_is_an_invalid_request() {
+        let err = join_named_presets(&["nope".to_string()], &BTreeMap::new())
+            .expect_err("undefined preset");
+        assert_eq!(
+            crate::request::classify_error(&err).code,
+            rdump_contracts::ErrorCode::InvalidRequest,
+            "{err:#}"
+        );
+    }
+
+    /// Audit finding: a 616 KB file (one 600 KiB description, a 10-level doubling include
+    /// chain, and 40 presets including its top) resolved into 12.4 GB, because every
+    /// contribution's metadata was copied into each including preset and never counted.
+    #[test]
+    fn shared_preset_metadata_cannot_amplify_memory() {
+        let mut body = format!(
+            "[presets.x0]\nquery = \"ext:rs\"\ndescription = \"{}\"\n",
+            "d".repeat(600 * 1024)
+        );
+        body.extend((0..10).map(|k| {
+            format!(
+                "[presets.y{k}]\nincludes = [\"x{k}\"]\n[presets.x{n}]\nincludes = [\"x{k}\", \"y{k}\"]\n",
+                n = k + 1
+            )
+        }));
+        body.extend((0..40).map(|k| format!("[presets.top{k}]\nincludes = [\"x10\"]\n")));
+        let temp = tempdir().unwrap();
+        write_config(temp.path(), &body);
+        let root = temp.path().to_path_buf();
+        let err = within(std::time::Duration::from_secs(20), move || {
+            load_config_report_with_global(&root, None)
+        })
+        .expect_err("amplified metadata must be rejected");
+        assert!(
+            format!("{err:#}").contains(&MAX_RESOLVED_PRESET_BYTES.to_string()),
+            "rejected by the total resolved-bytes bound: {err:#}"
+        );
+        assert_config_bound_error(&err);
+    }
+
+    #[test]
+    fn resolved_byte_total_accepts_the_limit_and_rejects_one_more() {
+        let mut total = ResolvedBytes::default();
+        total.charge("p", MAX_RESOLVED_PRESET_BYTES - 1).unwrap();
+        total.charge("p", 1).expect("exactly at the limit");
+        assert!(total.charge("p", 1).is_err(), "one byte over the limit");
+    }
+
+    /// Pins the `(clause)` + ` & ` accounting at the exact [`MAX_QUERY_BYTES`] boundary.
+    ///
+    /// [`MAX_QUERY_BYTES`]: crate::parser::MAX_QUERY_BYTES
+    #[test]
+    fn expansion_budget_counts_parentheses_and_separators_exactly() {
+        let max = crate::parser::MAX_QUERY_BYTES;
+        // One clause: `(` + clause + `)` and no separator.
+        let mut single = ExpansionBudget::default();
+        single
+            .add(&"a".repeat(max - 2), 1)
+            .expect("fills the bound");
+        assert_eq!(single.bytes, max);
+        assert_eq!(
+            single.add("", 1),
+            Err(ExpansionLimit::Bytes),
+            "nothing more fits"
+        );
+
+        // Two clauses: the second also pays for ` & `.
+        let first = 10;
+        let second = max - (first + 2) - (3 + 2);
+        let mut pair = ExpansionBudget::default();
+        pair.add(&"a".repeat(first), 1).unwrap();
+        assert_eq!(pair.bytes, first + 2, "the first clause pays no separator");
+        pair.add(&"b".repeat(second), 1)
+            .expect("exactly at the bound");
+        assert_eq!(pair.bytes, max);
+
+        let mut over = ExpansionBudget::default();
+        over.add(&"a".repeat(first), 1).unwrap();
+        assert_eq!(
+            over.add(&"b".repeat(second + 1), 1),
+            Err(ExpansionLimit::Bytes),
+            "one byte over the bound"
+        );
+
+        let mut clauses = ExpansionBudget::default();
+        clauses
+            .add("a", crate::parser::MAX_QUERY_PREDICATES)
+            .expect("clause count at the bound");
+        assert_eq!(clauses.add("b", 1), Err(ExpansionLimit::Clauses));
+    }
+
+    /// Audit finding: `preset add` followed a symlinked config directory, replaced a 0600
+    /// file with a 0644 one, and dropped keys it does not model.
+    #[cfg(unix)]
+    #[test]
+    fn save_refuses_a_symlinked_config_directory() {
+        let temp = tempdir().unwrap();
+        let victim = temp.path().join("victim");
+        fs::create_dir(&victim).unwrap();
+        fs::write(victim.join("config.toml"), "important = \"keep me\"\n").unwrap();
+        let link = temp.path().join("rdump");
+        std::os::unix::fs::symlink(&victim, &link).unwrap();
+
+        let err = save_config_to(&Config::default(), &link.join("config.toml"))
+            .expect_err("symlinked directory");
+        assert!(
+            format!("{err:#}").contains("symlinked directory"),
+            "{err:#}"
+        );
+        assert_eq!(
+            fs::read_to_string(victim.join("config.toml")).unwrap(),
+            "important = \"keep me\"\n"
+        );
+    }
+
+    #[test]
+    fn save_refuses_to_drop_unknown_keys() {
+        let temp = tempdir().unwrap();
+        let path = temp.path().join("config.toml");
+        let original = "important = \"keep me\"\n[presets.x]\nquery = \"ext:rs\"\nextends = []\nquerry = \"typo\"\n";
+        fs::write(&path, original).unwrap();
+
+        let err = save_config_to(&Config::default(), &path).expect_err("unknown keys");
+        let message = format!("{err:#}");
+        assert!(message.contains("important"), "{message}");
+        assert!(message.contains("presets.x.querry"), "{message}");
+        assert!(!message.contains("extends"), "aliases are known: {message}");
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            original,
+            "file untouched"
+        );
+
+        fs::write(&path, "[presets.x]\nquery = \"ext:rs\"\nextends = []\n").unwrap();
+        save_config_to(&Config::default(), &path).expect("only known keys");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_keeps_the_existing_file_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempdir().unwrap();
+        let path = temp.path().join("config.toml");
+        fs::write(&path, "[presets]\nold = \"ext:rs\"\n").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+
+        save_config_to(&Config::default(), &path).unwrap();
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
         );
     }
 }

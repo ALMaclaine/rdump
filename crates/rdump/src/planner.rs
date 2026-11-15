@@ -1072,8 +1072,12 @@ mod tests {
         assert_eq!(classified_code("", &options), ErrorCode::QueryValidation);
         assert_eq!(classified_code("   ", &options), ErrorCode::QueryValidation);
 
+        // Naming an undefined preset is a mistake in the request (CLI exit 2).
         options.presets = vec!["definitely_missing_preset".to_string()];
-        assert_eq!(classified_code("ext:rs", &options), ErrorCode::Config);
+        assert_eq!(
+            classified_code("ext:rs", &options),
+            ErrorCode::InvalidRequest
+        );
 
         std::fs::write(temp.path().join(".rdump.toml"), "presets = [not toml").expect("write");
         options.presets.clear();

@@ -86,8 +86,10 @@ pub fn print_contract_path_items(
         };
 
         match format {
+            // Names come from the searched tree: control characters are escaped so a name
+            // cannot drive the terminal (Rust-OE INPUT-2). `--format json` keeps them exact.
             Format::Paths => {
-                writeln!(writer, "{path}")?;
+                writeln!(writer, "{}", escape_human_text(path))?;
             },
             Format::Find => {
                 let size_str = format_size(metadata.size_bytes);
@@ -101,7 +103,10 @@ pub fn print_contract_path_items(
                 writeln!(
                     writer,
                     "{:<12} {:>8} {} {}",
-                    metadata.permissions_display, size_str, time_str, path
+                    metadata.permissions_display,
+                    size_str,
+                    time_str,
+                    escape_human_text(path)
                 )?;
             },
             other @ (Format::Hunks

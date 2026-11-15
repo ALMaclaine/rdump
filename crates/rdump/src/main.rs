@@ -5,9 +5,19 @@
 //! - `0`: success, including when stdout's reader closes the pipe early (for example
 //!   `rdump search … | head`). A broken pipe is an expected downstream close, so the
 //!   process exits quietly with no stderr output.
-//! - `2`: invalid input (query syntax/validation or an invalid request).
+//!   Results are not complete just because the exit status is 0: a search whose files were
+//!   skipped after per-file errors (the default `skip_errors` mode) also exits 0, but every
+//!   non-JSON format then writes a one-line summary to stderr (JSON carries `status`).
+//! - `2`: invalid input (query syntax/validation, an invalid request, an undefined preset,
+//!   or an unknown `--language-override`).
+//! - `3`: the execution budget (`--execution-budget-ms`, a profile, or
+//!   `RDUMP_MAX_SEARCH_MILLIS`) ran out. Path and JSON output contain the results found
+//!   before the budget ran out; content formats print none. stderr says so.
 //! - `1`: any other failure, including other stdout/output write failures such as
 //!   `ENOSPC`. The full context chain is reported on stderr.
+//!
+//! stderr messages can embed names from the searched tree, so terminal control characters
+//! in them are escaped (newlines and tabs are kept).
 //!
 //! Panics are program bugs and keep Rust's default report and exit status (101).
 
@@ -76,13 +86,32 @@ fn main() -> ExitCode {
     match rdump::run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) if is_broken_pipe(&err) => ExitCode::SUCCESS,
+        // The incomplete-results summary was already written after the output.
+        Err(err) if err.is::<rdump::commands::search::IncompleteSearch>() => ExitCode::from(3),
         Err(err) => {
             // Nowhere else to report a failure to write the error itself.
-            drop(writeln!(io::stderr().lock(), "{err:#}"));
+            drop(writeln!(
+                io::stderr().lock(),
+                "{}",
+                escape_terminal_controls(&format!("{err:#}"))
+            ));
             // CLI-2: explicit classes first, then I/O, then the legacy message heuristic.
             exit_code_for(rdump::request::classify_error(&err).code)
         },
     }
+}
+
+/// Escapes terminal control characters other than newline and tab as `\u{..}`.
+fn escape_terminal_controls(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if ch.is_control() && ch != '\n' && ch != '\t' {
+            out.extend(format!("\\u{{{:x}}}", u32::from(ch)).chars());
+        } else {
+            out.push(ch);
+        }
+    }
+    out
 }
 
 /// Maps a classified error to the process exit status.
@@ -91,10 +120,10 @@ fn exit_code_for(code: ErrorCode) -> ExitCode {
         ErrorCode::QuerySyntax | ErrorCode::QueryValidation | ErrorCode::InvalidRequest => {
             ExitCode::from(2)
         },
+        ErrorCode::SearchBudgetExceeded => ExitCode::from(3),
         // `ErrorCode` is non-exhaustive: codes added later are operational failures.
         ErrorCode::Config
         | ErrorCode::SearchExecution
-        | ErrorCode::SearchBudgetExceeded
         | ErrorCode::SearchCancelled
         | ErrorCode::AsyncJoin
         | ErrorCode::UnsupportedLanguage
