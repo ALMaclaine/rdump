@@ -13,7 +13,7 @@ cargo-semver-checks 0.51.0 against `main` (all features) reports these semver-ma
     `RealFsSearchBackend` (also `backend::`), `ColorChoice`, `Format`, `ContentState` (also
     `content::`), `parser::LogicalOperator`, `ConfigAction`.
 - `enum_marked_non_exhaustive`: `rdump_contracts::{SearchStatus, ErrorCode, SemanticSkipReason,
-  ProgressEvent, ResultKind, PathResolution, SearchItem}`;
+  ProgressEvent, ResultKind, PathResolution, SearchItem, StabilityTier, LanguageSupportTier}`;
   `rdump::{SemanticSkipReason, SearchMaterializationFailureKind}`.
 - `*_now_doc_hidden` (outside semver from now on): `rdump::evaluator`, `rdump::predicates`,
   `rdump::parser::{Rule, RqlParser}` and the `pest::Parser` re-export;
@@ -23,6 +23,7 @@ cargo-semver-checks 0.51.0 against `main` (all features) reports these semver-ma
 - Removed: `rdump_mcp::limits::{DEFAULT_*, ResolvedLimits, resolve_limits, resolve_limit}`
   (unused duplicates of `rdump`'s defaults). `rdump_mcp::run_stdio` now returns
   `Box<dyn Error + Send + Sync>`.
+- `auto_trait_impl_removed`: `rdump_mcp::RdumpServer` is no longer `UnwindSafe`/`RefUnwindSafe`.
 
 Breaking changes the tool does not detect: `SearchStatus::Failed` and the `Unknown` variants;
 request limits and `SearchRequest` reject unknown fields; serializing a lone `LimitValue::Unset`
@@ -30,7 +31,14 @@ or an `Unknown` variant is an error; `SearchRequest::error_mode` is `Option<Erro
 `limits.max_results: 0` is rejected; a discovery-phase budget returns a truncated response
 instead of an error. Together with the behavior changes below, release this as **0.2.0** for `rdump`,
 `rdump-contracts`, and `rdump-mcp` (0.x minor = breaking). The crates.io baseline for
-`rdump-mcp` is still 0.1.0, which reports older removals as well.
+`rdump-mcp` is still 0.1.0, which also reports these never-published 0.1.1–0.1.3 changes:
+`rdump_mcp::types::{SearchRequest, SearchResponse, SearchStats, Limits, MatchInfo, Snippet,
+LanguageInfo, LanguagePredicates, RqlReference, SdkReference, FunctionDoc, TypeDoc, FieldDoc,
+ValidateQueryResponse}` and `types::{OutputMode, LimitValue, SearchItem, SqlDialectOption}`
+removed (use `rdump-contracts`); `rdump_mcp::search::format_search_text` and
+`RdumpServer::run_custom_stdio` removed; `rdump_mcp::types::SearchArgs` gained 20 fields
+(exhaustively constructible). Checked with cargo-semver-checks 0.51.0 against crates.io
+`rdump` 0.1.11, `rdump-contracts` 0.1.1 and `rdump-mcp` 0.1.0 (seventh pass).
 
 ### Behavior changes
 
@@ -158,6 +166,36 @@ instead of an error. Together with the behavior changes below, release this as *
   returns a truncated response (`execution_budget`) instead of an error. Unreadable entries and
   default-depth skips make a search `partial_success`. `ProgressEvent::Started.effective_query`
   is the effective query. docs.rs builds with all features.
+- **Seventh pass.**
+  - `contains:` is linear in the file size (each match re-summed every earlier line: 1.1M
+    matching lines in one 10 MiB file ran for an estimated 1.7 h and ignored the budget, which is
+    checked between files); its byte ranges are exact with `\r\n` endings.
+  - Tree-sitter parses share a process-wide gate weighted by source bytes (10 MiB): parsing
+    amplifies memory 90–450×, and four concurrent MCP searches of one 10 MiB file peaked at
+    3.5 GB (1.2 GB now). A parse that waits past its deadline is reported as semantic-budget
+    exhaustion, so concurrent semantic searches with tight budgets can now finish
+    `partial_success`. The CLI evaluates files one at a time and is unaffected.
+  - Paged searches (CLI `paths`/`json`, every MCP search) no longer walk the tree a second
+    time outside the budget and cancellation (a 500 ms budget ran 4.9 s over 100k files); the
+    root is canonicalized once per walk instead of once per file.
+  - `RealFsSearchBackend::discover` with a root that is not canonical (a symlinked directory,
+    macOS `/var`) keeps the files under it (the sixth-pass re-check dropped them all).
+  - `rdump-mcp` answers `--help` and `--version` and exits 2 on any other argument (it used to
+    ignore its command line, so `rdump-mcp --root /x` served every root).
+  - `RDUMP_MCP_MAX_CONCURRENT_SEARCHES` is capped at 1,048,576 (`u64::MAX` crashed the server);
+    `RDUMP_MAX_CONCURRENT_SEARCHES`, its fallback, is validated at startup like the
+    `RDUMP_MCP_*` settings; rdump's policy variables ignore surrounding whitespace.
+  - Packages: `crates/rdump/.claude/` (a developer-local settings file, present in the
+    published 0.1.11) and tests that read files outside the package are excluded;
+    `cargo xtask package-contents` checks this in `ci`.
+  - O_NONBLOCK is set for nine more Unix targets (illumos, Solaris, Haiku, QNX, AIX, Hurd,
+    Cygwin, Redox, Emscripten). On Windows a file swapped for a symlink between the check and the
+    open is still read (documented; a symlink already in place is rejected).
+  - Docs: the MCP README lists every tool and resource and how to install and register the
+    server; the runtime guide lists every setting (including `RDUMP_MCP_ALLOWED_ROOTS`); the
+    READMEs no longer claim parallel evaluation; `# Errors` sections on every fallible public
+    function; `stability.md` says which payloads are open and which strict. CI: the
+    `platforms` lane runs clippy on macOS and Windows (Windows failed it).
 - **CLI (sixth pass).**
   - searched files are opened without following a symlink as the last path component, and a
     candidate whose re-resolved identity is outside the root is skipped with a root-boundary

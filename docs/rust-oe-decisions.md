@@ -425,6 +425,57 @@ Decisions recorded in this pass:
   directory swaps above a searched file are not confined; `RDUMP_MCP_ALLOWED_ROOTS` with no
   existing entry denies every search without a startup warning; a second `initialize` succeeds.
 
+## Seventh pass: independent audit by angle (2026-11-15)
+
+Five reviewers took angles the earlier passes had not: a hostile regression review of the sixth
+pass; code this macOS host never compiles (Linux, Windows, other Unix); a full 0.2.0 release dry
+run plus a downstream consumer of the packaged crates; worst-case time, memory, descriptors and
+stack; and every recorded claim against code and the release binaries. Each code fix has a test
+shown to fail with the fix removed, except the per-walk root canonicalization (timing only) and
+the extracted-package guard change. Nothing ran on real Linux or Windows (no VM here).
+
+Records from earlier passes that were false: the sixth-pass coverage row "every reader parses as
+startup validates" (the library policy variables fall back silently; `RDUMP_MAX_CONCURRENT_SEARCHES`
+was not validated by `rdump-mcp`); "fallible public fns have `# Errors`" (12 did not); "the
+`RDUMP_MCP_*` set is documented in `runtime-guide.md`" (3 of 9 were); "every response type is
+open" (`output`/`error_mode` stay strict by decision); the env cap covered rdump but not
+`RDUMP_MCP_MAX_CONCURRENT_SEARCHES`; the sixth-pass discovery re-check dropped every file under
+a non-canonical library root; the threat model's "1–1.5 GiB per MCP session" (3.5 GB measured);
+the Windows identity re-check (a no-op there); both READMEs' parallel-evaluation claim.
+
+| Finding | Rule | Fix |
+| --- | --- | --- |
+| `contains:` quadratic (40k matching lines 8 s; 1.1M ≈ 1.7 h) and past the budget, which is checked between files; offsets wrong for `\r\n` | INPUT-1, §3 | running offset, needle lowercased once (1.1M matches 0.5–2 s, JSON 10.4 s) |
+| Concurrent tree-sitter parses multiplied 90–450× memory amplification (4 MCP searches 3.5 GB) | INPUT-1, §3 | process-wide parse gate weighted by source bytes, 10 MiB (1.2 GB); waiting past the deadline is semantic-budget exhaustion |
+| Paged searches re-walked the tree for the effective query, outside budget and cancellation (500 ms budget → 4.9 s over 100k files) | §3, CLI-2, ACTOR | pager resolves only the effective query (0.50 s; unbudgeted `paths` 15.3 s → 7.9 s) |
+| Root re-canonicalized for every file | §4 | once per walk (100k files 10.3 s → 9.0 s) |
+| Sixth-pass discovery re-check dropped all files under a non-canonical root (library callers) | INPUT-5 | compares against the canonical root |
+| `RDUMP_MCP_MAX_CONCURRENT_SEARCHES=u64::MAX` crashed `rdump-mcp` (exit 101) | ASYNC, §9 | capped at 1,048,576 |
+| `RDUMP_MAX_CONCURRENT_SEARCHES` (the MCP fallback) not validated at startup; library readers did not trim | INPUT-2, §9 | validated at startup; trimmed |
+| `rdump-mcp` ignored its arguments (`--version` started the server; `--root /x` served every root) | CLI-2 | `--help`, `--version`; other arguments exit 2 |
+| Published `rdump` 0.1.11 contains `crates/rdump/.claude/settings.local.json` (a developer-local path); packaged tests could not run outside the repository | §1, §8 | package `exclude`; `cargo xtask package-contents` in `ci` |
+| Windows failed `clippy -D warnings` (CI ran clippy only on Linux) | CI-5 | Unix-only items gated; `platforms` runs clippy on macOS and Windows |
+| Nine Unix targets fell back to no `O_NONBLOCK` | INPUT-1/5 | values from `libc` 0.2.191 |
+| MCP README listed 8/10 tools and 8/14 resources and no setup; `RDUMP_MCP_ALLOWED_ROOTS` and `RDUMP_MCP_QUEUE_OVERLOAD_MILLIS` documented nowhere; `# Errors` missing on 12 public fns; READMEs named a non-dependency and a nonexistent function | §2, §9, API-8 | docs fixed, each with a drift test (`doc_sync.rs`, `doc_drift.rs`) |
+| CHANGELOG semver classification missed `StabilityTier`/`LanguageSupportTier`, `RdumpServer` auto traits and the never-published 0.1.1–0.1.3 `rdump-mcp` removals | CI-7 | listed |
+
+Decisions recorded in this pass:
+
+- **Parse gate capacity 10 MiB of source** (proposed default): it serializes concurrent large
+  parses, so concurrent semantic searches take longer (four searches 3.2 s → 10.3 s) and, with
+  tight budgets, can finish `partial_success` where they completed before. A file larger than
+  the capacity parses alone.
+- **Windows file safety:** `File::open` follows symlinks and `std` gives no stable identity, so a
+  check-to-open symlink swap is not detected there; refusing reparse points was not adopted
+  because it may break cloud-placeholder files (untested here).
+- **`rdump-mcp` accepts no arguments** besides `--help`/`--version`; configuration is by
+  environment only.
+- **0.1.11's `.claude/` file** is superseded by 0.2.0; yanking 0.1.11 and untracking the file in
+  git are owner decisions.
+- **TEST-5 note:** the sixth-pass `still_the_checked_regular_file` test feeds synthetic metadata to
+  an internal helper; it is kept because the identity check has no other seam, but it is the
+  implementation-pinned kind of test the practice warns about.
+
 ## Open gaps and accepted risks
 
 | Gap | Rule | Owner decision needed |
@@ -438,10 +489,14 @@ Decisions recorded in this pass:
 | Version bump to 0.2.0 not performed | CI-7 | `scripts/release.sh prepare 0.2.0`, merge the PR, then `scripts/release.sh tag 0.2.0` |
 | The reworked workflow has never run on GitHub (branch not pushed) | CI, TOOLS | push and record a green run, plus a `workflow_dispatch` of semver, vet, fuzz-smoke and perf-review |
 | `CARGO_REGISTRY_TOKEN` is repository-scoped | standards §10 | move it to the `release` environment or use trusted publishing |
-| Config and ignore files: on Unix targets other than Linux, Android, Apple and the BSDs, `O_NONBLOCK` is not set (no `libc` dependency; the flag is a per-platform ABI constant), so a FIFO swapped in between check and open can block | INPUT-5 | accepted |
+| Config and ignore files: on Unix targets not listed in `backend/safe_files.rs` (see `docs/cross-platform-semantics.md`), `O_NONBLOCK` is not set (no `libc` dependency; the flag is a per-platform ABI constant), so a FIFO swapped in between check and open can block | INPUT-5 | accepted |
+| Windows: a file swapped for a symlink between the check and the open is read (no stable file identity in `std`); a symlink already in place is rejected | INPUT-5 | accepted |
+| First-result latency target (≤ 150 ms under 50k files) not met: 2.9 s, discovery collects every file first | §4 | streaming discovery, or revise the target |
+| Explicit `query explain` and the MCP `explain_query` tool walk the tree for the planner's preflight without a budget | §3 | accepted for now (explain is interactive); bound it if agents call it on huge roots |
+| `crates/rdump/.claude/settings.local.json` is tracked in git and shipped in published 0.1.11 (excluded from 0.2.0) | §1, §8 | **owner**: untrack it; decide whether to yank 0.1.11 |
 | Hard link inside an MCP allowed root to an outside file is served (canonical-path check cannot see it) | INPUT-5 | accepted; needs write access under the root; OS confinement for stronger isolation |
 | A directory above a searched file swapped for a symlink during the walk is not confined (leaf swaps are refused) | INPUT-5 | accepted; needs a concurrent writer in the tree; descriptor-based walking would be needed |
-| `.gitignore`/`.rdumpignore` files in ancestors of the root are honoured (as ripgrep), so a file another user planted in a shared parent such as `/tmp` can hide files from a search | INPUT-5 | accepted; results from such roots are `full_success` with fewer files |
+| `.rdumpignore` and `.ignore` files in ancestors of the root are honoured (and `.gitignore` within the same git repository), as ripgrep does, so a file another user planted in a shared parent such as `/tmp` can hide files from a search | INPUT-5 | accepted; results from such roots are `full_success` with fewer files |
 | `RDUMP_MCP_ALLOWED_ROOTS` whose entries all fail to resolve denies every search without a startup warning | §9 | accepted (fails closed) |
 | SIGINT/SIGTERM during `-o` leaves the uniquely named `.partial` file behind (the destination is intact); neither binary installs signal handlers | CLI-5 | accepted (proposed default in `docs/rust-oe-coverage.md`); a handler would add a dependency |
 | CLI default (interactive profile) has no execution deadline, so adversarial source can run a semantic predicate for minutes | standards §3 | accepted; use `--execution-budget-ms` / `--execution-profile agent` on untrusted trees |
