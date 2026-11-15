@@ -10,9 +10,13 @@
 //!   read a directory or stopped at the default depth limit, also exits 0, but every
 //!   non-JSON format then writes a one-line `rdump: warning: results are incomplete …`
 //!   summary to stderr (JSON carries `status` and the stats).
-//! - `2`: invalid input (query syntax/validation, an invalid request, an undefined preset,
-//!   an unknown `--language-override`, an `--output` that is neither a regular file nor a
-//!   character device, or a malformed `RDUMP_MAX_SEARCH_MILLIS` / `RDUMP_LOG_DIAGNOSTICS`).
+//! - `2`: invalid input (query syntax/validation in `search`, `query validate` and
+//!   `query explain`, an invalid request, an undefined preset, an unknown
+//!   `--language-override`, `lang describe` language or `preset remove` name, a `--root` that
+//!   is not a directory, a `query dialect` file that is not a regular file, an `--output`
+//!   that is neither a regular file nor a character device, or a malformed
+//!   `RDUMP_MAX_SEARCH_MILLIS` / `RDUMP_LOG_DIAGNOSTICS`; an empty value means unset).
+//!   `rdump --help` lists these statuses.
 //! - `3`: a budget made the results incomplete: the execution budget
 //!   (`--execution-budget-ms`, a profile, or `RDUMP_MAX_SEARCH_MILLIS`) ran out, or the
 //!   semantic budget (`--semantic-budget-ms`, a profile) stopped code-aware evaluation of at

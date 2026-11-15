@@ -26,6 +26,28 @@ fn cli_help_mentions_new_query_and_config_surfaces() {
         .stdout(predicate::str::contains("preset"));
 }
 
+/// Rust-OE CLI-2: the exit statuses are part of the automation contract, so `--help` lists
+/// every one of them (the full contract is documented in `src/main.rs`).
+#[test]
+fn cli_help_lists_every_exit_status() {
+    let output = isolated::rdump()
+        .arg("--help")
+        .output()
+        .expect("run rdump --help");
+    assert!(output.status.success());
+    let help = String::from_utf8_lossy(&output.stdout);
+    assert!(help.contains("Exit status:"), "{help}");
+    for line in [
+        "\n  0  success",
+        "\n  1  any other failure",
+        "\n  2  invalid input",
+        "\n  3  a time budget",
+        "\n  101  internal error",
+    ] {
+        assert!(help.contains(line), "missing {line:?} in {help}");
+    }
+}
+
 #[test]
 fn search_help_mentions_error_modes_and_budgets() {
     let mut cmd = isolated::rdump();

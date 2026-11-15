@@ -1644,6 +1644,19 @@ pub fn search_paths(query: &str, options: SearchOptions) -> Result<Vec<PathBuf>>
 // CLI API
 // =============================================================================
 
+/// Exit statuses shown by `rdump --help` (Rust-OE CLI-2); the contract is documented in
+/// `src/main.rs`.
+#[cfg(feature = "cli")]
+const CLI_EXIT_STATUS_HELP: &str = "\
+Exit status:
+  0  success (a closed stdout pipe also exits 0; skipped files or unreadable
+     directories are reported on stderr as incomplete results)
+  1  any other failure (I/O, configuration, output)
+  2  invalid input: query, request, preset, language, root, --output, or a
+     malformed RDUMP_* variable
+  3  a time budget made the results incomplete
+  101  internal error (a bug)";
+
 #[expect(
     missing_docs,
     reason = "clap derives CLI help text from doc comments; documenting this item would change `rdump --help` output"
@@ -1656,7 +1669,8 @@ pub fn search_paths(query: &str, options: SearchOptions) -> Result<Vec<PathBuf>>
     feature = "cli",
     command(
         version,
-        about = "A fast, expressive, code-aware tool to find and dump file contents."
+        about = "A fast, expressive, code-aware tool to find and dump file contents.",
+        after_help = CLI_EXIT_STATUS_HELP
     )
 )]
 pub struct Cli {
