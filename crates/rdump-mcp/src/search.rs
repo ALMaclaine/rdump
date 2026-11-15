@@ -45,9 +45,10 @@ pub fn build_search_request(args: SearchArgs) -> McpResult<SearchRequest> {
         limits: crate::limits::cap_limits(args.limits),
         context_lines: args.context_lines,
         error_mode,
-        execution_budget_ms: args
-            .execution_budget_ms
-            .or_else(|| default_execution_budget_ms(args.execution_profile)),
+        execution_budget_ms: effective_execution_budget_ms(
+            args.execution_budget_ms,
+            args.execution_profile,
+        ),
         semantic_budget_ms: args.semantic_budget_ms,
         max_semantic_matches_per_file: args.max_semantic_matches_per_file,
         language_override: args.language_override,
@@ -72,11 +73,45 @@ pub fn build_search_request(args: SearchArgs) -> McpResult<SearchRequest> {
 /// the default budget.
 pub const DEFAULT_EXECUTION_BUDGET_ENV: &str = "RDUMP_MCP_DEFAULT_EXECUTION_BUDGET_MS";
 
-/// End-to-end time budget applied to an MCP search that sets neither
-/// `execution_budget_ms` nor a budget-carrying `execution_profile` (`batch`,
-/// `agent`). An unattended server must not run a client's search without a
-/// bound: a runaway search holds a search permit and delays shutdown.
+/// End-to-end time budget applied to an MCP search that sets neither a
+/// positive `execution_budget_ms` nor a budget-carrying `execution_profile`
+/// (`batch`, `agent`). An unattended server must not run a client's search
+/// without a bound: a runaway search holds a search permit and delays shutdown.
+/// Only the operator can remove it (`RDUMP_MCP_DEFAULT_EXECUTION_BUDGET_MS=0`).
 pub const DEFAULT_EXECUTION_BUDGET_MS: u64 = 60_000;
+
+/// Environment variable overriding [`SERVER_MAX_EXECUTION_BUDGET_MS`].
+pub const MAX_EXECUTION_BUDGET_ENV: &str = "RDUMP_MCP_MAX_EXECUTION_BUDGET_MS";
+
+/// Ceiling on a client-requested `execution_budget_ms`: larger requests run
+/// with this budget instead.
+pub const SERVER_MAX_EXECUTION_BUDGET_MS: u64 = 600_000;
+
+/// The execution budget a search runs with.
+///
+/// A client value of `0` means "no preference", like an absent value: rdump
+/// reads a zero budget as unbounded, so passing it through would let a client
+/// opt out of the server's bound. Client values are capped at
+/// [`SERVER_MAX_EXECUTION_BUDGET_MS`] (or its [`MAX_EXECUTION_BUDGET_ENV`]
+/// override).
+fn effective_execution_budget_ms(
+    requested: Option<u64>,
+    profile: Option<crate::types::ExecutionProfile>,
+) -> Option<u64> {
+    match requested.filter(|budget| *budget > 0) {
+        Some(budget) => Some(budget.min(server_max_execution_budget_ms())),
+        None => default_execution_budget_ms(profile),
+    }
+}
+
+/// The ceiling on client-requested budgets.
+fn server_max_execution_budget_ms() -> u64 {
+    std::env::var(MAX_EXECUTION_BUDGET_ENV)
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(SERVER_MAX_EXECUTION_BUDGET_MS)
+}
 
 /// The budget to use when the client gave none: `None` when the profile
 /// supplies its own, otherwise [`DEFAULT_EXECUTION_BUDGET_MS`] or its
@@ -108,26 +143,33 @@ pub const ALLOWED_ROOTS_ENV: &str = "RDUMP_MCP_ALLOWED_ROOTS";
 /// race-free confinement: a process that can rewrite the tree concurrently can still
 /// redirect the walk.
 ///
+/// A root that does not exist and a root outside the allow-list get the same
+/// error, so the server does not reveal which paths outside the allowed roots
+/// exist.
+///
 /// # Errors
 /// Returns `invalid_request` when the allow-list is set and `root` (default: the
 /// server's working directory) cannot be resolved or lies outside every allowed root.
 pub fn check_root_allowed(root: Option<&str>) -> McpResult<()> {
-    let Some(allowed) = std::env::var_os(ALLOWED_ROOTS_ENV) else {
+    check_root_allowed_in(root, std::env::var_os(ALLOWED_ROOTS_ENV).as_deref())
+}
+
+/// [`check_root_allowed`] against an explicit allow-list value.
+fn check_root_allowed_in(root: Option<&str>, allowed: Option<&std::ffi::OsStr>) -> McpResult<()> {
+    let Some(allowed) = allowed else {
         return Ok(());
     };
-    let allowed: Vec<std::path::PathBuf> = std::env::split_paths(&allowed)
+    let allowed: Vec<std::path::PathBuf> = std::env::split_paths(allowed)
         .filter(|path| !path.as_os_str().is_empty())
         .filter_map(|path| canonicalize_existing(&path))
         .collect();
     let requested = std::path::Path::new(root.unwrap_or("."));
-    let resolved = canonicalize_existing(requested).ok_or_else(|| {
-        McpError::invalid_request(format!("root {} cannot be resolved", requested.display()))
-    })?;
-    if root_is_allowed(&resolved, &allowed) {
+    if canonicalize_existing(requested).is_some_and(|resolved| root_is_allowed(&resolved, &allowed))
+    {
         Ok(())
     } else {
         Err(McpError::invalid_request(format!(
-            "root {} is outside the roots allowed by {ALLOWED_ROOTS_ENV}",
+            "root {} is not an existing path within the roots allowed by {ALLOWED_ROOTS_ENV}",
             requested.display()
         )))
     }
@@ -442,6 +484,55 @@ mod tests {
         assert!(
             !root_is_allowed(&allowed, &[]),
             "an empty allow-list allows nothing"
+        );
+    }
+
+    #[test]
+    fn a_zero_or_oversized_client_budget_cannot_remove_the_server_bound() {
+        // Assumes the RDUMP_MCP_*_EXECUTION_BUDGET_MS overrides are unset.
+        assert_eq!(
+            effective_execution_budget_ms(Some(0), None),
+            Some(DEFAULT_EXECUTION_BUDGET_MS),
+            "0 means the server default, not unbounded"
+        );
+        assert_eq!(
+            effective_execution_budget_ms(Some(u64::MAX), None),
+            Some(SERVER_MAX_EXECUTION_BUDGET_MS),
+            "a huge budget is capped"
+        );
+        assert_eq!(
+            effective_execution_budget_ms(Some(SERVER_MAX_EXECUTION_BUDGET_MS), None),
+            Some(SERVER_MAX_EXECUTION_BUDGET_MS),
+            "the ceiling itself is kept"
+        );
+        assert_eq!(
+            effective_execution_budget_ms(Some(0), Some(crate::types::ExecutionProfile::Agent)),
+            None,
+            "0 under a profile lets the profile supply its bounded budget"
+        );
+    }
+
+    #[test]
+    fn missing_and_disallowed_roots_get_the_same_error() {
+        let base = tempfile::tempdir().expect("tempdir");
+        let allowed = base.path().join("allowed");
+        let outside = base.path().join("outside");
+        std::fs::create_dir_all(&allowed).expect("create allowed");
+        std::fs::create_dir_all(&outside).expect("create outside");
+        let list = allowed.clone().into_os_string();
+        let message = |root: &std::path::Path| {
+            let root = root.display().to_string();
+            check_root_allowed_in(Some(&root), Some(&list))
+                .expect_err("rejected")
+                .to_string()
+                .replace(&root, "<root>")
+        };
+
+        assert!(check_root_allowed_in(Some(&allowed.display().to_string()), Some(&list)).is_ok());
+        assert_eq!(
+            message(&outside),
+            message(&base.path().join("missing")),
+            "an outside root and a missing root are indistinguishable"
         );
     }
 }

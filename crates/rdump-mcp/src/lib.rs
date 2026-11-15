@@ -22,23 +22,33 @@ use turbomcp_protocol as _;
 use turbomcp_transport as _;
 
 pub mod docs;
+// The modules below expose turbomcp types (`McpResult`, `ToolResult`, ...) in
+// their signatures. They are public for this package's binary and integration
+// tests only and are not part of the semver-covered API, so a turbomcp upgrade
+// is not a breaking change of `rdump-mcp`.
+#[doc(hidden)]
 pub mod languages;
 pub mod limits;
+#[doc(hidden)]
 pub mod responses;
+#[doc(hidden)]
 pub mod search;
+#[doc(hidden)]
 pub mod stdio;
 pub mod types;
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use tokio::sync::{Semaphore, mpsc::Sender, mpsc::error::TrySendError};
+use tokio::sync::{
+    Notify, OwnedSemaphorePermit, Semaphore, mpsc::Sender, mpsc::error::TrySendError,
+};
 use turbomcp::JsonRpcNotification;
 use turbomcp::prelude::*;
 
@@ -67,6 +77,9 @@ struct SessionCacheMetrics {
     evicted_ttl: AtomicU64,
     evicted_capacity: AtomicU64,
     invalid_tokens: AtomicU64,
+    /// Paged searches whose state alone exceeded the session byte budget, so
+    /// no continuation session was kept.
+    not_cached_oversize: AtomicU64,
     /// Progress notifications dropped because the bounded queue was full.
     progress_dropped: AtomicU64,
 }
@@ -75,11 +88,52 @@ struct SessionCacheMetrics {
 ///
 /// The stdio transport registers every request before dispatching it, so a
 /// `notifications/cancelled` that arrives before the search starts is not
-/// lost: tokens linked later are cancelled immediately.
+/// lost: tokens linked later are cancelled immediately, and a request waiting
+/// for a search slot is woken through `signal`.
 #[derive(Default)]
 struct RequestCancellation {
-    cancelled: bool,
+    signal: Arc<CancelSignal>,
     tokens: Vec<rdump::SearchCancellationToken>,
+}
+
+impl RequestCancellation {
+    fn cancel(&self) {
+        self.signal.cancel();
+        for token in &self.tokens {
+            token.cancel();
+        }
+    }
+}
+
+/// An async-awaitable cancellation flag.
+#[derive(Default)]
+struct CancelSignal {
+    cancelled: AtomicBool,
+    notify: Notify,
+}
+
+impl CancelSignal {
+    fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Release);
+        self.notify.notify_waiters();
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+    }
+
+    /// Completes once [`Self::cancel`] has been called.
+    async fn cancelled(&self) {
+        let notified = self.notify.notified();
+        tokio::pin!(notified);
+        // Register before checking the flag, so a cancel between the check and
+        // the await is not missed.
+        let _registered = notified.as_mut().enable();
+        if self.is_cancelled() {
+            return;
+        }
+        notified.await;
+    }
 }
 
 #[derive(Clone)]
@@ -113,8 +167,9 @@ type FirstPageOutcome = McpResult<(
 ///
 /// Cloning is cheap and shares the search limiter, session cache, and progress
 /// sinks. Concurrent searches are bounded by `RDUMP_MCP_MAX_CONCURRENT_SEARCHES`;
-/// continuation sessions are bounded by `RDUMP_MCP_MAX_CACHED_SESSIONS`
-/// (least-recently-used eviction) and expire after
+/// continuation sessions are bounded by `RDUMP_MCP_MAX_CACHED_SESSIONS` and by
+/// `RDUMP_MCP_MAX_CACHED_SESSION_BYTES` of estimated pager state
+/// (least-recently-used eviction), and expire after
 /// `RDUMP_MCP_SESSION_TTL_SECONDS` of inactivity.
 #[derive(Clone)]
 pub struct RdumpServer {
@@ -126,6 +181,7 @@ pub struct RdumpServer {
     session_metrics: Arc<SessionCacheMetrics>,
     session_ttl: Duration,
     max_cached_sessions: usize,
+    max_cached_session_bytes: usize,
 }
 
 impl std::fmt::Debug for RdumpServer {
@@ -137,6 +193,7 @@ impl std::fmt::Debug for RdumpServer {
             )
             .field("session_ttl", &self.session_ttl)
             .field("max_cached_sessions", &self.max_cached_sessions)
+            .field("max_cached_session_bytes", &self.max_cached_session_bytes)
             .finish_non_exhaustive()
     }
 }
@@ -162,6 +219,7 @@ impl RdumpServer {
             session_metrics: Arc::new(SessionCacheMetrics::default()),
             session_ttl: default_session_ttl(),
             max_cached_sessions: default_max_cached_sessions(),
+            max_cached_session_bytes: default_max_cached_session_bytes(),
         }
     }
     async fn search_tool(
@@ -219,10 +277,10 @@ impl RdumpServer {
         let cancellation = rdump::SearchCancellationToken::new();
         self.link_cancellation(request_id, &cancellation);
         let mut cancel_on_drop = rdump::CancelOnDrop::new(cancellation.clone());
-        let permit = Arc::clone(&self.search_semaphore)
-            .acquire_owned()
-            .await
-            .map_err(|err| McpError::unavailable(format!("Search limiter is closed: {err}")))?;
+        let Some(permit) = self.acquire_search_permit(request_id).await? else {
+            cancel_on_drop.disarm();
+            return search_cancelled_result();
+        };
         if cancellation.is_cancelled() {
             cancel_on_drop.disarm();
             return search_cancelled_result();
@@ -281,14 +339,17 @@ impl RdumpServer {
             Ok(Ok((mut response, session))) => {
                 response.stats.semaphore_wait_millis = elapsed_millis(queue_wait_started);
                 self.maybe_attach_queue_overload_diagnostic(&mut response);
-                if let Some(session) = session {
-                    response.continuation_token = response
+                // Without a cached session (cancelled, or too large to keep),
+                // `next_offset` still lets the client rerun from that offset.
+                let cached =
+                    session.is_some_and(|session| self.insert_session(session_id.clone(), session));
+                response.continuation_token = if cached {
+                    response
                         .next_offset
-                        .map(|offset| format_session_token(&session_id, offset));
-                    self.insert_session(session_id, session);
+                        .map(|offset| format_session_token(&session_id, offset))
                 } else {
-                    response.continuation_token = None;
-                }
+                    None
+                };
                 let text = format_search_response_text(&response);
                 tool_result(&response, text)
             },
@@ -318,10 +379,12 @@ impl RdumpServer {
             self.link_cancellation(request_id, &token);
             rdump::CancelOnDrop::new(token)
         });
-        let permit = Arc::clone(&self.search_semaphore)
-            .acquire_owned()
-            .await
-            .map_err(|err| McpError::unavailable(format!("Search limiter is closed: {err}")))?;
+        let Some(permit) = self.acquire_search_permit(request_id).await? else {
+            if let Some(guard) = cancel_on_drop.as_mut() {
+                guard.disarm();
+            }
+            return search_cancelled_result();
+        };
         let progress = request_id.and_then(|request_id| self.progress_emitter(request_id));
 
         let response = tokio::task::spawn_blocking({
@@ -362,29 +425,74 @@ impl RdumpServer {
         drop(lock_recovering(&self.request_cancellations).remove(request_id));
     }
 
-    /// Cancels the work linked to an in-flight request. Returns `false` when
-    /// no such request is in flight.
+    /// Cancels the work linked to an in-flight request, including a wait for
+    /// a search slot, and drops any continuation session it created. Returns
+    /// `false` when no such request is in flight.
     pub(crate) fn cancel_request(&self, request_id: &str) -> bool {
-        let mut guard = lock_recovering(&self.request_cancellations);
-        let Some(entry) = guard.get_mut(request_id) else {
+        let guard = lock_recovering(&self.request_cancellations);
+        let Some(entry) = guard.get(request_id) else {
             return false;
         };
-        entry.cancelled = true;
-        for token in &entry.tokens {
-            token.cancel();
-        }
+        entry.cancel();
+        drop(guard);
+        self.drop_cancelled_sessions();
         true
     }
 
     /// Cancels every in-flight request (transport shutdown or client gone).
     pub(crate) fn cancel_all_requests(&self) {
-        let mut guard = lock_recovering(&self.request_cancellations);
-        for entry in guard.values_mut() {
-            entry.cancelled = true;
-            for token in &entry.tokens {
-                token.cancel();
-            }
+        let guard = lock_recovering(&self.request_cancellations);
+        for entry in guard.values() {
+            entry.cancel();
         }
+        drop(guard);
+        self.drop_cancelled_sessions();
+    }
+
+    /// Waits for a search slot. Returns `None` if `request_id` is cancelled
+    /// while waiting, so a cancelled request does not keep its in-flight slot
+    /// until unrelated searches finish.
+    ///
+    /// # Errors
+    /// Returns `unavailable` if the search limiter is closed.
+    async fn acquire_search_permit(
+        &self,
+        request_id: Option<&str>,
+    ) -> McpResult<Option<OwnedSemaphorePermit>> {
+        let signal = request_id.and_then(|request_id| {
+            lock_recovering(&self.request_cancellations)
+                .get(request_id)
+                .map(|entry| Arc::clone(&entry.signal))
+        });
+        let acquire = Arc::clone(&self.search_semaphore).acquire_owned();
+        let permit = match signal {
+            None => acquire.await,
+            Some(signal) => tokio::select! {
+                permit = acquire => permit,
+                () = signal.cancelled() => return Ok(None),
+            },
+        };
+        permit
+            .map(Some)
+            .map_err(|err| McpError::unavailable(format!("Search limiter is closed: {err}")))
+    }
+
+    /// Removes cached sessions whose token was cancelled. A session created by
+    /// a request whose response was suppressed would otherwise hold a cache
+    /// slot until its TTL, with no token ever sent for it.
+    fn drop_cancelled_sessions(&self) {
+        let mut guard = lock_sessions(&self.search_sessions);
+        let cancelled: Vec<String> = guard
+            .iter()
+            .filter(|(_, session)| session.cancellation.is_cancelled())
+            .map(|(session_id, _)| session_id.clone())
+            .collect();
+        let removed: Vec<CachedSearchSession> = cancelled
+            .iter()
+            .filter_map(|session_id| guard.remove(session_id))
+            .collect();
+        drop(guard);
+        drop(removed);
     }
 
     /// Ties `token` to `request_id`'s cancellation; cancels it at once if the
@@ -396,7 +504,7 @@ impl RdumpServer {
         };
         let mut guard = lock_recovering(&self.request_cancellations);
         if let Some(entry) = guard.get_mut(request_id) {
-            if entry.cancelled {
+            if entry.signal.is_cancelled() {
                 token.cancel();
             }
             entry.tokens.push(token.clone());
@@ -433,15 +541,36 @@ impl RdumpServer {
             })
     }
 
-    fn insert_session(&self, session_id: String, session: CachedSearchSession) {
+    /// Caches a new continuation session, evicting least-recently-used
+    /// sessions to stay within the count and byte budgets. Returns `false`
+    /// (and drops the session) when it was cancelled or is larger than the
+    /// whole byte budget.
+    fn insert_session(&self, session_id: String, session: CachedSearchSession) -> bool {
+        let new_bytes = session.pager.estimated_state_bytes();
+        if new_bytes > self.max_cached_session_bytes {
+            let _previous = self
+                .session_metrics
+                .not_cached_oversize
+                .fetch_add(1, Ordering::Relaxed);
+            return false;
+        }
         let mut guard = lock_sessions(&self.search_sessions);
+        // Checked under the cache lock: cancellation cancels the token first
+        // and then removes cancelled sessions under this lock, so a cancelled
+        // session is never left cached.
+        if session.cancellation.is_cancelled() {
+            drop(guard);
+            return false;
+        }
         let mut removed = prune_expired_sessions_locked(
             &mut guard,
             self.session_ttl,
             Instant::now(),
             &self.session_metrics,
         );
-        while guard.len() >= self.max_cached_sessions {
+        while guard.len() >= self.max_cached_sessions
+            || cached_bytes(&guard).saturating_add(new_bytes) > self.max_cached_session_bytes
+        {
             let Some(evicted_id) = least_recently_used_session_id(&guard) else {
                 break;
             };
@@ -456,6 +585,7 @@ impl RdumpServer {
         // Pagers can hold large result state; free them outside the lock.
         drop(removed);
         let _previous_created = self.session_metrics.created.fetch_add(1, Ordering::Relaxed);
+        true
     }
 
     fn prune_expired_sessions(&self) {
@@ -493,10 +623,7 @@ impl RdumpServer {
     fn session_cache_text(&self) -> String {
         let guard = lock_sessions(&self.search_sessions);
         let active_sessions = guard.len();
-        let retained_bytes: usize = guard
-            .values()
-            .map(|session| session.pager.estimated_state_bytes())
-            .sum();
+        let retained_bytes = cached_bytes(&guard);
         let oldest_session_age_seconds = guard
             .values()
             .map(|session| session.created_at.elapsed().as_secs())
@@ -505,13 +632,17 @@ impl RdumpServer {
         drop(guard);
 
         format!(
-            "rdump MCP session cache\nactive_sessions={active_sessions}\nretained_bytes={retained_bytes}\noldest_session_age_seconds={oldest_session_age_seconds}\nsession_ttl_seconds={}\nmax_cached_sessions={}\nsessions_created={}\nevicted_ttl={}\nevicted_capacity={}\ninvalid_tokens={}\nprogress_dropped={}",
+            "rdump MCP session cache\nactive_sessions={active_sessions}\nretained_bytes={retained_bytes}\noldest_session_age_seconds={oldest_session_age_seconds}\nsession_ttl_seconds={}\nmax_cached_sessions={}\nmax_cached_session_bytes={}\nsessions_created={}\nevicted_ttl={}\nevicted_capacity={}\nnot_cached_oversize={}\ninvalid_tokens={}\nprogress_dropped={}",
             self.session_ttl.as_secs(),
             self.max_cached_sessions,
+            self.max_cached_session_bytes,
             self.session_metrics.created.load(Ordering::Relaxed),
             self.session_metrics.evicted_ttl.load(Ordering::Relaxed),
             self.session_metrics
                 .evicted_capacity
+                .load(Ordering::Relaxed),
+            self.session_metrics
+                .not_cached_oversize
                 .load(Ordering::Relaxed),
             self.session_metrics.invalid_tokens.load(Ordering::Relaxed),
             self.session_metrics
@@ -840,7 +971,13 @@ fn next_session_page(
             Err(_) => false,
         };
     if !finished {
-        drop(lock_sessions(&cache.sessions).insert(session_id.to_owned(), cached));
+        let mut guard = lock_sessions(&cache.sessions);
+        // Rechecked under the lock: a cancel that lands after the check above
+        // removes cancelled sessions only after taking this lock.
+        if !cached.cancellation.is_cancelled() {
+            drop(guard.insert(session_id.to_owned(), cached));
+        }
+        drop(guard);
     }
     let mut response =
         page.map_err(|err| McpError::tool_execution_failed("search", err.to_string()))?;
@@ -1235,7 +1372,7 @@ impl McpHandler for RdumpServer {
 ///
 /// # Errors
 /// Returns an error if the stdio transport fails; see [`stdio::run`].
-pub async fn run_stdio() -> Result<(), Box<dyn std::error::Error>> {
+pub async fn run_stdio() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     stdio::run(RdumpServer::default()).await?;
     Ok(())
 }
@@ -1283,6 +1420,29 @@ fn default_max_cached_sessions() -> usize {
         .and_then(|value| value.parse::<usize>().ok())
         .filter(|value| *value > 0)
         .unwrap_or(16)
+}
+
+/// Environment variable bounding the estimated pager state of all cached
+/// continuation sessions, in bytes.
+const MAX_CACHED_SESSION_BYTES_ENV: &str = "RDUMP_MCP_MAX_CACHED_SESSION_BYTES";
+
+/// Default for [`MAX_CACHED_SESSION_BYTES_ENV`]: 256 MiB.
+const DEFAULT_MAX_CACHED_SESSION_BYTES: usize = 256 * 1024 * 1024;
+
+fn default_max_cached_session_bytes() -> usize {
+    std::env::var(MAX_CACHED_SESSION_BYTES_ENV)
+        .ok()
+        .and_then(|value| value.trim().parse::<usize>().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(DEFAULT_MAX_CACHED_SESSION_BYTES)
+}
+
+/// Total estimated pager state of the cached sessions.
+fn cached_bytes(sessions: &SessionMap) -> usize {
+    sessions
+        .values()
+        .map(|session| session.pager.estimated_state_bytes())
+        .fold(0, usize::saturating_add)
 }
 
 fn queue_overload_threshold_millis() -> u64 {
@@ -1620,6 +1780,84 @@ mod tests {
             tokens
                 .iter()
                 .all(rdump::SearchCancellationToken::is_cancelled)
+        );
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_request_drops_the_session_it_cached() {
+        let (runtime, root) = hello_runtime(3);
+        let server = RdumpServer::with_search_runtime(runtime);
+        server.begin_request("5".to_string());
+        let first = decode_response(
+            server
+                .search_tool(one_per_page(&root), Some("5"))
+                .await
+                .expect("first page"),
+        );
+        assert!(first.continuation_token.is_some(), "search should be paged");
+        assert_eq!(lock_sessions(&server.search_sessions).len(), 1);
+
+        // The cancel lands after the page was cached but before the transport
+        // finished the request: its response is suppressed, so nobody holds
+        // the token and the session must not linger until its TTL.
+        assert!(server.cancel_request("5"));
+        assert!(
+            lock_sessions(&server.search_sessions).is_empty(),
+            "the cancelled request's session is dropped"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_session_larger_than_the_byte_budget_is_not_cached() {
+        let (runtime, root) = hello_runtime(3);
+        let mut server = RdumpServer::with_search_runtime(runtime);
+        server.max_cached_session_bytes = 1;
+        let first = decode_response(
+            server
+                .search_tool(one_per_page(&root), None)
+                .await
+                .expect("first page"),
+        );
+        assert!(first.next_offset.is_some(), "the search is still paged");
+        assert!(
+            first.continuation_token.is_none(),
+            "no token is issued for a session that was not kept"
+        );
+        assert!(lock_sessions(&server.search_sessions).is_empty());
+        assert_eq!(
+            server
+                .session_metrics
+                .not_cached_oversize
+                .load(Ordering::Relaxed),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn the_byte_budget_evicts_the_least_recently_used_session() {
+        let (runtime, root) = hello_runtime(3);
+        let mut server = RdumpServer::with_search_runtime(runtime);
+        let _first = server
+            .search_tool(one_per_page(&root), None)
+            .await
+            .expect("first page");
+        let one_session = cached_bytes(&lock_sessions(&server.search_sessions));
+        assert!(one_session > 0, "a paged session retains state");
+
+        // Room for exactly one session's state, far below the count limit.
+        server.max_cached_session_bytes = one_session;
+        let _second = server
+            .search_tool(one_per_page(&root), None)
+            .await
+            .expect("second page");
+        assert_eq!(lock_sessions(&server.search_sessions).len(), 1);
+        assert_eq!(
+            server
+                .session_metrics
+                .evicted_capacity
+                .load(Ordering::Relaxed),
+            1,
+            "the older session is evicted to stay within the byte budget"
         );
     }
 
