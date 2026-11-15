@@ -63,11 +63,14 @@ fn collect_problems(root: &Path) -> Result<Vec<String>, String> {
     Ok(problems)
 }
 
+/// `(package, version)` of every tool in `tooling/tools.json`.
+type ToolPins = Vec<(String, String)>;
+
 /// `package -> version` for every tool in `tooling/tools.json`.
 ///
 /// # Errors
 /// Returns an error when the catalog has no `tools` table or an entry lacks a string field.
-fn tool_versions(catalog: &str) -> Result<Vec<(String, String)>, String> {
+fn tool_versions(catalog: &str) -> Result<ToolPins, String> {
     let value: serde_json::Value = serde_json::from_str(catalog)
         .map_err(|err| format!("tooling/tools.json is not valid JSON: {err}"))?;
     let tools = value["tools"]
@@ -121,18 +124,11 @@ fn check_workflows(
             .display()
             .to_string();
         for (index, line) in text.lines().enumerate() {
-            if let Some((package, version)) = tool_install(line) {
-                match tools.iter().find(|(known, _)| known == package) {
-                    Some((_, pinned)) if pinned == version => {},
-                    Some((_, pinned)) => problems.push(format!(
-                        "{name}:{}: installs {package}@{version}, tooling/tools.json pins {pinned}",
-                        index + 1
-                    )),
-                    None => problems.push(format!(
-                        "{name}:{}: installs {package}@{version}, which tooling/tools.json does not pin",
-                        index + 1
-                    )),
-                }
+            if let Some(install) = tool_install(line) {
+                problems.extend(
+                    tool_pin_problem(install, tools)
+                        .map(|problem| format!("{name}:{}: {problem}", index + 1)),
+                );
                 continue;
             }
             let Some(value) = pin_value(line) else {
@@ -154,6 +150,22 @@ fn check_workflows(
         }
     }
     Ok(problems)
+}
+
+/// Why a workflow tool install disagrees with the catalog, if it does.
+fn tool_pin_problem(
+    (package, version): (&str, &str),
+    tools: &[(String, String)],
+) -> Option<String> {
+    match tools.iter().find(|(known, _)| known == package) {
+        Some((_, pinned)) if pinned == version => None,
+        Some((_, pinned)) => Some(format!(
+            "installs {package}@{version}, tooling/tools.json pins {pinned}"
+        )),
+        None => Some(format!(
+            "installs {package}@{version}, which tooling/tools.json does not pin"
+        )),
+    }
 }
 
 /// Read a workspace file.
