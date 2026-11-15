@@ -356,8 +356,13 @@ impl SearchRawIterator {
         &self.diagnostics
     }
 
+    /// Upper bound on the items still to come: unevaluated candidates, plus a budget
+    /// error from discovery that has not been yielded yet.
     pub(crate) fn remaining_hint(&self) -> usize {
-        self.candidates.len().saturating_sub(self.next_candidate)
+        self.candidates
+            .len()
+            .saturating_sub(self.next_candidate)
+            .saturating_add(usize::from(self.pending_budget_error.is_some()))
     }
 
     pub(crate) fn was_cancelled(&self) -> bool {

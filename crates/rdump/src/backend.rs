@@ -779,7 +779,7 @@ pub(crate) fn collect_search_report(
 }
 
 /// Whether `err` ends a whole search (budget exhausted, cancelled) rather than one file.
-fn is_search_wide_error(err: &anyhow::Error) -> bool {
+pub(crate) fn is_search_wide_error(err: &anyhow::Error) -> bool {
     matches!(
         crate::request::explicit_error_code(err),
         Some(

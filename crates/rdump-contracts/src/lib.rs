@@ -61,8 +61,13 @@ pub enum SearchStatus {
 }
 
 /// Compatibility promise attached to a public surface.
+///
+/// Response-only: new variants may be added in minor releases. Rust code must match with
+/// a wildcard arm; a value this version does not know deserializes as `Unknown` (never
+/// produced by rdump; serializing it is an error).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum StabilityTier {
     /// Changes follow semver; breaking changes require a major release.
     Stable,
@@ -70,6 +75,10 @@ pub enum StabilityTier {
     Provisional,
     /// Still supported but scheduled for removal; migrate away.
     Deprecated,
+    /// A value introduced by a newer rdump that this version does not know.
+    #[serde(other, skip_serializing)]
+    #[schemars(skip)]
+    Unknown,
 }
 
 /// Stability declaration for one named public surface (for example an MCP tool).
@@ -84,8 +93,13 @@ pub struct SurfaceStability {
 }
 
 /// How completely rdump supports a language.
+///
+/// Response-only: new variants may be added in minor releases. Rust code must match with
+/// a wildcard arm; a value this version does not know deserializes as `Unknown` (never
+/// produced by rdump; serializing it is an error).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum LanguageSupportTier {
     /// Semantic predicates are covered by tests and expected to be reliable.
     Stable,
@@ -93,6 +107,10 @@ pub enum LanguageSupportTier {
     Partial,
     /// Semantic support is early and may change or misreport.
     Experimental,
+    /// A value introduced by a newer rdump that this version does not know.
+    #[serde(other, skip_serializing)]
+    #[schemars(skip)]
+    Unknown,
 }
 
 /// Whether a result represents a whole file or specific ranges within it.
@@ -1188,7 +1206,9 @@ pub struct ValidateQueryResponse {
 pub struct CapabilityMetadata {
     /// Contract version; equals [`SCHEMA_VERSION`].
     pub schema_version: String,
-    /// Output modes the surface accepts.
+    /// Output modes the surface accepts. When parsing a newer server's metadata, modes
+    /// this version does not know are dropped (it could not request them anyway).
+    #[serde(deserialize_with = "deserialize_known_values")]
     pub supported_outputs: Vec<OutputMode>,
     /// Context lines used when a snippet request omits `context_lines`.
     pub default_context_lines: usize,
@@ -1198,8 +1218,39 @@ pub struct CapabilityMetadata {
     pub default_limits: Limits,
     /// Coordinate conventions for match data.
     pub coordinate_semantics: MatchCoordinateSemantics,
-    /// Execution profiles the surface accepts.
+    /// Execution profiles the surface accepts. When parsing a newer server's metadata,
+    /// profiles this version does not know are dropped.
+    #[serde(deserialize_with = "deserialize_known_values")]
     pub execution_profiles: Vec<ExecutionProfile>,
+}
+
+/// The result of [`deserialize_known_values`].
+type KnownValuesResult<T, E> = Result<Vec<T>, E>;
+
+/// One element of a response list: a value this version knows, or anything else.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum KnownOrIgnored<T> {
+    Known(T),
+    Ignored(serde::de::IgnoredAny),
+}
+
+/// Deserializes a response-side list of request enums (for example
+/// [`CapabilityMetadata::supported_outputs`]), dropping values this version does not know,
+/// so a newer server's list still parses. The enums themselves stay strict, so a request
+/// naming an unknown value is still rejected.
+fn deserialize_known_values<'de, D, T>(deserializer: D) -> KnownValuesResult<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Ok(Vec::<KnownOrIgnored<T>>::deserialize(deserializer)?
+        .into_iter()
+        .filter_map(|value| match value {
+            KnownOrIgnored::Known(value) => Some(value),
+            KnownOrIgnored::Ignored(_) => None,
+        })
+        .collect())
 }
 
 /// Envelope for a request that failed before producing a search response.
@@ -1281,9 +1332,9 @@ pub enum ProgressEvent {
 #[cfg(test)]
 mod tests {
     use super::{
-        CapabilityMetadata, ErrorCode, LimitValue, Limits, PathResolution, ProgressEvent,
-        ResultKind, SearchItem, SearchRequest, SearchResponse, SearchStats, SearchStatus,
-        SemanticSkipReason,
+        CapabilityMetadata, ErrorCode, ExecutionProfile, LanguageSupportTier, LimitValue, Limits,
+        OutputMode, PathResolution, ProgressEvent, ResultKind, SearchItem, SearchRequest,
+        SearchResponse, SearchStats, SearchStatus, SemanticSkipReason, StabilityTier,
     };
 
     #[test]
@@ -1457,6 +1508,55 @@ mod tests {
             serde_json::from_str::<SearchRequest>(r#"{"query":"x","limits":{"max_result":1}}"#)
                 .expect_err("nested typo");
         assert!(nested.to_string().contains("max_result"), "{nested}");
+    }
+
+    /// Sixth-pass audit: capability and language metadata from a newer server failed to
+    /// parse when it listed an output mode, execution profile, stability tier, or
+    /// language support tier this version does not know.
+    #[test]
+    fn capability_metadata_from_a_newer_server_still_parses() {
+        let capabilities = serde_json::from_value::<CapabilityMetadata>(serde_json::json!({
+            "schema_version": "rdump.v9",
+            "supported_outputs": ["paths", "counts", "full"],
+            "default_context_lines": 2,
+            "stability": [
+                { "surface": "cli", "tier": "stable", "semver_notes": "" },
+                { "surface": "grpc", "tier": "experimental", "semver_notes": "" }
+            ],
+            "default_limits": {},
+            "coordinate_semantics": { "line_numbers": "", "columns": "", "byte_ranges": "" },
+            "execution_profiles": ["agent", "ci"]
+        }))
+        .expect("capabilities from a newer server parse");
+        assert_eq!(
+            capabilities.supported_outputs,
+            [OutputMode::Paths, OutputMode::Full],
+            "unknown output modes are dropped: this client cannot request them"
+        );
+        assert_eq!(capabilities.execution_profiles, [ExecutionProfile::Agent]);
+        assert_eq!(
+            capabilities.stability.get(1).map(|surface| surface.tier),
+            Some(StabilityTier::Unknown)
+        );
+
+        let tier: LanguageSupportTier =
+            serde_json::from_str("\"deprecated\"").expect("language tier");
+        assert_eq!(tier, LanguageSupportTier::Unknown);
+        assert!(serde_json::to_string(&StabilityTier::Unknown).is_err());
+        assert!(serde_json::to_string(&LanguageSupportTier::Unknown).is_err());
+        for schema in [
+            serde_json::to_value(schemars::schema_for!(StabilityTier)).expect("schema"),
+            serde_json::to_value(schemars::schema_for!(LanguageSupportTier)).expect("schema"),
+        ] {
+            let text = schema.to_string();
+            assert!(!text.contains("\"unknown\""), "{text}");
+            assert!(!text.contains("\"Unknown\""), "{text}");
+        }
+
+        // Requests stay strict: an unknown output mode is still an error there.
+        assert!(
+            serde_json::from_str::<SearchRequest>(r#"{"query":"x","output":"counts"}"#).is_err()
+        );
     }
 
     #[test]

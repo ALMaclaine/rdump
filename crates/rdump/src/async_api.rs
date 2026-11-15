@@ -274,7 +274,10 @@ where
             // A failed send means the receiver was dropped: the caller cancelled.
             drop(
                 join_tx
-                    .send(Err(anyhow::anyhow!("search task failed to join: {err}")))
+                    .send(Err(crate::request::classify_as(
+                        rdump_contracts::ErrorCode::AsyncJoin,
+                        anyhow::anyhow!("search task failed to join: {err}"),
+                    )))
                     .await,
             );
         }

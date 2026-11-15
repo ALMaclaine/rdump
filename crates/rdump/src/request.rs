@@ -1538,7 +1538,8 @@ pub fn resolved_error_mode(request: &SearchRequest) -> ErrorMode {
     }
 }
 
-/// Fills the budgets an execution profile implies, keeping any value already set.
+/// Fills the budgets an execution profile implies, keeping any value already set (an
+/// execution budget of `0` counts as unset).
 ///
 /// - `interactive`: none.
 /// - `batch`: 60 s execution, 5 s semantic budget per file.
@@ -1550,6 +1551,11 @@ pub(crate) fn apply_profile_budget_defaults(
     profile: ExecutionProfile,
     options: &mut SearchOptions,
 ) {
+    // An execution budget of 0 means "no budget from the caller", like `None`
+    // (see `SearchOptions::execution_budget_ms`), so the profile fills it too.
+    if options.execution_budget_ms == Some(0) && profile != ExecutionProfile::Interactive {
+        options.execution_budget_ms = None;
+    }
     match profile {
         ExecutionProfile::Interactive => {},
         ExecutionProfile::Batch => {
