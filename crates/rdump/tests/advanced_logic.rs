@@ -1,6 +1,12 @@
 //! CLI tests combining hunk-producing semantic predicates with boolean logic against `insane_test_bed`.
 #![cfg(test)]
 
+#[path = "support/isolated.rs"]
+#[allow(
+    dead_code,
+    reason = "each test crate uses a subset of the spawn helpers"
+)]
+mod isolated;
 #[path = "support/linked_deps.rs"]
 mod linked_deps;
 
@@ -19,7 +25,7 @@ fn insane_test_bed() -> PathBuf {
 #[test]
 fn test_distinguishes_function_call_from_definition() {
     let root = insane_test_bed();
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _cmd = cmd
         .arg("search")
         .arg("--root")
@@ -38,7 +44,7 @@ fn test_distinguishes_function_call_from_definition() {
 #[test]
 fn test_and_combination_of_hunk_and_boolean_predicates() {
     let root = insane_test_bed();
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _cmd = cmd
         .arg("search")
         .arg("--root")
@@ -57,7 +63,7 @@ fn test_and_combination_of_hunk_and_boolean_predicates() {
 #[test]
 fn test_or_combination_with_negation() {
     let root = insane_test_bed();
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _cmd = cmd
         .arg("search")
         .arg("--root")
@@ -77,7 +83,7 @@ fn test_or_combination_with_negation() {
 
 #[test]
 fn test_graceful_failure_on_non_existent_root_path() {
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _cmd = cmd
         .arg("search")
         .arg(".")
@@ -93,7 +99,7 @@ fn test_graceful_failure_on_non_existent_root_path() {
 #[test]
 fn test_behavior_on_unknown_predicate() {
     let root = insane_test_bed();
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     // Search for a predicate that doesn't exist.
     let _cmd = cmd
         .arg("search")
@@ -114,7 +120,7 @@ fn test_negation_of_hunk_predicate_produces_boolean_match() {
     // Case 1: Negating a predicate that DOES match the file.
     // The file code.rs contains `struct MyStruct`.
     // `!struct:MyStruct` should evaluate to false for this file.
-    let mut cmd1 = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd1 = isolated::rdump();
     let _cmd = cmd1
         .arg("search")
         .arg("--root")
@@ -126,7 +132,7 @@ fn test_negation_of_hunk_predicate_produces_boolean_match() {
     // Case 2: Negating a predicate that does NOT match the file.
     // The file code.rs does NOT contain `struct NonExistent`.
     // `!struct:NonExistent` should evaluate to true for this file.
-    let mut cmd2 = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd2 = isolated::rdump();
     let _cmd2 = cmd2
         .arg("search")
         .arg("--root")
@@ -145,7 +151,7 @@ fn test_negation_of_hunk_predicate_produces_boolean_match() {
 #[test]
 fn test_empty_contains_predicate_matches_all_files() {
     let root = insane_test_bed();
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _cmd = cmd
         .arg("search")
         .arg("--root")
@@ -165,7 +171,7 @@ fn test_empty_contains_predicate_matches_all_files() {
 #[test]
 fn test_empty_name_predicate_fails_gracefully() {
     let root = insane_test_bed();
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _cmd = cmd.arg("search").arg("--root").arg(root).arg("name:''"); // Empty glob pattern
 
     // An empty glob is invalid, so this should fail with a clear error.

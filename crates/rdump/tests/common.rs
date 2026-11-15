@@ -12,6 +12,13 @@
 // each crate that includes `mod common;` (unused_crate_dependencies is forbidden).
 #[path = "support/linked_deps.rs"]
 mod linked_deps;
+#[allow(
+    dead_code,
+    reason = "each test crate uses a subset of the spawn helpers"
+)]
+mod isolated {
+    include!("support/isolated.rs");
+}
 
 use predicates::prelude::*;
 use std::fs;
@@ -226,7 +233,7 @@ pub(crate) fn setup_custom_project(files: &[(&str, &str)]) -> TempDir {
 
 pub(crate) fn assert_cli_search_case(case: &CliSearchCase<'_>) {
     let dir = setup_fixture(case.fixture);
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _cmd = cmd.current_dir(dir.path()).arg("search").arg(case.query);
 
     let mut assertion = cmd.assert();

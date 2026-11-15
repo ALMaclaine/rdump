@@ -1,5 +1,11 @@
 //! CLI integration tests for React predicates against `insane_test_bed/react_comprehensive.tsx`.
 
+#[path = "support/isolated.rs"]
+#[allow(
+    dead_code,
+    reason = "each test crate uses a subset of the spawn helpers"
+)]
+mod isolated;
 #[path = "support/linked_deps.rs"]
 mod linked_deps;
 
@@ -17,7 +23,7 @@ fn insane_test_bed() -> PathBuf {
 
 fn rdump_search() -> Command {
     let root = insane_test_bed();
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _cmd = cmd
         .arg("search")
         .arg("--root")
@@ -139,7 +145,7 @@ fn test_finds_namespaced_svg_element() {
 fn test_negation_of_react_predicate() {
     let root = insane_test_bed();
     // Find files that are TSX but DO NOT define a 'ClassComponent'
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _assert = cmd
         .arg("search")
         .arg("--root")

@@ -1,6 +1,12 @@
 //! End-to-end tests of the `rdump` binary: help, search output formats, flags, and exit codes.
 #![cfg(test)]
 
+#[path = "support/isolated.rs"]
+#[allow(
+    dead_code,
+    reason = "each test crate uses a subset of the spawn helpers"
+)]
+mod isolated;
 #[path = "support/linked_deps.rs"]
 mod linked_deps;
 
@@ -42,7 +48,7 @@ fn setup_test_dir() -> (tempfile::TempDir, std::path::PathBuf) {
 
 #[test]
 fn test_help_message() {
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _cmd = cmd.arg("--help");
     let _assert = cmd
         .assert()
@@ -59,7 +65,7 @@ fn test_help_message() {
 
 #[test]
 fn test_version_message() {
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _cmd = cmd.arg("--version");
     let _assert = cmd
         .assert()
@@ -69,7 +75,7 @@ fn test_version_message() {
 
 #[test]
 fn test_no_args_fails() {
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _assert = cmd.assert()
         .failure() // Should fail because a subcommand is required
         .stderr(predicate::str::contains("Usage: rdump <COMMAND>"));
@@ -80,7 +86,7 @@ fn test_search_simple_predicate_succeeds() {
     // Setup a temporary directory with our test files
     let (_dir, root) = setup_test_dir();
 
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _cmd = cmd.current_dir(&root); // Run the command *from* our test directory
     let _cmd2 = cmd.arg("search").arg("ext:rs");
 
@@ -97,7 +103,7 @@ fn test_search_simple_predicate_succeeds() {
 fn test_search_no_results() {
     let (_dir, root) = setup_test_dir();
 
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _cmd = cmd.current_dir(&root);
     let _cmd2 = cmd.arg("search").arg("ext:java"); // No java files exist
 
@@ -108,7 +114,7 @@ fn test_search_no_results() {
 fn test_search_invalid_query_fails() {
     let (_dir, root) = setup_test_dir();
 
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _cmd = cmd.current_dir(&root);
     let _cmd2 = cmd.arg("search").arg("ext:"); // Query with a missing value
 
@@ -121,7 +127,7 @@ fn test_search_invalid_query_fails() {
 
 #[test]
 fn test_lang_describe_command() {
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _cmd = cmd.arg("lang").arg("describe").arg("rust");
 
     // Assert that the output contains the key sections for a supported language.
@@ -175,7 +181,7 @@ fn setup_advanced_test_dir() -> (tempfile::TempDir, std::path::PathBuf) {
 }
 
 fn search_stdout(root: &Path, args: &[&str]) -> String {
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let output = cmd
         .current_dir(root)
         .args(args)
@@ -192,7 +198,7 @@ fn test_file_discovery_flags() {
     let (_dir, root) = setup_advanced_test_dir();
 
     // Test --hidden flag
-    let mut cmd_hidden = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd_hidden = isolated::rdump();
     let _cmd = cmd_hidden.current_dir(&root);
     let _cmd2 = cmd_hidden.arg("search").arg("--hidden").arg("path:hidden");
     let _assert = cmd_hidden
@@ -201,7 +207,7 @@ fn test_file_discovery_flags() {
         .stdout(predicate::str::contains(".hidden_config"));
 
     // Test --no-ignore flag
-    let mut cmd_no_ignore = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd_no_ignore = isolated::rdump();
     let _cmd3 = cmd_no_ignore.current_dir(&root);
     let _cmd4 = cmd_no_ignore
         .arg("search")
@@ -213,7 +219,7 @@ fn test_file_discovery_flags() {
         .stdout(predicate::str::contains("latest.log"));
 
     // Test --max-depth flag
-    let mut cmd_depth = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd_depth = isolated::rdump();
     let _cmd5 = cmd_depth.current_dir(&root);
     // This should find `main.rs` but not `src/lib.rs`
     let _cmd6 = cmd_depth
@@ -233,7 +239,7 @@ fn test_output_formatting_flags() {
     let (_dir, root) = setup_advanced_test_dir();
 
     // Test --format paths
-    let mut cmd_paths = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd_paths = isolated::rdump();
     let _cmd = cmd_paths.current_dir(&root);
     let _cmd2 = cmd_paths
         .arg("search")
@@ -245,7 +251,7 @@ fn test_output_formatting_flags() {
     let _assert = cmd_paths.assert().success().stdout(expected_paths);
 
     // Test --format json
-    let mut cmd_json = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd_json = isolated::rdump();
     let _cmd3 = cmd_json.current_dir(&root);
     let _cmd4 = cmd_json
         .arg("search")
@@ -261,7 +267,7 @@ fn test_output_formatting_flags() {
         .stdout(predicate::str::contains(r#""content": "fn main() {}""#));
 
     // Test --format cat with --line-numbers (no color, since it's a pipe)
-    let mut cmd_cat = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd_cat = isolated::rdump();
     let _cmd5 = cmd_cat.current_dir(&root);
     let _cmd6 = cmd_cat
         .arg("search")
@@ -276,7 +282,7 @@ fn test_output_formatting_flags() {
         .stdout(predicate::str::contains("\x1b[").not()); // Check for NO ANSI color codes
 
     // Test --color=always to force highlighting
-    let mut cmd_color = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd_color = isolated::rdump();
     let _cmd7 = cmd_color.current_dir(&root);
     let _cmd8 = cmd_color
         .arg("search")
@@ -288,7 +294,7 @@ fn test_output_formatting_flags() {
         .stdout(predicate::str::contains("\x1b[")); // Check FOR ANSI color codes
 
     // Test --find shorthand flag
-    let mut cmd_find = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd_find = isolated::rdump();
     let _cmd9 = cmd_find.current_dir(&root);
     let _cmd10 = cmd_find.arg("search").arg("--find").arg("path:main.rs");
     // We can't know the exact permissions/date, but we can check for the structure
@@ -299,7 +305,7 @@ fn test_output_formatting_flags() {
         .stdout(predicate::str::contains("12")); // The size (fn main() {} is 12 bytes)
 
     // Test --format summary
-    let mut cmd_summary = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd_summary = isolated::rdump();
     let _cmd11 = cmd_summary.current_dir(&root);
     let _cmd12 = cmd_summary
         .arg("search")
@@ -313,7 +319,7 @@ fn test_output_formatting_flags() {
         .stdout(predicate::str::contains("whole_file_match=true"));
 
     // Test --format matches
-    let mut cmd_matches = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd_matches = isolated::rdump();
     let _cmd13 = cmd_matches.current_dir(&root);
     let _cmd14 = cmd_matches
         .arg("search")
@@ -327,7 +333,7 @@ fn test_output_formatting_flags() {
         .stdout(predicate::str::contains("main"));
 
     // Test --format snippets
-    let mut cmd_snippets = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd_snippets = isolated::rdump();
     let _cmd15 = cmd_snippets.current_dir(&root);
     let _cmd16 = cmd_snippets
         .arg("search")
@@ -346,7 +352,7 @@ fn test_output_formatting_flags() {
 fn test_find_json_exposes_path_metadata() {
     let (_dir, root) = setup_advanced_test_dir();
 
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let output = cmd
         .current_dir(&root)
         .args(["search", "--find", "--format", "json", "ext:rs"])
@@ -409,7 +415,7 @@ fn test_preset_lifecycle() {
 
     // 1. List when no presets exist.
     // CRITICAL FIX: Run this command from the clean project_dir.
-    let mut cmd_list1 = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd_list1 = isolated::rdump();
     let _cmd = cmd_list1.env("RDUMP_TEST_CONFIG_DIR", &fake_home);
     let _cmd2 = cmd_list1.current_dir(&project_dir); // <--- THIS IS THE FIX
     let _cmd3 = cmd_list1.arg("preset").arg("list");
@@ -419,7 +425,7 @@ fn test_preset_lifecycle() {
         .stdout(predicate::str::contains("No presets found."));
 
     // 2. Add a preset. This command is not affected by current_dir, but it's good practice.
-    let mut cmd_add = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd_add = isolated::rdump();
     let _cmd4 = cmd_add.env("RDUMP_TEST_CONFIG_DIR", &fake_home);
     let _cmd5 = cmd_add.current_dir(&project_dir); // Add for consistency
     let _cmd6 = cmd_add
@@ -435,7 +441,7 @@ fn test_preset_lifecycle() {
     assert!(content.contains(r#"rust-files = "ext:rs""#));
 
     // 3. List again to see the new preset.
-    let mut cmd_list2 = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd_list2 = isolated::rdump();
     let _cmd7 = cmd_list2.env("RDUMP_TEST_CONFIG_DIR", &fake_home);
     let _cmd8 = cmd_list2.current_dir(&project_dir); // Add for consistency
     let _cmd9 = cmd_list2.arg("preset").arg("list");
@@ -445,7 +451,7 @@ fn test_preset_lifecycle() {
         .stdout(predicate::str::contains("rust-files : (ext:rs)"));
 
     // 4. Remove the preset.
-    let mut cmd_remove = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd_remove = isolated::rdump();
     let _cmd10 = cmd_remove.env("RDUMP_TEST_CONFIG_DIR", &fake_home);
     let _cmd11 = cmd_remove.current_dir(&project_dir); // Add for consistency
     let _cmd12 = cmd_remove.arg("preset").arg("remove").arg("rust-files");
@@ -471,7 +477,7 @@ config = "ext:toml"
     fs::write(config_dir.join("config.toml"), preset_content).unwrap();
 
     // 2. Test search with one preset
-    let mut cmd_search1 = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd_search1 = isolated::rdump();
     let _cmd = cmd_search1.env("RDUMP_TEST_CONFIG_DIR", &fake_home);
     let _cmd2 = cmd_search1.current_dir(&project_dir);
     let _cmd3 = cmd_search1.arg("search").arg("-p").arg("rust");
@@ -483,7 +489,7 @@ config = "ext:toml"
 
     // 3. Test search with a preset AND a query
     // Should evaluate to `(ext:rs) & contains:main`
-    let mut cmd_search2 = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd_search2 = isolated::rdump();
     let _cmd4 = cmd_search2.env("RDUMP_TEST_CONFIG_DIR", &fake_home);
     let _cmd5 = cmd_search2.current_dir(&project_dir);
     let _cmd6 = cmd_search2
@@ -498,7 +504,7 @@ config = "ext:toml"
 
     // 4. Test search with multiple presets
     // Should evaluate to `(ext:toml) & (ext:rs)` -> no results
-    let mut cmd_search3 = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd_search3 = isolated::rdump();
     let _cmd7 = cmd_search3.env("RDUMP_TEST_CONFIG_DIR", &fake_home);
     let _cmd8 = cmd_search3.current_dir(&project_dir);
     let _cmd9 = cmd_search3
@@ -530,7 +536,7 @@ app = "ext:toml""#;
     fs::write(project_dir.join(".rdump.toml"), local_preset).unwrap();
 
     // 3. Run the search from the project directory
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _cmd = cmd.env("RDUMP_TEST_CONFIG_DIR", &fake_home);
     let _cmd2 = cmd.current_dir(&project_dir); // CRITICAL: Run from where the local config is
     let _cmd3 = cmd.arg("search").arg("-p").arg("app");
@@ -548,7 +554,7 @@ fn test_preset_error_handling() {
     let (_dir, fake_home, _project_dir) = setup_preset_test_env();
 
     // Test removing a preset that doesn't exist
-    let mut cmd_remove = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd_remove = isolated::rdump();
     let _cmd = cmd_remove.env("RDUMP_TEST_CONFIG_DIR", &fake_home);
     // Note: We have to create an empty config file first for the remove error to trigger
     let config_dir = fake_home.join("rdump");
@@ -568,7 +574,7 @@ fn test_preset_error_handling() {
 fn test_search_with_or_operator() {
     let (_dir, root) = setup_test_dir();
 
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _cmd = cmd.current_dir(&root);
     let _cmd2 = cmd.arg("search").arg("ext:rs | contains:text");
 
@@ -584,7 +590,7 @@ fn test_output_to_file_disables_color() {
     let (_dir, root) = setup_test_dir();
     let output_path = root.join("output.txt");
 
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _cmd = cmd.current_dir(&root);
     let _cmd2 = cmd
         .arg("search")
@@ -611,7 +617,7 @@ fn test_output_to_file_forced_color() {
     let (_dir, root) = setup_test_dir();
     let output_path = root.join("output_forced.txt");
 
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _cmd = cmd.current_dir(&root);
     let _cmd2 = cmd
         .arg("search")
@@ -633,7 +639,7 @@ fn test_output_to_file_forced_color() {
 fn test_search_unknown_predicate_fails() {
     let (_dir, root) = setup_test_dir();
 
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _cmd = cmd.current_dir(&root);
     let _cmd2 = cmd.arg("search").arg("unknown:predicate");
 
@@ -647,7 +653,7 @@ fn test_search_unknown_predicate_fails() {
 fn test_search_implicit_and_with_negation_fails() {
     let (_dir, root) = setup_test_dir();
 
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _cmd = cmd.current_dir(&root);
     // This query is invalid because it's missing an `&` or `|` operator.
     let _cmd2 = cmd.arg("search").arg("in:. !name:*.txt");
@@ -661,7 +667,7 @@ fn test_search_implicit_and_with_negation_fails() {
 
 #[test]
 fn test_lang_list_command() {
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _cmd = cmd.arg("lang").arg("list");
 
     let _assert = cmd
@@ -677,7 +683,7 @@ fn test_lang_list_command() {
 fn test_search_no_headers_flag() {
     let (_dir, root) = setup_test_dir();
 
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _cmd = cmd.current_dir(&root);
     let _cmd2 = cmd.arg("search").arg("ext:rs").arg("--no-headers");
 
@@ -697,7 +703,7 @@ fn test_search_no_headers_flag() {
 fn test_search_color_never_flag() {
     let (_dir, root) = setup_test_dir();
 
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _cmd = cmd.current_dir(&root);
     let _cmd2 = cmd.arg("search").arg("ext:rs").arg("--color").arg("never");
 
@@ -767,7 +773,7 @@ fn test_color_policy_across_cat_and_snippets_formats() {
 fn test_search_empty_query_fails() {
     let (_dir, root) = setup_test_dir();
 
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _cmd = cmd.current_dir(&root);
     let _cmd2 = cmd.arg("search").arg("   "); // Whitespace-only query
 
@@ -781,7 +787,7 @@ fn test_search_empty_query_fails() {
 fn test_search_with_find_flag() {
     let (_dir, root) = setup_test_dir();
 
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _cmd = cmd.current_dir(&root);
     let _cmd2 = cmd.arg("search").arg("ext:rs").arg("--find");
 

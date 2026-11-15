@@ -2,6 +2,12 @@
 //! format and the library `formatter::print_output` hunks renderer.
 #![cfg(test)]
 
+#[path = "support/isolated.rs"]
+#[allow(
+    dead_code,
+    reason = "each test crate uses a subset of the spawn helpers"
+)]
+mod isolated;
 #[path = "support/linked_deps.rs"]
 mod linked_deps;
 
@@ -17,7 +23,7 @@ fn diagnostics_format_reports_per_file_match_and_content_state() {
     fs::write(dir.path().join("a.rs"), "fn main() {}\n").expect("write a.rs");
     fs::write(dir.path().join("b.rs"), "fn main() {}\n").expect("write b.rs");
 
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _assert = cmd
         .current_dir(dir.path())
         .args(["search", "--format", "diagnostics", "contains:main"])

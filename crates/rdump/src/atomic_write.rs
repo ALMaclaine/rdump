@@ -327,6 +327,37 @@ mod tests {
         );
     }
 
+    /// Only a name collision is retried: any other failure to create the partial file is
+    /// reported at once with its cause (fifth-pass audit: the retry guard had no test).
+    #[test]
+    fn other_create_failures_are_reported_without_retrying() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("out.txt");
+        let mut attempts = 0usize;
+        let missing_dir = dir.path().join("no-such-dir").join("cand.partial");
+        let err = publish_with(
+            &dest,
+            false,
+            |_| Ok(()),
+            || {
+                attempts += 1;
+                missing_dir.clone()
+            },
+        )
+        .expect_err("the partial's directory does not exist");
+        assert_eq!(attempts, 1, "a non-collision error must not be retried");
+        assert!(
+            err.to_string().contains("failed to create partial output"),
+            "{err:#}"
+        );
+        assert!(
+            err.chain().any(|cause| cause
+                .downcast_ref::<io::Error>()
+                .is_some_and(|io| io.kind() == io::ErrorKind::NotFound)),
+            "{err:#}"
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn republishing_keeps_the_destination_mode() {

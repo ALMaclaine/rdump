@@ -4,6 +4,12 @@
 //! files are not read (INPUT-5), and names from the searched tree cannot drive the
 //! terminal (INPUT-2).
 
+#[path = "support/isolated.rs"]
+#[allow(
+    dead_code,
+    reason = "each test crate uses a subset of the spawn helpers"
+)]
+mod isolated;
 // Dependencies of this package used only by its other targets
 // (`unused_crate_dependencies` is forbidden workspace-wide).
 use anyhow as _;
@@ -66,9 +72,6 @@ mod contract {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    /// Path of the `rdump` binary built for this test run.
-    const RDUMP: &str = env!("CARGO_BIN_EXE_rdump");
-
     /// Runs `rdump` in `dir` with a private config directory, failing the test (instead of
     /// hanging) if it has not exited within `limit`.
     #[expect(
@@ -77,7 +80,7 @@ mod contract {
         reason = "test fixture helper; a spawn failure or a hang should abort the test"
     )]
     fn rdump_within(dir: &Path, args: &[&str], limit: Duration) -> Output {
-        let child = Command::new(RDUMP)
+        let child = crate::isolated::rdump_std()
             .args(args)
             .current_dir(dir)
             .env("RDUMP_TEST_CONFIG_DIR", dir.join(".test-config"))

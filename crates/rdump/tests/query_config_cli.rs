@@ -1,5 +1,11 @@
 //! CLI integration tests for `query` and `config` subcommands (explain, reference, doctor).
 
+#[path = "support/isolated.rs"]
+#[allow(
+    dead_code,
+    reason = "each test crate uses a subset of the spawn helpers"
+)]
+mod isolated;
 #[path = "support/linked_deps.rs"]
 mod linked_deps;
 
@@ -10,7 +16,7 @@ use tempfile::tempdir;
 
 #[test]
 fn query_explain_outputs_effective_query() {
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _assert = cmd
         .args(["query", "explain", "ext:rs & func:main"])
         .assert()
@@ -30,7 +36,7 @@ fn config_path_and_show_work() {
     )
     .expect("write fixture file");
 
-    let mut path_cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut path_cmd = isolated::rdump();
     // The global file is per-user, never `<cwd>/.rdump/config.toml`.
     let _cmd = path_cmd.current_dir(dir.path()).args(["config", "path"]);
     let _assert = path_cmd
@@ -39,7 +45,7 @@ fn config_path_and_show_work() {
         .stdout(predicate::str::contains("rdump/config.toml"))
         .stdout(predicate::str::contains(".rdump/config.toml").not());
 
-    let mut show_cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut show_cmd = isolated::rdump();
     let _cmd_2 = show_cmd.current_dir(dir.path()).args(["config", "show"]);
     let _assert_2 = show_cmd
         .assert()
@@ -50,7 +56,7 @@ fn config_path_and_show_work() {
 
 #[test]
 fn query_reference_json_lists_aliases_and_deprecations() {
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let output = cmd
         .args(["query", "reference", "--json"])
         .output()
@@ -96,7 +102,7 @@ fn query_why_no_results_reports_engine_hints() {
     let dir = tempdir().expect("create temp dir");
     fs::write(dir.path().join("main.rs"), "fn main() {}\n").expect("write fixture file");
 
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _assert = cmd
         .current_dir(dir.path())
         .args(["query", "why-no-results", "ext:py & func:main"])
@@ -109,7 +115,7 @@ fn query_why_no_results_reports_engine_hints() {
 
 #[test]
 fn query_why_no_results_reports_invalid_query_instead_of_bailing() {
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _assert = cmd
         .args(["query", "why-no-results", "ext:rs func:main"])
         .assert()
@@ -123,7 +129,7 @@ fn query_why_no_results_reports_unsupported_language_hint() {
     let dir = tempdir().expect("create temp dir");
     fs::write(dir.path().join("hello.txt"), "hello world\n").expect("write fixture file");
 
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _assert = cmd
         .current_dir(dir.path())
         .args(["query", "why-no-results", "func:main"])
@@ -140,7 +146,7 @@ fn query_why_file_outputs_diagnostics_json() {
     fs::create_dir_all(dir.path().join("src")).expect("create fixture directory");
     fs::write(dir.path().join("src/main.rs"), "fn main() {}\n").expect("write fixture file");
 
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let output = cmd
         .current_dir(dir.path())
         .args(["query", "why-file", "ext:rs & func:main", "src/main.rs"])
@@ -175,7 +181,7 @@ fn query_dialect_reports_detected_sql_profile() {
     )
     .expect("write fixture file");
 
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _assert = cmd
         .args([
             "query",
@@ -190,7 +196,7 @@ fn query_dialect_reports_detected_sql_profile() {
 #[test]
 fn config_doctor_reports_runtime_defaults() {
     let dir = tempdir().expect("create temp dir");
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _assert = cmd
         .current_dir(dir.path())
         .args(["config", "doctor"])
@@ -203,7 +209,7 @@ fn config_doctor_reports_runtime_defaults() {
 
 #[test]
 fn lang_matrix_json_reports_support_tiers() {
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let output = cmd
         .args(["lang", "matrix", "--json"])
         .output()

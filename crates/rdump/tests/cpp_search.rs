@@ -1,6 +1,12 @@
 //! CLI semantic-predicate tests for C++ sources.
 #![cfg(test)]
 
+#[path = "support/isolated.rs"]
+#[allow(
+    dead_code,
+    reason = "each test crate uses a subset of the spawn helpers"
+)]
+mod isolated;
 use predicates::prelude::*;
 mod common;
 use common::{setup_custom_project, setup_fixture};
@@ -12,7 +18,7 @@ use common::{setup_custom_project, setup_fixture};
 #[test]
 fn test_def_predicate_cpp() {
     let dir = setup_fixture("cpp_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("def:Point")
@@ -24,7 +30,7 @@ fn test_def_predicate_cpp() {
 #[test]
 fn test_func_predicate_cpp() {
     let dir = setup_fixture("cpp_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:add")
@@ -36,7 +42,7 @@ fn test_func_predicate_cpp() {
 #[test]
 fn test_import_predicate_cpp() {
     let dir = setup_fixture("cpp_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("import:util.hpp")
@@ -48,7 +54,7 @@ fn test_import_predicate_cpp() {
 #[test]
 fn test_call_predicate_cpp() {
     let dir = setup_fixture("cpp_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("call:greet")
@@ -60,7 +66,7 @@ fn test_call_predicate_cpp() {
 #[test]
 fn test_str_predicate_cpp() {
     let dir = setup_fixture("cpp_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("str:Hello")
@@ -76,7 +82,7 @@ fn test_str_predicate_cpp() {
 #[test]
 fn test_cpp_struct_point() {
     let dir = setup_fixture("cpp_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("struct:Point")
@@ -88,7 +94,7 @@ fn test_cpp_struct_point() {
 #[test]
 fn test_cpp_class_greeter() {
     let dir = setup_fixture("cpp_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("class:Greeter")
@@ -104,7 +110,7 @@ fn test_cpp_class_greeter() {
 #[test]
 fn test_cpp_func_main() {
     let dir = setup_fixture("cpp_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:main")
@@ -116,7 +122,7 @@ fn test_cpp_func_main() {
 #[test]
 fn test_cpp_func_add_namespace() {
     let dir = setup_fixture("cpp_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:add")
@@ -132,7 +138,7 @@ fn test_cpp_func_add_namespace() {
 #[test]
 fn test_cpp_import_iostream() {
     let dir = setup_fixture("cpp_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("import:iostream")
@@ -148,7 +154,7 @@ fn test_cpp_import_iostream() {
 #[test]
 fn test_cpp_call_add() {
     let dir = setup_fixture("cpp_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("call:add")
@@ -164,7 +170,7 @@ fn test_cpp_call_add() {
 #[test]
 fn test_cpp_class_and_str() {
     let dir = setup_fixture("cpp_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("class:Greeter & str:Hello")
@@ -176,7 +182,7 @@ fn test_cpp_class_and_str() {
 #[test]
 fn test_cpp_struct_and_func() {
     let dir = setup_fixture("cpp_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("struct:Point & func:add")
@@ -188,7 +194,7 @@ fn test_cpp_struct_and_func() {
 #[test]
 fn test_cpp_import_and_call() {
     let dir = setup_fixture("cpp_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("import:iostream & call:greet")
@@ -200,7 +206,7 @@ fn test_cpp_import_and_call() {
 #[test]
 fn test_cpp_multiple_or() {
     let dir = setup_fixture("cpp_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:main | func:add | func:greet")
@@ -216,7 +222,7 @@ fn test_cpp_multiple_or() {
 #[test]
 fn test_cpp_format_paths() {
     let dir = setup_fixture("cpp_project");
-    let output = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let output = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=paths")
@@ -230,7 +236,7 @@ fn test_cpp_format_paths() {
 #[test]
 fn test_cpp_format_markdown() {
     let dir = setup_fixture("cpp_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=markdown")
@@ -261,7 +267,7 @@ private:
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("class:Container")
@@ -293,7 +299,7 @@ private:
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("class:Circle | class:Shape")
@@ -321,7 +327,7 @@ namespace utils {
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:square | func:add")
@@ -349,7 +355,7 @@ std::unique_ptr<Resource> create() {
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("import:memory & class:Resource")
@@ -374,7 +380,7 @@ void process(std::vector<int>& v) {
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:process & import:algorithm")
@@ -402,7 +408,7 @@ struct Vector2D {
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("struct:Vector2D")
@@ -424,7 +430,7 @@ constexpr int result = factorial(5);
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:factorial")
@@ -451,7 +457,7 @@ enum class Status : int {
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("enum:Color | enum:Status")
@@ -479,7 +485,7 @@ private:
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("class:FileHandler & import:fstream")
@@ -495,7 +501,7 @@ private:
 #[test]
 fn test_cpp_class_not_comment() {
     let dir = setup_fixture("cpp_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("class:Greeter & !comment:TODO")
@@ -511,7 +517,7 @@ fn test_cpp_class_not_comment() {
 #[test]
 fn test_cpp_case_sensitive() {
     let dir = setup_fixture("cpp_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("class:greeter")
@@ -523,7 +529,7 @@ fn test_cpp_case_sensitive() {
 #[test]
 fn test_cpp_not_found() {
     let dir = setup_fixture("cpp_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("class:NonExistent & ext:cpp")
@@ -535,7 +541,7 @@ fn test_cpp_not_found() {
 #[test]
 fn test_cpp_ext_filter() {
     let dir = setup_fixture("cpp_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:. & ext:cpp")

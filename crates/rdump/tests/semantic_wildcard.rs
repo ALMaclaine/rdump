@@ -1,5 +1,11 @@
 //! Integration tests for semantic predicates with wildcard values.
 
+#[path = "support/isolated.rs"]
+#[allow(
+    dead_code,
+    reason = "each test crate uses a subset of the spawn helpers"
+)]
+mod isolated;
 #[path = "support/linked_deps.rs"]
 mod linked_deps;
 
@@ -16,7 +22,7 @@ fn insane_test_bed() -> PathBuf {
 #[test]
 fn test_semantic_wildcard_matches_any_struct() {
     let root = insane_test_bed();
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _cmd = cmd
         .arg("search")
         .arg("--root")
@@ -38,7 +44,7 @@ fn test_semantic_wildcard_matches_any_struct() {
 #[test]
 fn test_semantic_wildcard_matches_any_function() {
     let root = insane_test_bed();
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _cmd = cmd
         .arg("search")
         .arg("--root")

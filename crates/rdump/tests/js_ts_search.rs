@@ -1,5 +1,11 @@
 //! CLI integration tests for JavaScript and TypeScript code-aware predicates.
 
+#[path = "support/isolated.rs"]
+#[allow(
+    dead_code,
+    reason = "each test crate uses a subset of the spawn helpers"
+)]
+mod isolated;
 use predicates::prelude::*;
 mod common;
 use common::{
@@ -50,7 +56,7 @@ module.exports = Person;
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("class:Person & func:greet")
@@ -78,7 +84,7 @@ module.exports = { add, multiply, greet, compose };
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("str:Hello & ext:js")
@@ -111,7 +117,7 @@ module.exports = { fetchData, processData };
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:fetchData & func:processData")
@@ -147,7 +153,7 @@ export { User, CreateUserInput, createUser };
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("interface:User & func:createUser")
@@ -185,7 +191,7 @@ export default Stack;
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("class:Stack & func:push")
@@ -220,7 +226,7 @@ export { Direction, Status, move };
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("enum:Direction | enum:Status")
@@ -257,7 +263,7 @@ export { ID, Point, Callback, Result, processResult };
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("type:Point & func:processResult")
@@ -291,7 +297,7 @@ module.exports = { CONFIG, get, post };
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:get & func:post")
@@ -330,7 +336,7 @@ export { log, Calculator };
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("class:Calculator & func:add")
@@ -346,7 +352,7 @@ export { log, Calculator };
 #[test]
 fn test_js_format_paths() {
     let dir = setup_test_project();
-    let output = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let output = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=paths")
@@ -360,7 +366,7 @@ fn test_js_format_paths() {
 #[test]
 fn test_ts_format_markdown() {
     let dir = setup_test_project();
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=markdown")
@@ -377,7 +383,7 @@ fn test_ts_format_markdown() {
 #[test]
 fn test_js_ts_complex_query() {
     let dir = setup_test_project();
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("(class:OldLogger | interface:ILog) & ext:js")
@@ -389,7 +395,7 @@ fn test_js_ts_complex_query() {
 #[test]
 fn test_js_ts_negation() {
     let dir = setup_test_project();
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:createLog & !class:OldLogger")
@@ -405,7 +411,7 @@ fn test_js_ts_negation() {
 #[test]
 fn test_js_ext_filter() {
     let dir = setup_test_project();
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("class:. & ext:js")
@@ -417,7 +423,7 @@ fn test_js_ext_filter() {
 #[test]
 fn test_ts_ext_filter() {
     let dir = setup_test_project();
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("interface:. & ext:ts")

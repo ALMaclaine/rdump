@@ -1,6 +1,12 @@
 //! Additional CLI tests for grouped/negated queries and output options.
 #![cfg(test)]
 
+#[path = "support/isolated.rs"]
+#[allow(
+    dead_code,
+    reason = "each test crate uses a subset of the spawn helpers"
+)]
+mod isolated;
 #[path = "support/linked_deps.rs"]
 mod linked_deps;
 
@@ -41,7 +47,7 @@ fn setup_query_test_dir() -> (tempfile::TempDir, std::path::PathBuf) {
 fn test_complex_query_with_grouping() {
     let (_dir, root) = setup_query_test_dir();
 
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _cmd = cmd.current_dir(&root);
     // Query: (contains:"main" or contains:"utility") and ext:rs
     let _cmd2 = cmd
@@ -60,7 +66,7 @@ fn test_complex_query_with_grouping() {
 fn test_name_predicate_case_insensitivity() {
     let (_dir, root) = setup_query_test_dir();
 
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _cmd = cmd.current_dir(&root);
     // Query: name should match "readme.md" case-insensitively by default
     let _cmd2 = cmd.arg("search").arg("name:readme.md");
@@ -75,7 +81,7 @@ fn test_name_predicate_case_insensitivity() {
 fn test_matches_predicate_with_regex() {
     let (_dir, root) = setup_query_test_dir();
 
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _cmd = cmd.current_dir(&root);
     // Query: matches a regex pattern for "hello" or "world"
     let _cmd2 = cmd.arg("search").arg("matches:\"(hello|world)\"");
@@ -93,7 +99,7 @@ fn test_size_predicate() {
     let (_dir, root) = setup_query_test_dir();
 
     // Test for files greater than 40 bytes
-    let mut cmd_gt = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd_gt = isolated::rdump();
     let _cmd = cmd_gt.current_dir(&root);
     let _cmd2 = cmd_gt.arg("search").arg("size:>40b").arg("--format=paths");
 
@@ -107,7 +113,7 @@ fn test_size_predicate() {
     );
 
     // Test for files less than 40 bytes
-    let mut cmd_lt = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd_lt = isolated::rdump();
     let _cmd3 = cmd_lt.current_dir(&root);
     let _cmd4 = cmd_lt.arg("search").arg("size:<40b").arg("--format=paths");
 
@@ -125,7 +131,7 @@ fn test_size_predicate() {
 fn test_complex_predicate_combination() {
     let (_dir, root) = setup_query_test_dir();
 
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let _cmd = cmd.current_dir(&root);
     // Query: (name:main.rs or name:utils.rs) and contains:hello
     let _cmd2 = cmd

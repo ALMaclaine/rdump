@@ -1,6 +1,12 @@
 //! CLI semantic-predicate tests for Bash sources.
 #![cfg(test)]
 
+#[path = "support/isolated.rs"]
+#[allow(
+    dead_code,
+    reason = "each test crate uses a subset of the spawn helpers"
+)]
+mod isolated;
 use predicates::prelude::*;
 mod common;
 use common::{setup_custom_project, setup_fixture};
@@ -12,7 +18,7 @@ use common::{setup_custom_project, setup_fixture};
 #[test]
 fn test_def_predicate_bash() {
     let dir = setup_fixture("bash_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("def:greet")
@@ -24,7 +30,7 @@ fn test_def_predicate_bash() {
 #[test]
 fn test_func_predicate_bash() {
     let dir = setup_fixture("bash_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:add")
@@ -36,7 +42,7 @@ fn test_func_predicate_bash() {
 #[test]
 fn test_import_predicate_bash() {
     let dir = setup_fixture("bash_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("import:source")
@@ -48,7 +54,7 @@ fn test_import_predicate_bash() {
 #[test]
 fn test_call_predicate_bash() {
     let dir = setup_fixture("bash_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("call:greet")
@@ -60,7 +66,7 @@ fn test_call_predicate_bash() {
 #[test]
 fn test_str_predicate_bash() {
     let dir = setup_fixture("bash_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("str:Hello")
@@ -76,7 +82,7 @@ fn test_str_predicate_bash() {
 #[test]
 fn test_bash_func_and_call() {
     let dir = setup_fixture("bash_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:greet & call:greet")
@@ -88,7 +94,7 @@ fn test_bash_func_and_call() {
 #[test]
 fn test_bash_or_operations() {
     let dir = setup_fixture("bash_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:add | func:greet")
@@ -122,7 +128,7 @@ function log_message() {
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:init_config & func:log_message")
@@ -151,7 +157,7 @@ function add_color() {
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:print_colors | func:add_color")
@@ -186,7 +192,7 @@ function is_root() {
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:check_file & func:is_root")
@@ -220,7 +226,7 @@ function handle_option() {
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:handle_option")
@@ -249,7 +255,7 @@ function main() {
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:cleanup & func:main")
@@ -282,7 +288,7 @@ EOF
 "#,
     )]);
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:print_help | func:write_config")
@@ -298,7 +304,7 @@ EOF
 #[test]
 fn test_bash_format_paths() {
     let dir = setup_fixture("bash_project");
-    let output = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let output = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=paths")
@@ -312,7 +318,7 @@ fn test_bash_format_paths() {
 #[test]
 fn test_bash_format_markdown() {
     let dir = setup_fixture("bash_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=markdown")
@@ -329,7 +335,7 @@ fn test_bash_format_markdown() {
 #[test]
 fn test_bash_not_found() {
     let dir = setup_fixture("bash_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:nonexistent & ext:sh")
@@ -341,7 +347,7 @@ fn test_bash_not_found() {
 #[test]
 fn test_bash_ext_filter() {
     let dir = setup_fixture("bash_project");
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:. & ext:sh")

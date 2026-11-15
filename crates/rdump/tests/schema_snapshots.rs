@@ -1,5 +1,11 @@
 //! Snapshot tests for the JSON output schemas of the rdump CLI.
 
+#[path = "support/isolated.rs"]
+#[allow(
+    dead_code,
+    reason = "each test crate uses a subset of the spawn helpers"
+)]
+mod isolated;
 #[path = "support/linked_deps.rs"]
 mod linked_deps;
 
@@ -127,7 +133,7 @@ fn normalize_permissions(value: &mut JsonValue) {
 
 #[test]
 fn cli_full_json_snapshot_matches() {
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let fixture_root = fixture_root();
     let output = cmd
         .args([
@@ -161,7 +167,7 @@ fn cli_full_json_snapshot_matches() {
 
 #[test]
 fn cli_find_json_snapshot_matches() {
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     let fixture_root = fixture_root();
     let output = cmd
         .args([
