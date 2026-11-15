@@ -98,10 +98,11 @@ because `unused_crate_dependencies` is forbidden and each test file is its own c
 | `stable` | informational, PRs | current stable compiler on the locked graph: clippy `-D warnings` + tests (separates compiler changes from dependency changes) |
 | `fresh-deps` | informational, weekly | `cargo update` on stable with `CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=allow` (CI-4) |
 | `perf-review` | tags/manual | ignored perf harnesses, `--release`, `--test-threads=1`, result counts asserted; one warm-up then the median of 5 samples against budgets ~5x the local release median (metadata 14, semantic 20, mixed 21, path 11, large summary 140, large path 240 ms), including both large-repo cases; failures print the exact reproduction command |
-| `fuzz-smoke` | weekly + manual, **fails the run** | builds every harness, lockfile drift check, runs `rql_parse` and `preset_expansion` (`-max_len=65536 -rss_limit_mb=2048`) on nightly-2026-10-19, crash artifacts kept 7 days. Checked-in seeds are also replayed on every push by `tests/fuzz_seed_replay.rs` |
+| `fuzz-smoke` | weekly + manual, **fails the run** | `cargo fetch --locked` and the lockfile drift check before an offline build of every harness, then runs `rql_parse` and `preset_expansion` (`-max_len=65536 -rss_limit_mb=2048`) on nightly-2026-10-19, crash artifacts kept 7 days. Checked-in seeds of both corpora (including the preset amplification regression) are also replayed on every push by `tests/fuzz_seed_replay.rs`; the preset harness passes no global config, so it is deterministic |
+| `minimal-versions` | informational, weekly | `-Z direct-minimal-versions` on the pinned nightly (rdump and rdump-contracts resolve; rdump-mcp is blocked by turbomcp's own internal version mismatch) |
 | `advisories` | weekly | RustSec scan (`cargo deny ... advisories`) of the shipped and dev graphs against the locked `main` |
 
-The required `test` lane runs clippy and rustdoc with `-D warnings`, and `cargo xtask toolchain-pins` checks that every `1.98.1` pin (workflow env and inputs, `rust-version`) agrees with `rust-toolchain.toml` and the nightly with `tooling/tools.json`.
+The required `test` lane runs clippy and rustdoc with `-D warnings`, `cargo xtask proc-macros` (registry proc macros allow-listed at exact versions in `supply-chain/proc-macros.toml`), `cargo xtask cargo-aliases` (no `.cargo` alias may shadow deny, vet, fuzz, …), cargo-deny over the workspace, dev and fuzz graphs, and `cargo xtask toolchain-pins` checks that every `1.98.1` pin (workflow env and inputs, `rust-version`) agrees with `rust-toolchain.toml` and the nightly with `tooling/tools.json`.
 
 `release.yml` was removed: it duplicated tag-triggered release publication with deprecated
 `actions-rs`. The old `rdump-<os>-amd64` raw-binary asset names are no longer produced.
@@ -308,6 +309,64 @@ Decisions recorded in this pass:
 - **Semantic budget exhaustion** reports `partial_success` with `truncated: false`: the search
   visited every file, but some files' semantic results are incomplete.
 
+## Fifth pass: independent audit by adversary (2026-11-15)
+
+Five reviewers each took one adversary or consumer role (hostile repository; hostile MCP client;
+downstream Rust user; supply-chain attacker plus a full 0.2.0 release dry run; a skeptic checking
+every recorded claim and mutating each fourth-pass fix). A sixth fork built the rule-by-rule
+coverage matrix in [`docs/rust-oe-coverage.md`](rust-oe-coverage.md), which found five more
+defects. Every fix has a regression test, and each fork reverted its fixes to confirm the tests
+fail; this pass caught two tests that could not (below).
+
+Records from the fourth pass that were false: the exit-3 regression test could not fail (a 1 ms
+budget exited 3 through the older discovery path); "a FIFO no longer hangs a search" held only
+for `.rdump.toml`; MCP shutdown and cancellation were bounded only below 64 requests in flight;
+"older clients read newer servers" covered 4 enums and `Limits` broke it in responses.
+
+| Finding | Rule | Fix |
+| --- | --- | --- |
+| FIFO `.rdumpignore`, nested `.gitignore`/`.ignore` hung CLI and MCP; nested ignore files unbounded (12 MB → 54 s, 5.4 GB) | INPUT-1/7 | rdump loads every ignore file itself through a non-blocking regular-file open with identity re-check; 1 MiB / file, 2 MiB and 10,000 rules / walk; skipped files diagnosed |
+| Config "re-checked after open" could not prevent a blocking open | INPUT-5 | same safe open path; owner and no-symlink re-checked after open; owner check behind a tested seam |
+| Unreadable directories and default-depth skips reported `full_success`, exit 0 | CLI-2, INPUT-7 | `partial_success` with an error entry; stderr warning; counts from the pruned walk |
+| Semantic-budget exhaustion hid matches behind a "note", exit 0 | CLI-2 | warning and exit 3 |
+| Exit-3 test could not fail | TEST-5 | mid-results cut over 3,000 files with `contains:` |
+| Bidi overrides and U+2028/2029 in names spoofed output | INPUT-2 | escaped with the other controls |
+| `-o` to a FIFO blocked | CLI-4 | non-regular destinations other than character devices refused (exit 2) |
+| 47 test files read the developer's real config; preset fuzz harness read host config | TEST, FUZZ-2 | `tests/support/isolated.rs` for every spawn plus a guard test; explicit-config API for the harness |
+| OpenSSH/RSA/EC/PGP private keys printed (only PKCS#8 withheld) | INPUT, B3 | private-key headers detected |
+| Invalid numeric `RDUMP_*` values silently meant the default (`5s` = no budget) | standards §9 | parse errors name the variable (CLI exit 2; MCP fails startup); `0` rejected where it has no meaning |
+| MCP: at 64 in flight the server stopped reading stdin, so EOF and cancels were never seen (alive past 40 s; cancels ignored up to 600 s) | ACTOR, ASYNC | stdin always read; 64 running + bounded wait queue (256 / 32 MiB) then `server_overloaded`; `ping` without a slot |
+| MCP: id-less `tools/call` ran uncancellable work and evicted sessions | ACTOR, INPUT-1 | request methods without an id are never executed |
+| MCP: one reply line reached 25 MB (JSON escaping) | INPUT-1 | lines capped at the 10 MiB message limit; oversized replies become errors |
+| MCP: numeric progress token echoed as a string; progress went backwards; JSON-RPC conformance gaps; cancelled id not reusable; panic text in replies | ACTOR, CLI-3 | token echoed as sent, monotonic sequence; standard -32600/-32602 handling, `initialize` first; per-request internal keys; generic panic reply |
+| `{err}` printed only a class label (fourth-pass regression) | API-8, CLI-2 | the wrapped error's own message; label only for a typed error with no cause |
+| `max_results: 0` paged forever | standards §3 | rejected as `invalid_request` |
+| `search_all_async` ignored `error_mode` (disagreed with `search`); false `search` rustdoc | API-8 | shared collector; docs fixed |
+| `Unknown` re-serialized as `"unknown"`; only 4 enums forward-compatible; `deny_unknown_fields` on `Limits` broke response parsing | API-8 | `Unknown` refuses to serialize; `ResultKind`, `PathResolution`, `SearchItem` gain it; request limits strict, response limits open |
+| Discovery-phase budget returned `Err` (timing-dependent outcome); async API panicked outside Tokio | API-8 | truncated response like any budget cut; error instead of panic |
+| docs.rs would omit the async API; nightly rustdoc failed; lower bounds too low; README examples wrong (inverted `modified:` deletion recipe, missing `search`, stale config paths) | standards §1 | docs.rs `all-features`; links fixed; bounds raised; READMEs rewritten, options snippet compiled by a test |
+| Release assets could be replaced by re-pointing the tag or re-running on it | standards §8/§10 | `publish` refuses another commit or an incomplete release, never clobbers, ships `SOURCE_COMMIT`, attests provenance |
+| Fuzz graph (86 extra versions) outside deny; release left `fuzz/Cargo.lock` stale; proc macros ungated; exact-pin check order-dependent; `prepare` built everything next to credentials | DEPS, CI-2 | fuzz lock reseeded and denied; release bumps it; proc-macro allow-list; `cargo metadata` pin check; `prepare` runs no build |
+| No Dependabot; CODEOWNERS missed release-critical paths; `--check-index` succeeded when the index was unreachable | CI-4, standards §10 | added; widened; exits 2 |
+
+Decisions recorded in this pass:
+
+- **Exit 3** covers every budget that leaves results incomplete (execution and semantic).
+  Discovery gaps (unreadable entries, the default depth cap) are `partial_success` and warn,
+  but exit 0 like skipped per-file errors.
+- **Ignore semantics** are now implemented by rdump (`backend/safe_files.rs`) rather than the
+  `ignore` crate's own file loading, so every read can be bounded; precedence, repository
+  boundaries and whitelists follow the previous behaviour and are covered by the existing tests.
+- **`Unknown`** is deserialize-only and refuses to serialize (keeps `Copy`); enums that also
+  appear in requests (`OutputMode`, `ErrorMode`, `ExecutionProfile`) stay strict, so a new value
+  there needs a schema bump.
+- **MCP lifecycle:** requests other than `initialize`/`ping` are rejected before `initialize`;
+  pipelining past 320 requests gets `server_overloaded` instead of stdin backpressure.
+- **`cat`, `-o` and JSON stay byte-exact**; terminal neutralization applies to the other human
+  formats only.
+- **Hard links** under an allowed root, missing signal handlers, and the CLI default without a
+  deadline are accepted (see below).
+
 ## Open gaps and accepted risks
 
 | Gap | Rule | Owner decision needed |
@@ -321,5 +380,9 @@ Decisions recorded in this pass:
 | Version bump to 0.2.0 not performed | CI-7 | `scripts/release.sh prepare 0.2.0`, merge the PR, then `scripts/release.sh tag 0.2.0` |
 | The reworked workflow has never run on GitHub (branch not pushed) | CI, TOOLS | push and record a green run, plus a `workflow_dispatch` of semver, vet, fuzz-smoke and perf-review |
 | `CARGO_REGISTRY_TOKEN` is repository-scoped | standards §10 | move it to the `release` environment or use trusted publishing |
-| Config candidates are checked then opened (check/open race); a swap is re-checked after open | INPUT-5 | accepted |
-| MCP: a client that leaves all 64 in-flight responses unread stops the server reading stdin until stdout drains or closes | ASYNC | accepted (ordinary backpressure); shutdown stays bounded |
+| Config and ignore files: on Unix targets other than Linux, Android, Apple and the BSDs, `O_NONBLOCK` is not set (no `libc` dependency; the flag is a per-platform ABI constant), so a FIFO swapped in between check and open can block | INPUT-5 | accepted |
+| Hard link inside an MCP allowed root to an outside file is served (canonical-path check cannot see it) | INPUT-5 | accepted; needs write access under the root; OS confinement for stronger isolation |
+| SIGINT/SIGTERM during `-o` leaves the uniquely named `.partial` file behind (the destination is intact); neither binary installs signal handlers | CLI-5 | accepted (proposed default in `docs/rust-oe-coverage.md`); a handler would add a dependency |
+| CLI default (interactive profile) has no execution deadline, so adversarial source can run a semantic predicate for minutes | standards §3 | accepted; use `--execution-budget-ms` / `--execution-profile agent` on untrusted trees |
+| The fuzz graph is checked by cargo-deny (`deny-fuzz.toml`) but not cargo-vet (fuzz-only crates: `arbitrary`, `libfuzzer-sys`) | DEPS | accepted |
+| No LICENSE file although every crate declares `license = "MIT"`; packages and release archives ship without the notice | standards §1 | **owner**: add `LICENSE` with the copyright holder line |

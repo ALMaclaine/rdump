@@ -13,18 +13,22 @@ cargo-semver-checks 0.51.0 against `main` (all features) reports these semver-ma
     `RealFsSearchBackend` (also `backend::`), `ColorChoice`, `Format`, `ContentState` (also
     `content::`), `parser::LogicalOperator`, `ConfigAction`.
 - `enum_marked_non_exhaustive`: `rdump_contracts::{SearchStatus, ErrorCode, SemanticSkipReason,
-  ProgressEvent}`; `rdump::{SemanticSkipReason, SearchMaterializationFailureKind}`.
+  ProgressEvent, ResultKind, PathResolution, SearchItem}`;
+  `rdump::{SemanticSkipReason, SearchMaterializationFailureKind}`.
 - `*_now_doc_hidden` (outside semver from now on): `rdump::evaluator`, `rdump::predicates`,
   `rdump::parser::{Rule, RqlParser}` and the `pest::Parser` re-export;
-  `rdump_mcp::{languages, responses, search, stdio}`.
+  `rdump_mcp::{languages, responses, search, stdio}`. `SqlDialect` is now defined at
+  `rdump::SqlDialect`; the tool still reports its old hidden path
+  `rdump::predicates::code_aware::SqlDialect`.
 - Removed: `rdump_mcp::limits::{DEFAULT_*, ResolvedLimits, resolve_limits, resolve_limit}`
   (unused duplicates of `rdump`'s defaults). `rdump_mcp::run_stdio` now returns
   `Box<dyn Error + Send + Sync>`.
 
 Breaking changes the tool does not detect: `SearchStatus::Failed` and the `Unknown` variants;
-`deny_unknown_fields` on `Limits` and `SearchRequest`; serializing a lone `LimitValue::Unset` is
-an error; `SearchRequest::error_mode` is `Option<ErrorMode>`; classified errors print a class
-label. Together with the behavior changes below, release this as **0.2.0** for `rdump`,
+request limits and `SearchRequest` reject unknown fields; serializing a lone `LimitValue::Unset`
+or an `Unknown` variant is an error; `SearchRequest::error_mode` is `Option<ErrorMode>`;
+`limits.max_results: 0` is rejected; a discovery-phase budget returns a truncated response
+instead of an error. Together with the behavior changes below, release this as **0.2.0** for `rdump`,
 `rdump-contracts`, and `rdump-mcp` (0.x minor = breaking). The crates.io baseline for
 `rdump-mcp` is still 0.1.0, which reports older removals as well.
 
@@ -99,6 +103,10 @@ label. Together with the behavior changes below, release this as **0.2.0** for `
   - the session-cache resource reports `progress_dropped`;
   - `docs/{runtime-guide,mcp-stdio-guide,stability}.md` moved into `crates/rdump-mcp/docs/` so
     the crate can be packaged.
+- Release: `release.sh prepare` runs no build (the release PR's CI is the gate) and bumps
+  `fuzz/Cargo.lock`; `publish` never replaces assets of an existing release, refuses one built
+  from another commit, ships `SOURCE_COMMIT`, and attests build provenance. Registry proc macros
+  are allow-listed at exact versions; the fuzz graph is checked by cargo-deny.
 - Release: crates version in lockstep with exact internal requirements (`=X.Y.Z`).
   `scripts/release.sh prepare X.Y.Z` opens a release branch for review and
   `scripts/release.sh tag X.Y.Z` tags the merged `main`; CI publishes only tags on `main`, after
@@ -109,27 +117,61 @@ label. Together with the behavior changes below, release this as **0.2.0** for `
   `<platform config dir>/rdump/config.toml` (e.g. `~/.config/rdump/` on Linux);
   `<cwd>/.rdump/config.toml` is ignored with a `legacy_global_config_ignored` diagnostic, with
   no automatic migration. Config files must be regular files owned by the current user (the local
-  one not a symlink); others are skipped with a diagnostic, so a FIFO no longer hangs a search.
+  one not a symlink), opened without blocking and re-checked after open; others are skipped with
+  a diagnostic.
   Preset resolution is capped at 16 MiB in total. `preset add/remove` refuse a symlinked config
   directory and files with keys rdump does not manage, and keep the file's mode.
+- **Ignore files.** rdump loads every ignore file itself (root and nested `.rdumpignore`,
+  `.gitignore`, `.ignore`, `info/exclude`, the global ignore file): only regular files, opened
+  without blocking (a FIFO never hangs a search), at most 1 MiB each and 2 MiB / 10,000 rules per
+  search; others are skipped with a diagnostic. Precedence is unchanged.
 - **CLI failure contract.** Every non-JSON format prints a one-line stderr summary when results
-  are incomplete (status, error count, truncation reason; `-o` names the file as incomplete). An
-  exhausted execution budget exits **3** in every format. Unknown presets and
+  are incomplete (status, error count, truncation reason, unreadable entries and default-depth
+  skips; `-o` names the file as incomplete). An exhausted execution **or semantic** budget exits
+  **3** in every format; unreadable entries and the default depth cap make the status
+  `partial_success` (exit 0). `--output` refuses FIFOs, sockets and block devices (exit 2). A
+  malformed `RDUMP_MAX_SEARCH_MILLIS` or `RDUMP_LOG_DIAGNOSTICS` exits 2 and names the
+  variable. Unknown presets and
   `--language-override` values exit 2. `rdump query validate` runs the same predicate checks as a
   search. `RDUMP_TEST_CONFIG_DIR` is honored only by debug builds.
-- **Terminal safety.** Control characters in file names are escaped in `paths`, `find`, headers
-  and all stderr messages (use JSON for exact paths); content is neutralized only when stdout is a
-  terminal (not for `cat`, `-o`, or JSON).
+- **Terminal safety.** Control characters, Unicode bidi controls and U+2028/2029 in file names
+  are escaped in `paths`, `find`, headers and all stderr messages (use JSON for exact paths);
+  content is neutralized only when stdout is a terminal (not for `cat`, `-o`, or JSON, which stay
+  byte-exact).
+- **Secrets.** RSA, EC, DSA, OpenSSH, encrypted PKCS#8 and PGP private keys are treated as
+  secret content (previously only unencrypted PKCS#8 was).
 - **Semantic match modes.** `regex`/`wildcard` values are validated up front (exit 2) and
   compiled once per predicate with size and DFA limits; wildcard `?` matches one character.
   `matches:` also sets a DFA limit, and its byte ranges are exact with `\r\n` line endings.
   A semantic budget exhaustion reports `partial_success`.
-- **Contracts.** Wire enums (`SearchStatus`, `ErrorCode`, `SemanticSkipReason`,
-  `ProgressEvent`) deserialize unknown values as `Unknown` (never produced by rdump), so older
-  clients read newer servers. `Limits` and `SearchRequest` reject unknown fields. Classified
-  errors that wrap another error print a class label first (`search failed: …`) and expose the
-  wrapped error as their source, so `chain()` reaches an `io::Error`.
-  `SearchMaterializationError` no longer repeats its cause.
+- **Contracts.** Response enums (`SearchStatus`, `ErrorCode`, `SemanticSkipReason`,
+  `ProgressEvent`, `ResultKind`, `PathResolution`, `SearchItem`) deserialize unknown values as
+  `Unknown`, which rdump never produces and which refuses to serialize. Enums that also appear in
+  requests (`OutputMode`, `ErrorMode`, `ExecutionProfile`) stay strict. Request limits and
+  `SearchRequest` reject unknown fields; `Limits` read as part of a response (e.g.
+  `CapabilityMetadata.default_limits`) ignores them. `limits.max_results: 0` is
+  `invalid_request`. Classified errors that wrap another error display that error's own message
+  (the class label appears only for a typed error with no cause) and expose it as their source,
+  so `chain()` reaches an `io::Error`. `SearchMaterializationError` no longer repeats its cause.
+- **Library.** `search_all_async` follows `error_mode` like `search`; the async API returns an
+  error outside a Tokio runtime instead of panicking. A budget exhausted during discovery
+  returns a truncated response (`execution_budget`) instead of an error. Unreadable entries and
+  default-depth skips make a search `partial_success`. `ProgressEvent::Started.effective_query`
+  is the effective query. docs.rs builds with all features.
+- **MCP (fifth pass).**
+  - stdin is always read, so stdin EOF and `notifications/cancelled` work at any load; up to 64
+    requests run and up to 256 more (32 MiB) wait; further requests get `server_overloaded`;
+    `ping` is answered immediately;
+  - requests other than `initialize` and `ping` are rejected until `initialize`; request methods
+    sent without an id are never executed;
+  - ids must be strings or 64-bit integers; batches, a missing or wrong `jsonrpc`, and
+    non-object `params` get standard JSON-RPC errors; a cancelled id can be reused at once;
+  - replies larger than the 10 MiB message limit are replaced by an error;
+  - `progressToken` is echoed unchanged and `progress` increases with every notification
+    (`total` on the last);
+  - invalid continuation tokens are `isError` tool results; panic replies carry no panic text;
+  - numeric `RDUMP_MCP_*` settings that do not parse, or are `0` where zero has no meaning, fail
+    startup.
 - **MCP (fourth pass).**
   - a request whose id is already in flight is rejected with `invalid_request`; ids compare by
     JSON value (`1` ≠ `"1"`);
@@ -162,8 +204,10 @@ label. Together with the behavior changes below, release this as **0.2.0** for `
 
 - `#[non_exhaustive]` on `rdump_contracts::{SearchStatus, ErrorCode, SemanticSkipReason,
   ProgressEvent}` and `rdump::{SemanticSkipReason, SearchMaterializationFailureKind}`:
-  downstream matches need a wildcard arm. The wire enums also gain a deserialize-only `Unknown`,
-  so adding a variant is a minor change for typed clients too. `SearchStatus::Failed` added.
+  downstream matches need a wildcard arm. The response enums also gain a deserialize-only
+  `Unknown`, so adding a variant to them is a minor change for typed clients too.
+  `ResultKind`, `PathResolution` and `SearchItem` are `#[non_exhaustive]` as well.
+  `SearchStatus::Failed` added.
 - `rdump::evaluator` and `rdump::predicates` are `#[doc(hidden)]`: they expose tree-sitter
   types and are not covered by semver.
 

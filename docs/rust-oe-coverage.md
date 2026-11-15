@@ -23,6 +23,12 @@ and `DEPS-n` of their "Adoption sequence", `TOOLS-n` of the TOOLS "Evaluation co
 Found while building this matrix (beyond the fifth-pass audit findings already being fixed).
 Each was reproduced with the release binaries at `345b969`.
 
+**Status after the fifth-pass merge:** D1 (private keys), D2 (panic text), D4 (env parsing) and
+D6 (fuzz determinism) are fixed; D5 needed no change (`rayon` is already dev-only); D3 (signals)
+is accepted and D7 (LICENSE) is an owner action, both recorded in the decisions doc's open-gaps
+table. Many **partial** rows below cite fifth-pass findings that are now fixed; the status counts
+were taken before that merge.
+
 | # | Rule | Defect | Evidence |
 | --- | --- | --- | --- |
 | D1 | INPUT-7, §9 credentials/sensitive data | **defect:** the secret-content heuristic (`crates/rdump/src/limits.rs` `maybe_contains_secret`) matches only the PKCS#8 header `-----BEGIN PRIVATE KEY-----` and the token `private_key`; RSA, EC, DSA, OpenSSH and encrypted PEM keys are printed in full (and returned to MCP clients, i.e. sent to an LLM) | `rdump search --root keys 'contains:PRIVATE' --format cat` printed `-----BEGIN OPENSSH PRIVATE KEY-----…` and `-----BEGIN RSA PRIVATE KEY-----…`; only the PKCS#8 file was withheld |
