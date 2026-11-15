@@ -434,3 +434,71 @@ fn evaluation_progress_reports_work_actually_done() {
     });
     assert_eq!(evaluated, Some(3), "{events:?}");
 }
+
+/// Real-filesystem backend counting the walks made without an interrupt.
+#[derive(Debug, Default)]
+struct CountingBackend {
+    unbounded_discoveries: std::sync::atomic::AtomicUsize,
+}
+
+impl SearchBackend for CountingBackend {
+    fn normalize_root(&self, root: &Path) -> Result<PathBuf> {
+        RealFsSearchBackend.normalize_root(root)
+    }
+
+    fn discover(&self, request: &DiscoveryRequest) -> Result<DiscoveryReport> {
+        let _previous = self
+            .unbounded_discoveries
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        RealFsSearchBackend.discover(request)
+    }
+
+    fn discover_with_interrupt(
+        &self,
+        request: &DiscoveryRequest,
+        interrupt: &rdump::backend::DiscoveryInterrupt,
+    ) -> Result<DiscoveryReport> {
+        RealFsSearchBackend.discover_with_interrupt(request, interrupt)
+    }
+
+    fn normalize_path(
+        &self,
+        root: &Path,
+        display_root: &Path,
+        path: &Path,
+    ) -> Result<BackendPathIdentity> {
+        RealFsSearchBackend.normalize_path(root, display_root, path)
+    }
+
+    fn stat(&self, path: &Path) -> Result<BackendMetadata> {
+        RealFsSearchBackend.stat(path)
+    }
+
+    fn read_bytes(&self, path: &Path) -> Result<Vec<u8>> {
+        RealFsSearchBackend.read_bytes(path)
+    }
+}
+
+/// Rust-OE §3/CLI-2: the pager behind CLI `paths`/`json` output and every MCP search walked
+/// the root a second time for the planner's repository preflight, outside the execution
+/// budget and cancellation (a 500 ms budget ran 4.9 s over 100k files). Every walk a search
+/// makes must go through `discover_with_interrupt`.
+#[test]
+fn paged_searches_walk_the_root_only_under_their_budget() {
+    let temp = tempdir().unwrap();
+    write_files(temp.path(), 3);
+    let backend = Arc::new(CountingBackend::default());
+    let runtime = SearchRuntime::with_backend(Arc::<CountingBackend>::clone(&backend));
+    let mut search = request(temp.path(), "ext:rs");
+    search.execution_budget_ms = Some(10_000);
+    let mut pager = SearchRequestPager::with_runtime(runtime, &search, "s", None).unwrap();
+    let page = pager.next_page(|_| {}).unwrap();
+    assert_eq!(page.results.len(), 3);
+    assert_eq!(
+        backend
+            .unbounded_discoveries
+            .load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "a walk ran outside the budget and cancellation"
+    );
+}

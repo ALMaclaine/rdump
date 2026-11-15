@@ -225,7 +225,12 @@ impl SearchRequestPager {
         // The iterator validates the root before the presets are read, so a root that is not
         // a directory is reported as such (invalid request) rather than as a config failure.
         let raw_iter = runtime.search_raw_iter(&request.query, &options, cancellation)?;
-        let explanation = crate::explain_query_with_runtime(&runtime, &request.query, &options)?;
+        // Only the effective query is needed. `explain_query_with_runtime` also runs the
+        // planner's repository preflight, a second full walk of the root that honours neither
+        // the execution budget nor cancellation (a 500 ms budget ran 4.9 s over 100k files).
+        let effective_query =
+            crate::planner::resolve_effective_query_details(&request.query, &options)?
+                .effective_query;
 
         let mut pager = Self {
             runtime,
@@ -235,7 +240,7 @@ impl SearchRequestPager {
             limits,
             context_lines,
             root,
-            effective_query: explanation.effective_query,
+            effective_query,
             line_endings: request.line_endings.unwrap_or(LineEndingMode::Preserve),
             raw_iter,
             pending: None,
