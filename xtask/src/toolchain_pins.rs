@@ -77,10 +77,9 @@ fn tool_versions(catalog: &str) -> Result<Vec<(String, String)>, String> {
         .iter()
         .map(|(name, spec)| {
             let field = |key: &str| {
-                spec[key]
-                    .as_str()
-                    .map(str::to_owned)
-                    .ok_or(format!("tooling/tools.json tool {name} has no string `{key}`"))
+                spec[key].as_str().map(str::to_owned).ok_or(format!(
+                    "tooling/tools.json tool {name} has no string `{key}`"
+                ))
             };
             Ok((field("package")?, field("version")?))
         })
@@ -217,7 +216,7 @@ fn is_version(value: &str) -> bool {
 #[cfg(test)]
 #[expect(clippy::missing_panics_doc, reason = "test assertions")]
 mod tests {
-    use super::{is_version, pin_value, tool_install, toml_string};
+    use super::{is_version, pin_value, toml_string, tool_install};
 
     #[test]
     fn tool_install_lines_are_recognized() {
