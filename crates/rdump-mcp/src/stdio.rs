@@ -372,6 +372,9 @@ struct Transport {
     /// Whether `initialize` has been received.
     initialized: bool,
     shutdown: Shutdown,
+    /// Replies dropped by [`Self::push_error`] not yet added to the handler's
+    /// `replies_dropped` metric.
+    replies_dropped: u64,
 }
 
 impl Transport {
@@ -385,6 +388,7 @@ impl Transport {
             next_generation: 1,
             initialized: false,
             shutdown: Shutdown::Running,
+            replies_dropped: 0,
         }
     }
 
@@ -396,6 +400,8 @@ impl Transport {
     fn push_error(&mut self, line: String) {
         if self.pending.len() < MAX_UNANSWERED_ERROR_BACKLOG {
             self.pending.push_back(line);
+        } else {
+            self.replies_dropped = self.replies_dropped.saturating_add(1);
         }
     }
 
@@ -656,6 +662,9 @@ where
     let mut stalled_since: Option<Instant> = None;
 
     loop {
+        if state.replies_dropped > 0 {
+            handler.record_replies_dropped(std::mem::take(&mut state.replies_dropped));
+        }
         // Start queued requests while slots are free.
         while !state.queued.is_empty() {
             let Some(current) = senders.as_ref() else {
@@ -1125,6 +1134,17 @@ mod tests {
                 served.is_ok(),
                 "abandoning unread output is a clean end ({requests} requests)"
             );
+            // Rejections past the queue that could not be delivered are counted.
+            let cache = server.session_cache_text();
+            let dropped = cache
+                .lines()
+                .find_map(|line| line.strip_prefix("replies_dropped="))
+                .and_then(|count| count.parse::<u64>().ok());
+            if requests > 300 {
+                assert!(dropped.is_some_and(|count| count > 0), "{cache}");
+            } else {
+                assert_eq!(dropped, Some(0), "{cache}");
+            }
         }
     }
 

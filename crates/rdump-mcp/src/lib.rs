@@ -82,6 +82,9 @@ struct SessionCacheMetrics {
     not_cached_oversize: AtomicU64,
     /// Progress notifications dropped because the bounded queue was full.
     progress_dropped: AtomicU64,
+    /// Transport-produced replies (rejections, `ping`) dropped because the
+    /// client stopped reading stdout (see the `stdio` module docs).
+    replies_dropped: AtomicU64,
 }
 
 /// Cancellation state of one in-flight JSON-RPC request.
@@ -645,7 +648,7 @@ impl RdumpServer {
         drop(guard);
 
         format!(
-            "rdump MCP session cache\nactive_sessions={active_sessions}\nretained_bytes={retained_bytes}\noldest_session_age_seconds={oldest_session_age_seconds}\nsession_ttl_seconds={}\nmax_cached_sessions={}\nmax_cached_session_bytes={}\nsessions_created={}\nevicted_ttl={}\nevicted_capacity={}\nnot_cached_oversize={}\ninvalid_tokens={}\nprogress_dropped={}",
+            "rdump MCP session cache\nactive_sessions={active_sessions}\nretained_bytes={retained_bytes}\noldest_session_age_seconds={oldest_session_age_seconds}\nsession_ttl_seconds={}\nmax_cached_sessions={}\nmax_cached_session_bytes={}\nsessions_created={}\nevicted_ttl={}\nevicted_capacity={}\nnot_cached_oversize={}\ninvalid_tokens={}\nprogress_dropped={}\nreplies_dropped={}",
             self.session_ttl.as_secs(),
             self.max_cached_sessions,
             self.max_cached_session_bytes,
@@ -661,7 +664,16 @@ impl RdumpServer {
             self.session_metrics
                 .progress_dropped
                 .load(Ordering::Relaxed),
+            self.session_metrics.replies_dropped.load(Ordering::Relaxed),
         )
+    }
+
+    /// Counts transport-produced replies dropped for a client not reading stdout.
+    pub(crate) fn record_replies_dropped(&self, count: u64) {
+        let _previous = self
+            .session_metrics
+            .replies_dropped
+            .fetch_add(count, Ordering::Relaxed);
     }
 
     fn list_languages_tool(&self) -> McpResult<ToolResult> {

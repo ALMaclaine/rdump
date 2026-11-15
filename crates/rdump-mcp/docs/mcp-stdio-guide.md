@@ -37,7 +37,7 @@
 ## Integration notes
 
 - Resources expose docs, capabilities, active config, and presets.
-- `rdump://docs/session-cache` exposes live session-cache limits, eviction counters, and `progress_dropped` (progress notifications dropped because the client read too slowly) for operators.
+- `rdump://docs/session-cache` exposes live session-cache limits, eviction counters, `progress_dropped` (progress notifications dropped because the client read too slowly), and `replies_dropped` (transport rejections and `ping` replies dropped because the client read nothing from stdout for 5 s while they piled up; otherwise the server stops reading stdin until they are delivered) for operators.
 - An unknown, expired, or mismatched `continuation_token` is answered like any other search failure: an `isError` tool result with an `invalid_request` error envelope.
 - `rdump://docs/schema-examples` exposes sample request and response payloads for contract validation.
 - Hosts that include `_meta.progressToken` on `tools/call` requests for `search` receive `notifications/progress` updates before the final tool result. The token is echoed unchanged (a number stays a number); `progress` is a sequence number that increases with every notification, the phase and its counts are in `message`, and `total` is set on the final notification.
