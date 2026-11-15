@@ -4,15 +4,29 @@
 
 ### Compatibility classification (Rust-OE CI-7)
 
-cargo-semver-checks 0.51.0 against `main` reports `copy_impl_added`: these public types now
-derive `Copy`: `rdump::{ConfigArgs, ColorChoice, Format}`, `rdump::request::ResolvedLimits`,
-`rdump_contracts::{Limits, ErrorCode}`, `rdump_mcp::limits::ResolvedLimits`. `Copy` is
-intentional and part of their contract: they are small plain-value types, and the workspace
-keeps `missing_copy_implementations` at `forbid`. Later changes in this release add further
-breaks (`#[non_exhaustive]` enums, `SearchRequest::error_mode` becoming optional). Together
-with the behavior changes below, release this as **0.2.0** for `rdump`, `rdump-contracts`,
-and `rdump-mcp` (0.x minor = breaking). The
-crates.io baseline for `rdump-mcp` is still 0.1.0, which reports older removals as well.
+cargo-semver-checks 0.51.0 against `main` (all features) reports these semver-major changes:
+
+- `copy_impl_added` (the types now derive `Copy`; intentional: small plain-value types, and the
+  workspace keeps `missing_copy_implementations` at `forbid`):
+  - `rdump-contracts`: `Limits`, `ErrorCode`.
+  - `rdump`: `request::ResolvedLimits`, `SearchExecutionPolicy`, `ConfigArgs`,
+    `RealFsSearchBackend` (also `backend::`), `ColorChoice`, `Format`, `ContentState` (also
+    `content::`), `parser::LogicalOperator`, `ConfigAction`.
+- `enum_marked_non_exhaustive`: `rdump_contracts::{SearchStatus, ErrorCode, SemanticSkipReason,
+  ProgressEvent}`; `rdump::{SemanticSkipReason, SearchMaterializationFailureKind}`.
+- `*_now_doc_hidden` (outside semver from now on): `rdump::evaluator`, `rdump::predicates`,
+  `rdump::parser::{Rule, RqlParser}` and the `pest::Parser` re-export;
+  `rdump_mcp::{languages, responses, search, stdio}`.
+- Removed: `rdump_mcp::limits::{DEFAULT_*, ResolvedLimits, resolve_limits, resolve_limit}`
+  (unused duplicates of `rdump`'s defaults). `rdump_mcp::run_stdio` now returns
+  `Box<dyn Error + Send + Sync>`.
+
+Breaking changes the tool does not detect: `SearchStatus::Failed` and the `Unknown` variants;
+`deny_unknown_fields` on `Limits` and `SearchRequest`; serializing a lone `LimitValue::Unset` is
+an error; `SearchRequest::error_mode` is `Option<ErrorMode>`; classified errors print a class
+label. Together with the behavior changes below, release this as **0.2.0** for `rdump`,
+`rdump-contracts`, and `rdump-mcp` (0.x minor = breaking). The crates.io baseline for
+`rdump-mcp` is still 0.1.0, which reports older removals as well.
 
 ### Behavior changes
 
@@ -85,9 +99,51 @@ crates.io baseline for `rdump-mcp` is still 0.1.0, which reports older removals 
   - the session-cache resource reports `progress_dropped`;
   - `docs/{runtime-guide,mcp-stdio-guide,stability}.md` moved into `crates/rdump-mcp/docs/` so
     the crate can be packaged.
-- Release: all three crates are versioned in lockstep and published only by CI
-  (`scripts/release.sh X.Y.Z` prepares and pushes the tag); release archives ship with
-  `SHA256SUMS`.
+- Release: crates version in lockstep with exact internal requirements (`=X.Y.Z`).
+  `scripts/release.sh prepare X.Y.Z` opens a release branch for review and
+  `scripts/release.sh tag X.Y.Z` tags the merged `main`; CI publishes only tags on `main`, after
+  verifying each archive's recorded SHA-256. Archives ship with `SHA256SUMS`; Windows test
+  failures block tag releases.
+- **Config scope.** `.rdump.toml` is read only from the search root; parent directories are no
+  longer searched (a relative root such as `.` already behaved this way). The global file is
+  `<platform config dir>/rdump/config.toml` (e.g. `~/.config/rdump/` on Linux);
+  `<cwd>/.rdump/config.toml` is ignored with a `legacy_global_config_ignored` diagnostic, with
+  no automatic migration. Config files must be regular files owned by the current user (the local
+  one not a symlink); others are skipped with a diagnostic, so a FIFO no longer hangs a search.
+  Preset resolution is capped at 16 MiB in total. `preset add/remove` refuse a symlinked config
+  directory and files with keys rdump does not manage, and keep the file's mode.
+- **CLI failure contract.** Every non-JSON format prints a one-line stderr summary when results
+  are incomplete (status, error count, truncation reason; `-o` names the file as incomplete). An
+  exhausted execution budget exits **3** in every format. Unknown presets and
+  `--language-override` values exit 2. `rdump query validate` runs the same predicate checks as a
+  search. `RDUMP_TEST_CONFIG_DIR` is honored only by debug builds.
+- **Terminal safety.** Control characters in file names are escaped in `paths`, `find`, headers
+  and all stderr messages (use JSON for exact paths); content is neutralized only when stdout is a
+  terminal (not for `cat`, `-o`, or JSON).
+- **Semantic match modes.** `regex`/`wildcard` values are validated up front (exit 2) and
+  compiled once per predicate with size and DFA limits; wildcard `?` matches one character.
+  `matches:` also sets a DFA limit, and its byte ranges are exact with `\r\n` line endings.
+  A semantic budget exhaustion reports `partial_success`.
+- **Contracts.** Wire enums (`SearchStatus`, `ErrorCode`, `SemanticSkipReason`,
+  `ProgressEvent`) deserialize unknown values as `Unknown` (never produced by rdump), so older
+  clients read newer servers. `Limits` and `SearchRequest` reject unknown fields. Classified
+  errors that wrap another error print a class label first (`search failed: …`) and expose the
+  wrapped error as their source, so `chain()` reaches an `io::Error`.
+  `SearchMaterializationError` no longer repeats its cause.
+- **MCP (fourth pass).**
+  - a request whose id is already in flight is rejected with `invalid_request`; ids compare by
+    JSON value (`1` ≠ `"1"`);
+  - `notifications/cancelled` also cancels a search still waiting for a search slot and drops
+    the continuation session it created;
+  - after stdin EOF the drain plus 5 s grace bound holds even when the client stops reading
+    stdout; unread output is abandoned;
+  - `execution_budget_ms: 0` means the server default; client budgets are capped at 600000 ms
+    (`RDUMP_MCP_MAX_EXECUTION_BUDGET_MS`);
+  - the session cache is also bounded by `RDUMP_MCP_MAX_CACHED_SESSION_BYTES` (256 MiB); a
+    larger paged search gets no `continuation_token` (rerun it with `offset`);
+  - a panicking handler is answered with an internal error;
+  - under `RDUMP_MCP_ALLOWED_ROOTS`, missing and disallowed roots share one error message.
+- Async API: time spent waiting on a slow stream consumer no longer counts against the budget.
 
 ### Engineering baseline (Rust-OE adoption; see docs/rust-oe-decisions.md)
 
@@ -105,8 +161,9 @@ crates.io baseline for `rdump-mcp` is still 0.1.0, which reports older removals 
 ### Contract surface
 
 - `#[non_exhaustive]` on `rdump_contracts::{SearchStatus, ErrorCode, SemanticSkipReason,
-  ProgressEvent}` and `rdump::SemanticSkipReason`: downstream matches need a wildcard arm,
-  and later variants are additive. `SearchStatus::Failed` added.
+  ProgressEvent}` and `rdump::{SemanticSkipReason, SearchMaterializationFailureKind}`:
+  downstream matches need a wildcard arm. The wire enums also gain a deserialize-only `Unknown`,
+  so adding a variant is a minor change for typed clients too. `SearchStatus::Failed` added.
 - `rdump::evaluator` and `rdump::predicates` are `#[doc(hidden)]`: they expose tree-sitter
   types and are not covered by semver.
 

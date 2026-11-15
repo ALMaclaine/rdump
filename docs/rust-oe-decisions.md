@@ -93,12 +93,15 @@ because `unused_crate_dependencies` is forbidden and each test file is its own c
 | `test` | required | `cargo xtask ci` on Linux / 1.98.1: fmt, check, features, clippy, test, doctest, deny, doc, generated-docs drift |
 | `platforms` | required (macOS), informational (Windows) | `cargo test --workspace --all-targets --all-features --locked`. Release binaries ship for both (CI-6); Windows becomes required after a green baseline run |
 | `smoke` | required | release build, `--help` smoke, `cargo publish --dry-run --workspace --exclude xtask` (every publishable crate; `rdump-mcp` previously could not be packaged) |
-| `semver` | informational | cargo-semver-checks 0.51.0 vs latest crates.io releases (CI-7). Piloted locally against `main` (via `--baseline-root`; `--baseline-rev` fails on the `/non/existent/file` test-fixture symlink): only `copy_impl_added` → release as 0.2.0 (see CHANGELOG) |
+| `semver` | informational | cargo-semver-checks 0.51.0 vs latest crates.io releases (CI-7). Piloted locally against `main` (via `--baseline-root`; `--baseline-rev` fails on the `/non/existent/file` test-fixture symlink): `copy_impl_added`, `enum_marked_non_exhaustive` and `*_now_doc_hidden` majors in all three crates (complete list in CHANGELOG) → release as 0.2.0 |
 | `vet` | informational | `cargo vet --locked --no-minimize-exemptions` (cargo-vet 0.10.2) |
 | `stable` | informational, PRs | current stable compiler on the locked graph: clippy `-D warnings` + tests (separates compiler changes from dependency changes) |
 | `fresh-deps` | informational, weekly | `cargo update` on stable with `CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=allow` (CI-4) |
-| `perf-review` | tags/manual | ignored perf harnesses, `--release`, `--test-threads=1`, result counts asserted, env budgets (single sample: a smoke signal, not a benchmark) |
-| `fuzz-smoke` | manual | `cargo xtask fuzz rql_parse` (30 s, lockfile drift check) on nightly-2026-10-19, crash artifacts kept 7 days |
+| `perf-review` | tags/manual | ignored perf harnesses, `--release`, `--test-threads=1`, result counts asserted; one warm-up then the median of 5 samples against budgets ~5x the local release median (metadata 14, semantic 20, mixed 21, path 11, large summary 140, large path 240 ms), including both large-repo cases; failures print the exact reproduction command |
+| `fuzz-smoke` | weekly + manual, **fails the run** | builds every harness, lockfile drift check, runs `rql_parse` and `preset_expansion` (`-max_len=65536 -rss_limit_mb=2048`) on nightly-2026-10-19, crash artifacts kept 7 days. Checked-in seeds are also replayed on every push by `tests/fuzz_seed_replay.rs` |
+| `advisories` | weekly | RustSec scan (`cargo deny ... advisories`) of the shipped and dev graphs against the locked `main` |
+
+The required `test` lane runs clippy and rustdoc with `-D warnings`, and `cargo xtask toolchain-pins` checks that every `1.98.1` pin (workflow env and inputs, `rust-version`) agrees with `rust-toolchain.toml` and the nightly with `tooling/tools.json`.
 
 `release.yml` was removed: it duplicated tag-triggered release publication with deprecated
 `actions-rs`. The old `rdump-<os>-amd64` raw-binary asset names are no longer produced.
@@ -107,29 +110,42 @@ because `unused_crate_dependencies` is forbidden and each test file is its own c
 
 - **Lockstep versions.** All three published crates share one version (starting at 0.2.0);
   `scripts/check-release-tag.sh` fails the release unless the tag equals every crate version.
-- **Local:** `scripts/release.sh X.Y.Z` only prepares: requires `main` identical to `origin/main`,
-  a clean tree, a CHANGELOG section and an unused tag; bumps all three crates and their internal
-  requirements; runs `cargo xtask ci`; commits, creates an annotated tag, and pushes atomically.
-  It never publishes (previously it published `rdump` alone from the maintainer's machine before
-  CI and before pushing, and could not bump to 0.2.0).
+- **Exact internal requirements** (`rdump-mcp` → `rdump`, `rdump` → `rdump-contracts` are
+  `=X.Y.Z`): `rdump-mcp` uses `rdump`'s `#[doc(hidden)]` modules, so a caret requirement let
+  `cargo install rdump-mcp` resolve an incompatible `rdump`.
+- **Local, two steps, never pushes `main`:** `scripts/release.sh prepare X.Y.Z` (from `main`
+  identical to `origin/main`, clean tree, `## [X.Y.Z]` CHANGELOG section, unused tag) bumps all
+  three crates and their internal requirements, runs `cargo xtask ci`, commits on
+  `release/vX.Y.Z` and pushes that branch for a PR. After the PR merges,
+  `scripts/release.sh tag X.Y.Z` tags the merged `origin/main` and pushes only the tag. Neither
+  step publishes.
 - **CI:** `release-build` (matrix, read-only token, no secrets, `persist-credentials: false`)
-  builds and uploads archives; dependency build scripts and proc macros never run next to the
-  registry token. `publish` (single job, `environment: release`, `concurrency: publish`) checks
-  the tag again, writes `SHA256SUMS`, runs `scripts/publish-crates.sh`
+  builds archives, records a `.sha256` per archive, and uploads them; dependency build scripts and
+  proc macros never run next to the registry token. `scripts/check-tag-on-main.sh` requires the
+  tagged commit to be reachable from `main` (in `release-build` and again in `publish`). Windows
+  test failures block tag runs (they stay informational on branches). `publish` (single job,
+  `environment: release`, `concurrency: publish`) checks the tag again, downloads the four
+  artifacts by exact name, verifies the exact file set and every recorded digest
+  (`scripts/verify-release-artifacts.sh`, which then writes `SHA256SUMS`), runs `scripts/publish-crates.sh`
   (`cargo publish --no-verify`; packaging is verified by `smoke`), then creates the GitHub release
   with every asset at once.
 - `scripts/publish-crates.sh` is idempotent: it checks the crates.io sparse index with an
   identifying User-Agent (the old API check got HTTP 403 for curl's default User-Agent, so it never
-  skipped published crates), treats "already exists" as success, and retries only transient
-  failures. A partially failed release is recovered by re-running the `publish` job.
+  skipped published crates), treats "already exists" as success and an index 404 as "not yet published", and retries
+  only HTTP 5xx/429 and network failures. A partially failed release is recovered by re-running the `publish` job.
 - Tag and target names reach shell steps only through `env:`, never `${{ }}` inside `run:`.
 
-**Owner configuration required** (not representable in the repo): give the `release` environment
-required reviewers; add a ruleset on `main` requiring `test`, `platforms (macos-latest)`, `smoke`
+**Owner configuration required** (not representable in the repo): move `CARGO_REGISTRY_TOKEN`
+from a repository secret to a secret of the `release` environment (environment reviewers do not
+guard repository secrets: any workflow on any pushed branch can read a repository secret), or
+switch to crates.io trusted publishing; give the `release` environment required reviewers and
+restrict its deployments to protected `v*` tags; add a ruleset on `main` requiring `test`, `platforms (macos-latest)`, `smoke`
 and code-owner review; protect `v*` tags; enable private vulnerability reporting; prefer crates.io
 trusted publishing (OIDC) over the stored `CARGO_REGISTRY_TOKEN`. Verified 2026-11-14 via the
-GitHub API: `main` has no branch protection or rulesets and private vulnerability reporting is
-disabled.
+GitHub API: `main` has no branch protection or rulesets, private vulnerability reporting is
+disabled, the `release` environment does not exist yet, and `CARGO_REGISTRY_TOKEN` is a
+repository secret. The ruleset must let the release PR merge normally; `release.sh` no longer
+pushes `main` directly.
 
 ## Review findings fixed (task-triggered practices)
 
@@ -208,7 +224,7 @@ unconditionally; fixed.
 
 Five reviewers audited the tree against the adopted practices without seeing earlier
 conclusions (CLI/INPUT/FUZZ; ACTOR/ASYNC/PERF; API/standards; SAFE/FFI/TEST; CI/DEPS/TOOLS).
-Each finding below was reproduced (or confirmed in code) and fixed with a regression test.
+Each finding below was reproduced (or confirmed in code) and fixed. The fourth pass found that two of these fixes were incomplete (budget truncation was silent outside JSON; the planted-symlink test could not fail); see below.
 
 | Finding | Rule | Fix |
 | --- | --- | --- |
@@ -239,13 +255,58 @@ Decisions recorded in this pass:
   `JsonSchema` impls are accepted.
 - **Grammar:** an unquoted value still absorbs `|`/`&` (`ext:rs|ext:py` is one `ext` predicate);
   changing it would silently change existing queries. Quote values or use spaces.
-- **Exit codes:** operational failure, budget, cancellation, and internal errors all exit 1;
-  only invalid query/request exits 2. Distinct codes are deferred until a consumer needs them.
+- **Exit codes:** operational failure, cancellation, and internal errors exit 1; invalid
+  query/request exits 2. (Fourth pass: an exhausted execution budget now exits 3.)
 - **`RDUMP_MAX_SEARCH_MILLIS`** stays as a library-level fallback (now documented on the budget
   fields); `None` or `0` defers to it.
 - **No tracing subscriber** in `rdump-mcp`: it would add `tracing-subscriber`; turbomcp's
   `tracing` diagnostics are dropped. Revisit with a dependency review.
 - **Deferred:** exit-status-only assertions in some Go/Python/Java language tests.
+
+## Fourth pass: independent audit by practice (2026-11-15)
+
+Five reviewers each applied one group of practices to the whole workspace (cli; api + storage;
+async + observability; verification + unsafe; dependencies + tools + standards), reproducing
+findings against release builds. Every fix below has a regression test, and each test was checked
+to fail with the fix reverted.
+
+| Finding | Rule | Fix |
+| --- | --- | --- |
+| Text formats cut short by the budget, or missing unreadable files, printed a subset, exited 0, said nothing (5 of 37 results at 150 ms); `-o` published it | CLI-1/2/4 | stderr summary whenever status is not full success; exhausted budget exits **3** in every format |
+| A FIFO named `.rdump.toml` in any ancestor of an absolute root hung the CLI and the MCP server (cancel ignored; search slot held) | INPUT-1/5 | local config read only at the search root; candidates must be regular files owned by the current user (local: not a symlink), re-checked after open |
+| Ancestor `.rdump.toml` redefined presets; the "global" config was `<cwd>/.rdump/config.toml` (repo-controlled) | INPUT-5 | root-only lookup; global file is `<platform config dir>/rdump/config.toml` (`legacy_global_config_ignored` diagnostic) |
+| Preset metadata copied into every including preset: a 616 KB `.rdump.toml` reached 12.4 GB | INPUT-1, B5 | 16 MiB total resolution cap (`MAX_RESOLVED_PRESET_BYTES`); `preset_expansion` fuzz target + regression seed |
+| `preset add` wrote through a symlinked `.rdump/`, made a 0600 file 0644, dropped unknown keys | CLI-4 | refuse symlinked config dirs and files with unmanaged keys; publication keeps the destination mode |
+| Escape sequences in file names and (on a terminal) content reached the terminal | INPUT-2 | control characters escaped in human formats and stderr; neutralized in content on a TTY |
+| Planted-symlink regression test planted the old fixed name, so reverting `create_new` passed | TEST-5, CLI-4 | name seam; planted symlink at the first candidate; collision/exhaustion tests |
+| Semantic `regex`/`wildcard` compiled the pattern per capture (26 s); invalid patterns matched nothing, exit 0; no tests | INPUT, PERF | compiled once per predicate with size and DFA limits; invalid → exit 2; `query validate` runs the same checks |
+| MCP: a client not reading stdout defeated the shutdown bound (alive 30 s after EOF) | ACTOR, ASYNC | dedicated writer task; drain/grace deadlines abandon unread output |
+| MCP: duplicate in-flight ids made a search uncancellable; `1` and `"1"` collided | ACTOR | duplicate → `invalid_request`; ids keyed by JSON value |
+| MCP: cancel did not reach a search queued for a permit (unrelated request delayed 38 s) | ACTOR, ASYNC | permit wait selects on a per-request cancellation notify |
+| MCP: `execution_budget_ms: 0` disabled the server budget | standards §3 | 0 → server default; clamp to 600 s (`RDUMP_MCP_MAX_EXECUTION_BUDGET_MS`) |
+| MCP: orphaned sessions after a late cancel; panicking handlers never answered; cache bounded by count only | ACTOR | session dropped; internal-error reply; 256 MiB byte cap |
+| Async API: a slow consumer spent the execution budget | ASYNC | clock paused while blocked on the channel |
+| Wire enums rejected unknown variants, so an additive server change broke every typed client | API-8 | deserialize-only `Unknown` on `SearchStatus`, `ErrorCode`, `SemanticSkipReason`, `ProgressEvent` |
+| `ClassifiedError::source()` skipped the wrapped error: `chain()` could not see an `io::Error` (doc said it could) | API-8, CLI-2 | the wrapped error is the source; class label in `Display` |
+| Typos inside `limits` / SDK `SearchRequest` silently ignored | standards §2 | `deny_unknown_fields` on `Limits` and `SearchRequest` (MCP top-level args stay open) |
+| `rdump-mcp` depended on `rdump`'s hidden modules through a caret requirement | standards §1 | exact `=X.Y.Z` internal requirements |
+| Semver record incomplete (said "only `copy_impl_added`") | CI-7 | full list in CHANGELOG; pest `Rule`/`RqlParser`/`Parser` re-export `#[doc(hidden)]` |
+| Required lane passed with rustc warnings | CI-2 | clippy and rustdoc `-D warnings` |
+| Release artifacts merged by pattern and checksummed after download; tags off `main` published; Windows published untested | standards §8 | exact artifact names, per-archive digests verified, tag-on-main check, Windows blocks tag runs |
+| `fuzz-smoke` could never fail; seeds never replayed; perf budgets 40-80x loose, large cases unchecked | FUZZ-4/5, OBS | see CI lanes |
+
+Decisions recorded in this pass:
+
+- **Exit 3** means "results incomplete because the execution budget ran out". Results missing
+  only because per-file errors were skipped (`skip_errors`, the default) still exit 0, with the
+  mandatory stderr summary.
+- **Config scope:** `.rdump.toml` is read only at the search root (the behaviour `.` already
+  had). No automatic migration of the old `<cwd>/.rdump/config.toml`.
+- **`Unknown` variants** are never produced by rdump; adding a wire variant is a minor change.
+- **turbomcp types** are exposed only through `#[doc(hidden)]` `rdump_mcp` modules (needed by
+  the binary and integration tests) and the `McpHandler` impl.
+- **Semantic budget exhaustion** reports `partial_success` with `truncated: false`: the search
+  visited every file, but some files' semantic results are incomplete.
 
 ## Open gaps and accepted risks
 
@@ -257,4 +318,8 @@ Decisions recorded in this pass:
 | Full `rust-oe check` not in GitHub CI (rust-oe-cli is on the private Kellnr registry); CI runs the offline `guidance-lock` subset, which cannot see upstream changes or recompute the config fingerprint | TOOLS | run `cargo xtask guidance` locally before release |
 | No branch protection, rulesets, tag protection or `release` environment reviewers (verified 2026-11-14); private vulnerability reporting disabled | CI, standards §8, §10 | owner configures them (see Release) |
 | `x86_64-apple-darwin` binaries are cross-built on arm64 `macos-latest` and never tested | CI-6 | add an Intel macOS runner to `platforms` or accept |
-| Version bump to 0.2.0 not performed | CI-7 | `scripts/release.sh 0.2.0` |
+| Version bump to 0.2.0 not performed | CI-7 | `scripts/release.sh prepare 0.2.0`, merge the PR, then `scripts/release.sh tag 0.2.0` |
+| The reworked workflow has never run on GitHub (branch not pushed) | CI, TOOLS | push and record a green run, plus a `workflow_dispatch` of semver, vet, fuzz-smoke and perf-review |
+| `CARGO_REGISTRY_TOKEN` is repository-scoped | standards §10 | move it to the `release` environment or use trusted publishing |
+| Config candidates are checked then opened (check/open race); a swap is re-checked after open | INPUT-5 | accepted |
+| MCP: a client that leaves all 64 in-flight responses unread stops the server reading stdin until stdout drains or closes | ASYNC | accepted (ordinary backpressure); shutdown stays bounded |
