@@ -101,6 +101,43 @@ fn size_hint_upper_bound_counts_a_budget_error_from_discovery() {
     assert!(remaining >= count);
 }
 
+/// Audit finding: an execution budget of `0` is documented as "no budget from the
+/// caller", the same as omitting it, and a profile fills budgets the caller left unset;
+/// yet `0` with the `agent` or `batch` profile ran with no budget at all.
+#[test]
+fn a_zero_execution_budget_takes_the_profile_budget() {
+    use rdump::contracts::{ExecutionProfile, SearchRequest};
+    for (profile, filled) in [
+        (ExecutionProfile::Agent, Some(15_000)),
+        (ExecutionProfile::Batch, Some(60_000)),
+    ] {
+        for budget in [None, Some(0)] {
+            let request = SearchRequest {
+                query: "ext:rs".to_string(),
+                execution_budget_ms: budget,
+                execution_profile: Some(profile),
+                ..SearchRequest::default()
+            };
+            assert_eq!(
+                rdump::search_options_from_request(&request).execution_budget_ms,
+                filled,
+                "{profile:?} with execution_budget_ms {budget:?}"
+            );
+        }
+    }
+    let explicit = SearchRequest {
+        query: "ext:rs".to_string(),
+        execution_budget_ms: Some(5),
+        execution_profile: Some(ExecutionProfile::Agent),
+        ..SearchRequest::default()
+    };
+    assert_eq!(
+        rdump::search_options_from_request(&explicit).execution_budget_ms,
+        Some(5),
+        "an explicit budget wins"
+    );
+}
+
 #[cfg(feature = "async")]
 mod async_contract {
     use super::common;
