@@ -2194,7 +2194,7 @@ pub enum Format {
     Json,
     /// A simple list of matching file paths
     Paths,
-    /// Raw concatenated file content, for piping
+    /// Raw concatenated file content, byte-exact for piping (terminal controls are not neutralized)
     Cat,
     /// `ls`-like output with file metadata
     Find,

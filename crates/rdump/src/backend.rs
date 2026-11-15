@@ -273,6 +273,10 @@ pub struct DiscoveryReport {
 ///
 /// Implementors own discovery, path normalization, metadata reads, and byte
 /// reads. The rest of the search engine stays in `rdump`.
+///
+/// Configuration is not routed through the backend: presets are always read from the host
+/// filesystem (`.rdump.toml` at the root path, if it exists there, and the per-user global
+/// config), whatever the backend.
 pub trait SearchBackend: Send + Sync + fmt::Debug {
     /// Normalizes the caller-supplied root into a backend-stable root path.
     fn normalize_root(&self, root: &Path) -> Result<PathBuf>;
