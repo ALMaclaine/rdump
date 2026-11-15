@@ -57,14 +57,14 @@ impl SearchCancellationToken {
         self.inner.store(true, Ordering::SeqCst);
     }
 
-    /// Returns `true` once [`cancel`](Self::cancel) has been called on any clone.
+    /// Returns `true` once [`Self::cancel`] has been called on any clone.
     #[must_use]
     pub fn is_cancelled(&self) -> bool {
         self.inner.load(Ordering::SeqCst)
     }
 }
 
-/// Guard that cancels its token when dropped unless [`disarm`](Self::disarm)ed.
+/// Guard that cancels its token when dropped unless [`Self::disarm`] was called.
 ///
 /// Useful for tying a search's lifetime to a caller scope (e.g. a dropped future).
 #[derive(Debug)]

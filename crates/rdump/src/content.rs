@@ -1,7 +1,7 @@
 //! File-content loading policy and structured search diagnostics.
 //!
-//! Content is external input. [`load_search_content_with_backend`](crate::content::load_search_content_with_backend) enforces, in order:
-//! a metadata size check against [`MAX_FILE_SIZE`](crate::limits::MAX_FILE_SIZE) (larger files are skipped without
+//! Content is external input. [`crate::content::load_search_content_with_backend`] enforces, in order:
+//! a metadata size check against [`crate::limits::MAX_FILE_SIZE`] (larger files are skipped without
 //! reading), a binary sniff of the first 8 KiB, and a secret-likeness check; non-UTF-8
 //! content is decoded lossily and flagged.
 

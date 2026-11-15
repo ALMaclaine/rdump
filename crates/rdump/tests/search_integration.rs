@@ -41,6 +41,7 @@ fn run_test_search(root: &Path, query: &str) -> Result<Vec<String>> {
                 | SearchItem::Matches { path, .. }
                 | SearchItem::Snippets { path, .. }
                 | SearchItem::Full { path, .. } => path,
+                SearchItem::Unknown | _ => String::new(),
             };
             let normalized = Path::new(&raw_path)
                 .strip_prefix(root)

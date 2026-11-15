@@ -136,30 +136,8 @@ impl SemanticTelemetry {
     }
 }
 
-/// SQL dialects with distinct tree-sitter query profiles.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SqlDialect {
-    /// Dialect-neutral SQL.
-    Generic,
-    /// PostgreSQL.
-    Postgres,
-    /// MySQL / MariaDB.
-    Mysql,
-    /// SQLite.
-    Sqlite,
-}
-
-impl SqlDialect {
-    /// The language-profile key for this dialect (e.g. `sqlpg`).
-    pub fn key(&self) -> &'static str {
-        match self {
-            SqlDialect::Generic => "sql",
-            SqlDialect::Postgres => "sqlpg",
-            SqlDialect::Mysql => "sqlmysql",
-            SqlDialect::Sqlite => "sqlsqlite",
-        }
-    }
-}
+/// Defined at the crate root (it is public API; this module is `#[doc(hidden)]`).
+pub use crate::SqlDialect;
 
 /// The evaluator that uses tree-sitter to perform code-aware queries.
 #[derive(Debug, Clone)]
