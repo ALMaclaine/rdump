@@ -31,11 +31,13 @@ fn config_path_and_show_work() {
     .expect("write fixture file");
 
     let mut path_cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    // The global file is per-user, never `<cwd>/.rdump/config.toml`.
     let _cmd = path_cmd.current_dir(dir.path()).args(["config", "path"]);
     let _assert = path_cmd
         .assert()
         .success()
-        .stdout(predicate::str::contains(".rdump/config.toml"));
+        .stdout(predicate::str::contains("rdump/config.toml"))
+        .stdout(predicate::str::contains(".rdump/config.toml").not());
 
     let mut show_cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
     let _cmd_2 = show_cmd.current_dir(dir.path()).args(["config", "show"]);

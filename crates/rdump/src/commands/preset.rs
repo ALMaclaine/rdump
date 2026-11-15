@@ -1,5 +1,6 @@
 use crate::PresetAction;
 use crate::config::{self, Config, PresetDefinition};
+use crate::formatter::escape_human_text;
 use anyhow::{Result, anyhow};
 use std::io::{self, Write};
 
@@ -25,19 +26,22 @@ pub fn run_preset(action: PresetAction) -> Result<()> {
                     .map(|key| key.len())
                     .max()
                     .unwrap_or(0);
+                // Preset text can come from a repository's `.rdump.toml`: escape terminal
+                // control characters (Rust-OE INPUT-2).
+                let esc = |text: &str| escape_human_text(text);
                 for (name, preset) in report.resolved_presets {
-                    writeln!(out, "  {name:<max_len$} : {}", preset.query)?;
+                    writeln!(out, "  {:<max_len$} : {}", esc(&name), esc(&preset.query))?;
                     if let Some(description) = preset.description {
-                        writeln!(out, "    description: {description}")?;
+                        writeln!(out, "    description: {}", esc(&description))?;
                     }
                     if !preset.tags.is_empty() {
-                        writeln!(out, "    tags: {}", preset.tags.join(", "))?;
+                        writeln!(out, "    tags: {}", esc(&preset.tags.join(", ")))?;
                     }
                     if !preset.examples.is_empty() {
-                        writeln!(out, "    examples: {}", preset.examples.join(" | "))?;
+                        writeln!(out, "    examples: {}", esc(&preset.examples.join(" | ")))?;
                     }
                     if !preset.includes.is_empty() {
-                        writeln!(out, "    includes: {}", preset.includes.join(", "))?;
+                        writeln!(out, "    includes: {}", esc(&preset.includes.join(", ")))?;
                     }
                 }
             }

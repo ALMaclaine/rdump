@@ -30,12 +30,36 @@ static PARTIAL_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 /// or if flushing, syncing, or renaming fails. Errors raised by writes to the output carry
 /// context naming the partial file; other `render` errors are returned unchanged so their
 /// classification is preserved.
+///
+/// An existing regular-file destination's permissions are copied to the partial file before
+/// the rename, so republishing (for example a 0600 config) does not widen its mode.
 pub(crate) fn publish(
     destination: &Path,
     sync: bool,
     render: impl FnOnce(&mut dyn Write) -> Result<()>,
 ) -> Result<()> {
-    let (file, partial) = create_partial(destination)?;
+    publish_with(destination, sync, render, || partial_candidate(destination))
+}
+
+/// [`publish`] with the partial-name generator as a seam, so tests can plant files and
+/// symlinks at exactly the names that will be tried.
+fn publish_with(
+    destination: &Path,
+    sync: bool,
+    render: impl FnOnce(&mut dyn Write) -> Result<()>,
+    candidates: impl FnMut() -> PathBuf,
+) -> Result<()> {
+    let (file, partial) = create_partial(destination, candidates)?;
+    if let Some(existing) = fs::metadata(destination).ok().filter(fs::Metadata::is_file) {
+        file.set_permissions(existing.permissions())
+            .with_context(|| {
+                format!(
+                    "failed to copy the permissions of {} to {}",
+                    destination.display(),
+                    partial.display()
+                )
+            })?;
+    }
     let mut writer = ObservedWriter::new(BufWriter::new(file));
     let rendered = render(&mut writer);
     let write_failed = writer.write_failed();
@@ -69,10 +93,13 @@ pub(crate) fn publish(
     })
 }
 
-/// Exclusively creates a uniquely named partial sibling of `destination`.
-fn create_partial(destination: &Path) -> Result<(File, PathBuf)> {
+/// Exclusively creates a partial sibling of `destination`, trying names from `candidates`.
+fn create_partial(
+    destination: &Path,
+    mut candidates: impl FnMut() -> PathBuf,
+) -> Result<(File, PathBuf)> {
     for _ in 0..CREATE_ATTEMPTS {
-        let candidate = partial_candidate(destination);
+        let candidate = candidates();
         match OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -159,10 +186,11 @@ impl<W: Write> Write for ObservedWriter<W> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ObservedWriter, publish};
+    use super::{CREATE_ATTEMPTS, ObservedWriter, publish, publish_with};
     use anyhow::anyhow;
     use std::fs;
     use std::io::{self, Write};
+    use std::path::{Path, PathBuf};
 
     struct FailingWriter;
 
@@ -176,7 +204,7 @@ mod tests {
         }
     }
 
-    fn partials_in(dir: &std::path::Path) -> Vec<String> {
+    fn partials_in(dir: &Path) -> Vec<String> {
         fs::read_dir(dir)
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
@@ -223,6 +251,19 @@ mod tests {
         assert_eq!(partials_in(dir.path()).len(), 2);
     }
 
+    /// Names `<dir>/cand-0.partial`, `<dir>/cand-1.partial`, … in order.
+    fn numbered(dir: &Path) -> impl FnMut() -> PathBuf {
+        let dir = dir.to_path_buf();
+        let mut next = 0u32;
+        move || {
+            let name = dir.join(format!("cand-{next}.partial"));
+            next += 1;
+            name
+        }
+    }
+
+    /// The planted symlink sits at the exact name `publish` tries first, so writing through
+    /// it (for example `create(true)` instead of `create_new(true)`) clobbers the victim.
     #[cfg(unix)]
     #[test]
     fn planted_partial_symlink_is_never_written_through() {
@@ -230,8 +271,14 @@ mod tests {
         let victim = dir.path().join("victim.txt");
         fs::write(&victim, "precious").unwrap();
         let dest = dir.path().join("out.txt");
-        std::os::unix::fs::symlink(&victim, dir.path().join("out.txt.partial")).unwrap();
-        publish(&dest, false, |writer| Ok(writer.write_all(b"results")?)).unwrap();
+        std::os::unix::fs::symlink(&victim, dir.path().join("cand-0.partial")).unwrap();
+        publish_with(
+            &dest,
+            false,
+            |writer| Ok(writer.write_all(b"results")?),
+            numbered(dir.path()),
+        )
+        .unwrap();
         assert_eq!(fs::read_to_string(&victim).unwrap(), "precious");
         assert_eq!(fs::read_to_string(&dest).unwrap(), "results");
         assert!(
@@ -239,6 +286,59 @@ mod tests {
                 .unwrap()
                 .file_type()
                 .is_symlink()
+        );
+        assert!(
+            fs::symlink_metadata(dir.path().join("cand-0.partial"))
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "the planted name is skipped, not replaced"
+        );
+    }
+
+    #[test]
+    fn name_collisions_are_retried_and_then_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("out.txt");
+        fs::write(dir.path().join("cand-0.partial"), "someone else's").unwrap();
+        fs::write(dir.path().join("cand-1.partial"), "someone else's").unwrap();
+        publish_with(
+            &dest,
+            false,
+            |writer| Ok(writer.write_all(b"results")?),
+            numbered(dir.path()),
+        )
+        .expect("the third name is free");
+        assert_eq!(fs::read_to_string(&dest).unwrap(), "results");
+        assert_eq!(
+            fs::read_to_string(dir.path().join("cand-0.partial")).unwrap(),
+            "someone else's",
+            "an existing partial is never truncated"
+        );
+
+        let taken = dir.path().join("taken.partial");
+        fs::write(&taken, "x").unwrap();
+        let err = publish_with(&dest, false, |_| Ok(()), || taken.clone())
+            .expect_err("every candidate exists");
+        assert!(
+            err.to_string()
+                .contains(&format!("after {CREATE_ATTEMPTS} attempts")),
+            "{err:#}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn republishing_keeps_the_destination_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("out.txt");
+        fs::write(&dest, "old").unwrap();
+        fs::set_permissions(&dest, fs::Permissions::from_mode(0o600)).unwrap();
+        publish(&dest, false, |writer| Ok(writer.write_all(b"new")?)).unwrap();
+        assert_eq!(
+            fs::metadata(&dest).unwrap().permissions().mode() & 0o777,
+            0o600
         );
     }
 

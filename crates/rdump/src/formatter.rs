@@ -16,7 +16,9 @@ pub use report::{
     print_contract_path_items, print_path_output, print_path_output_with_backend,
     print_report_output,
 };
-pub(crate) use shared::{format_mode, report_stderr_note};
+pub(crate) use shared::{
+    escape_human_text, format_mode, neutralize_terminal_controls, report_stderr_note,
+};
 
 #[cfg(test)]
 pub(crate) use shared::get_contextual_line_ranges;

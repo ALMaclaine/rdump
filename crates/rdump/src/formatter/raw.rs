@@ -169,7 +169,7 @@ fn print_markdown_format(
             if index > 0 {
                 writeln!(writer, "\n---\n")?;
             }
-            writeln!(writer, "File: {}", path.display())?;
+            writeln!(writer, "File: {}", display_path_text(path))?;
             writeln!(writer, "---")?;
         }
         let Some(content) = read_file_content(backend, path)? else {
@@ -287,7 +287,7 @@ fn print_hunks_format(
             if index > 0 {
                 writeln!(writer, "\n---\n")?;
             }
-            writeln!(writer, "File: {}", path.display())?;
+            writeln!(writer, "File: {}", display_path_text(path))?;
             writeln!(writer, "---")?;
         }
         let Some(content) = read_file_content(backend, path)? else {

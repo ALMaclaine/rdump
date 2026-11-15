@@ -121,6 +121,50 @@ mod tests {
         }
     }
 
+    /// Pins the segment-length rule at its boundary and away from offset 0, where a
+    /// subtraction/addition mix-up or a weakened `&&` would go unnoticed.
+    #[test]
+    fn jwt_detection_requires_both_segments_at_full_length() {
+        let header = |len: usize| format!("eyJ{}", "a".repeat(len - 3));
+        let payload = |len: usize| "b".repeat(len);
+        let min = JWT_MIN_SEGMENT_BYTES;
+
+        assert!(contains_jwt(&format!("{}.{}", header(min), payload(min))));
+        assert!(!contains_jwt(&format!(
+            "{}.{}",
+            header(min - 1),
+            payload(min)
+        )));
+        assert!(!contains_jwt(&format!(
+            "{}.{}",
+            header(min),
+            payload(min - 1)
+        )));
+        assert!(
+            !contains_jwt(&format!("{}.", header(min + 10))),
+            "a long header followed by a dot and no payload"
+        );
+        assert!(
+            !contains_jwt(&format!("{} {}", header(min + 10), payload(min))),
+            "a long header without the dot"
+        );
+
+        // The same shapes far from the start of the content.
+        let pad = "x ".repeat(40);
+        assert!(contains_jwt(&format!(
+            "{pad}{}.{}",
+            header(min),
+            payload(min)
+        )));
+        assert!(!contains_jwt(&format!(
+            "{pad}{}.{}",
+            header(min - 1),
+            payload(min)
+        )));
+        assert!(!contains_jwt(&format!("{pad}eyJab.{}", payload(min + 5))));
+        assert!(!contains_jwt(&format!("{pad}{}.ab", header(min + 5))));
+    }
+
     #[test]
     fn max_file_size_is_ten_mebibytes() {
         assert_eq!(MAX_FILE_SIZE, 10_485_760);

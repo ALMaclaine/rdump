@@ -1,6 +1,9 @@
 use crate::{ColorChoice, SearchArgs, SearchOptions, SearchReport, SearchRuntime, SearchStats};
 use anyhow::{Context, Result};
-use rdump_contracts::{ErrorMode, LimitValue, Limits, OutputMode, SearchRequest};
+use rdump_contracts::{
+    ErrorCode, ErrorMode, LimitValue, Limits, OutputMode, SearchRequest, SearchStatus,
+};
+use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::{self, BufWriter, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -13,6 +16,122 @@ use crate::formatter::{self, report_stderr_note};
 /// A legacy `(display path, matched ranges)` pair returned by [`perform_search`].
 type LegacyMatch = (PathBuf, Vec<Range>);
 
+/// `truncation_reason` of a search stopped by its execution budget.
+const EXECUTION_BUDGET_REASON: &str = "execution_budget";
+
+/// Returned by [`run_search`] after complete output was rendered for a search that its
+/// execution budget cut short; `main` maps it to exit status 3 (Rust-OE CLI-2).
+///
+/// The stderr summary has already been written when this is returned, so `main` does not
+/// print it again.
+#[derive(Debug)]
+pub struct IncompleteSearch {
+    /// Why the results are incomplete (currently always `execution_budget`).
+    pub truncation_reason: String,
+}
+
+impl std::fmt::Display for IncompleteSearch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "search results are incomplete ({})",
+            self.truncation_reason
+        )
+    }
+}
+
+impl std::error::Error for IncompleteSearch {}
+
+/// How complete a rendered search was, summarized on stderr when not a full success.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Completeness {
+    status: SearchStatus,
+    errors: usize,
+    truncation_reason: Option<String>,
+}
+
+impl Completeness {
+    const fn full() -> Self {
+        Self {
+            status: SearchStatus::FullSuccess,
+            errors: 0,
+            truncation_reason: None,
+        }
+    }
+
+    fn from_response(response: &rdump_contracts::SearchResponse) -> Self {
+        Self {
+            status: response.status,
+            errors: response.errors.len(),
+            truncation_reason: response.truncation_reason.clone(),
+        }
+    }
+
+    /// Per-file errors skipped under `skip_errors` appear as error-level diagnostics.
+    fn from_report(report: &SearchReport) -> Self {
+        let errors = report
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.level == crate::content::DiagnosticLevel::Error)
+            .count();
+        let status = if errors > 0 {
+            SearchStatus::PartialSuccess
+        } else {
+            report.status()
+        };
+        Self {
+            status,
+            errors,
+            truncation_reason: None,
+        }
+    }
+
+    fn budget_exhausted(&self) -> bool {
+        self.truncation_reason.as_deref() == Some(EXECUTION_BUDGET_REASON)
+    }
+
+    /// Whether results are missing, rather than present with content withheld by policy.
+    fn missing_results(&self) -> bool {
+        self.errors > 0 || self.truncation_reason.is_some()
+    }
+
+    /// The one-line stderr summary, or `None` for a full success.
+    fn summary(&self, output: Option<&Path>) -> Option<String> {
+        if self.status == SearchStatus::FullSuccess {
+            return None;
+        }
+        let status = serde_json::to_value(self.status)
+            .ok()
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .unwrap_or_else(|| format!("{:?}", self.status));
+        let mut line = if self.missing_results() {
+            format!("rdump: warning: results are incomplete (status {status}")
+        } else {
+            format!("rdump: note: search status {status}")
+        };
+        // Writing to a String cannot fail.
+        if self.errors > 0 {
+            let plural = if self.errors == 1 { "" } else { "s" };
+            let _infallible = write!(line, "; {} error{plural}", self.errors);
+        }
+        if let Some(reason) = &self.truncation_reason {
+            let _infallible = write!(line, "; truncated by {reason}");
+        }
+        if self.missing_results() {
+            line.push(')');
+            if let Some(path) = output {
+                let _infallible = write!(
+                    line,
+                    "; {} holds the incomplete results",
+                    formatter::escape_human_text(&path.display().to_string())
+                );
+            }
+            line.push_str("; set RDUMP_LOG_DIAGNOSTICS=1 or use --format json for details");
+        }
+        Some(line)
+    }
+}
+
 /// The main entry point for the `search` command.
 ///
 /// Output goes to stdout, or to `--output PATH`. A regular-file destination is
@@ -22,9 +141,16 @@ type LegacyMatch = (PathBuf, Vec<Range>);
 /// previous complete `PATH`
 /// (Rust-OE CLI-4). Non-regular destinations (FIFOs, devices) are written directly.
 ///
+/// Incomplete results are never silent (Rust-OE CLI-2, CLI-4). Unless the format is
+/// JSON (whose payload carries `status`, `errors`, and `truncation_reason`), a search that
+/// is not a full success writes one summary line to stderr after its output, naming the
+/// error count, the truncation reason, and an incomplete `--output` file. Results skipped
+/// after per-file errors under `skip_errors` still exit 0; a search cut short by its
+/// execution budget returns [`IncompleteSearch`] (exit status 3) in every format.
+///
 /// # Errors
-/// Returns an error for an invalid query or request, a search failure, or a failed
-/// write, flush, or rename of the output (Rust-OE CLI-1).
+/// Returns an error for an invalid query or request, a search failure, a failed
+/// write, flush, or rename of the output (Rust-OE CLI-1), or [`IncompleteSearch`].
 pub fn run_search(mut args: SearchArgs) -> Result<()> {
     if args.no_headers && args.find {
         report_stderr_note(format_args!(
@@ -53,24 +179,88 @@ pub fn run_search(mut args: SearchArgs) -> Result<()> {
         }
     };
 
-    match args.output.clone() {
-        Some(output_path) => write_to_file(&output_path, |writer| {
-            render_search(&args, use_color, writer)
-        }),
+    // Content is neutralized only for a human reading a terminal: `cat`, JSON, and files
+    // written with `--output` keep the exact bytes.
+    let neutralize = args.output.is_none()
+        && !matches!(args.format, crate::Format::Cat | crate::Format::Json)
+        && io::stdout().is_terminal();
+    let render = RenderSettings {
+        use_color,
+        neutralize_controls: neutralize,
+    };
+
+    let completeness = match args.output.clone() {
+        Some(output_path) => {
+            let mut completeness = Completeness::full();
+            write_to_file(&output_path, |writer| {
+                completeness = render_search(&args, render, writer)?;
+                Ok(())
+            })?;
+            completeness
+        },
         None => {
             let mut stdout = ObservedWriter::new(io::stdout());
-            let rendered = render_search(&args, use_color, &mut stdout);
+            let rendered = render_search(&args, render, &mut stdout);
             if stdout.write_failed() {
-                return rendered.context("failed to write results to stdout");
+                return rendered
+                    .map(|_| ())
+                    .context("failed to write results to stdout");
             }
-            rendered?;
-            stdout.flush().context("failed to flush stdout")
+            let completeness = rendered?;
+            stdout.flush().context("failed to flush stdout")?;
+            completeness
         },
+    };
+
+    if !matches!(args.format, crate::Format::Json)
+        && let Some(summary) = completeness.summary(args.output.as_deref())
+    {
+        report_stderr_note(format_args!("{summary}"));
     }
+    if completeness.budget_exhausted() {
+        return Err(IncompleteSearch {
+            truncation_reason: EXECUTION_BUDGET_REASON.to_string(),
+        }
+        .into());
+    }
+    Ok(())
+}
+
+/// Output decoration chosen once per run.
+#[derive(Debug, Clone, Copy)]
+struct RenderSettings {
+    use_color: bool,
+    /// Replace terminal control characters in rendered content (stdout is a terminal).
+    neutralize_controls: bool,
+}
+
+/// Rejects a `--language-override` that names no known language profile, instead of
+/// silently matching nothing.
+fn validate_language_override(args: &SearchArgs) -> Result<()> {
+    let Some(language) = args.language_override.as_deref() else {
+        return Ok(());
+    };
+    if crate::predicates::code_aware::profiles::find_canonical_language_profile(language).is_some()
+    {
+        return Ok(());
+    }
+    Err(crate::request::classify_as(
+        ErrorCode::InvalidRequest,
+        anyhow::anyhow!(
+            "Unknown --language-override '{}'; run `rdump lang list` for supported languages",
+            formatter::escape_human_text(language)
+        ),
+    ))
 }
 
 /// Runs the search described by `args` and renders it to `writer`.
-fn render_search(args: &SearchArgs, use_color: bool, mut writer: &mut dyn Write) -> Result<()> {
+fn render_search(
+    args: &SearchArgs,
+    settings: RenderSettings,
+    mut writer: &mut dyn Write,
+) -> Result<Completeness> {
+    validate_language_override(args)?;
+    let use_color = settings.use_color;
     let request = search_request_from_args(args);
     let options = crate::request::search_options_from_request(&request);
     let query = args.query.as_deref().unwrap_or("");
@@ -85,10 +275,10 @@ fn render_search(args: &SearchArgs, use_color: bool, mut writer: &mut dyn Write)
         let response = crate::request::execute_search_request(&json_request)?;
         serde_json::to_writer_pretty(&mut writer, &response)?;
         writer.write_all(b"\n")?;
-        return Ok(());
+        return Ok(Completeness::from_response(&response));
     }
 
-    match args.format {
+    let completeness = match args.format {
         crate::Format::Paths | crate::Format::Find => {
             let response = crate::request::execute_search_request(&request)?;
             formatter::print_contract_path_items(
@@ -98,10 +288,15 @@ fn render_search(args: &SearchArgs, use_color: bool, mut writer: &mut dyn Write)
                 args.time_format,
             )?;
             maybe_log_contract_diagnostics(&response.diagnostics);
+            maybe_log_contract_errors(&response.errors);
+            Completeness::from_response(&response)
         },
         crate::Format::Summary => {
-            let report =
-                apply_cli_output_preferences(crate::search_with_stats(query, options)?, args);
+            let report = apply_cli_output_preferences(
+                crate::search_with_stats(query, options)?,
+                args,
+                settings,
+            );
             for result in &report.results {
                 let single = SearchReport {
                     results: vec![result.clone()],
@@ -121,6 +316,7 @@ fn render_search(args: &SearchArgs, use_color: bool, mut writer: &mut dyn Write)
                 )?;
             }
             maybe_log_diagnostics(&report.diagnostics);
+            Completeness::from_report(&report)
         },
         crate::Format::Json
         | crate::Format::Cat
@@ -129,8 +325,11 @@ fn render_search(args: &SearchArgs, use_color: bool, mut writer: &mut dyn Write)
         | crate::Format::Diagnostics
         | crate::Format::Matches
         | crate::Format::Snippets => {
-            let report =
-                apply_cli_output_preferences(crate::search_with_stats(query, options)?, args);
+            let report = apply_cli_output_preferences(
+                crate::search_with_stats(query, options)?,
+                args,
+                settings,
+            );
             formatter::print_report_output(
                 &mut writer,
                 &report,
@@ -143,10 +342,11 @@ fn render_search(args: &SearchArgs, use_color: bool, mut writer: &mut dyn Write)
                 args.time_format,
             )?;
             maybe_log_diagnostics(&report.diagnostics);
+            Completeness::from_report(&report)
         },
-    }
+    };
 
-    Ok(())
+    Ok(completeness)
 }
 
 /// Publishes `render`'s output at `destination` (Rust-OE CLI-4).
@@ -179,13 +379,32 @@ fn write_to_file(
     crate::atomic_write::publish(destination, false, render)
 }
 
-fn apply_cli_output_preferences(mut report: SearchReport, args: &SearchArgs) -> SearchReport {
+fn apply_cli_output_preferences(
+    mut report: SearchReport,
+    args: &SearchArgs,
+    settings: RenderSettings,
+) -> SearchReport {
     for result in &mut report.results {
         result.path = apply_cli_path_display(result.file_identity(), args.path_display);
         if matches!(args.line_endings, crate::LineEndingModeFlag::Normalize) {
             result.content = normalize_line_endings(&result.content);
             for matched in &mut result.matches {
                 matched.text = normalize_line_endings(&matched.text);
+            }
+        }
+        if settings.neutralize_controls {
+            // Length-preserving, so match byte ranges and columns stay valid.
+            if let std::borrow::Cow::Owned(safe) =
+                formatter::neutralize_terminal_controls(&result.content)
+            {
+                result.content = safe;
+            }
+            for matched in &mut result.matches {
+                if let std::borrow::Cow::Owned(safe) =
+                    formatter::neutralize_terminal_controls(&matched.text)
+                {
+                    matched.text = safe;
+                }
             }
         }
     }
@@ -258,6 +477,19 @@ fn maybe_log_contract_diagnostics(diagnostics: &[rdump_contracts::SearchDiagnost
                 diagnostic.level, diagnostic.kind, diagnostic.message
             ));
         }
+    }
+}
+
+/// Under `RDUMP_LOG_DIAGNOSTICS`, also lists the per-file errors of path-only output.
+fn maybe_log_contract_errors(errors: &[rdump_contracts::ContractError]) {
+    let enabled = std::env::var("RDUMP_LOG_DIAGNOSTICS")
+        .ok()
+        .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"));
+    if !enabled {
+        return;
+    }
+    for error in errors {
+        report_stderr_note(format_args!("[error] {}", error.message));
     }
 }
 

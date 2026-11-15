@@ -77,9 +77,52 @@ pub(crate) fn print_content_with_style(
 /// Rust-OE CLI-1: stdout write failures propagate as errors; a failure to write this
 /// advisory stderr note has nowhere else to be reported and must not abort output,
 /// so it is explicitly discarded.
+///
+/// Notes often name files from the searched tree, so terminal control characters are
+/// escaped (Rust-OE INPUT-2): a file name cannot retitle, clear, or rewrite the terminal.
 pub(crate) fn report_stderr_note(note: std::fmt::Arguments<'_>) {
+    let text = escape_terminal_controls(&note.to_string());
     let mut stderr = io::stderr().lock();
-    drop(writeln!(stderr, "{note}"));
+    drop(writeln!(stderr, "{text}"));
+}
+
+/// Escapes terminal control characters other than newline and tab as `\u{..}`, for
+/// diagnostics that may embed untrusted names but legitimately span lines.
+pub(crate) fn escape_terminal_controls(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if ch.is_control() && ch != '\n' && ch != '\t' {
+            // Writing to a String cannot fail.
+            let _infallible = write!(out, "\\u{{{:x}}}", u32::from(ch));
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// Replaces terminal control characters in untrusted content with `?` while keeping every
+/// byte offset valid: a one-byte C0 control or DEL becomes `?`, a two-byte C1 control
+/// becomes `??`. Tab, newline, and carriage return are kept.
+///
+/// Used for human output on a terminal, where an embedded `ESC ]0;…` or `ESC [2J` would
+/// otherwise retitle or clear the user's terminal (Rust-OE INPUT-2).
+pub(crate) fn neutralize_terminal_controls(text: &str) -> std::borrow::Cow<'_, str> {
+    let is_hostile = |ch: char| ch.is_control() && !matches!(ch, '\t' | '\n' | '\r');
+    if !text.chars().any(is_hostile) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if is_hostile(ch) {
+            for _ in 0..ch.len_utf8() {
+                out.push('?');
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    std::borrow::Cow::Owned(out)
 }
 
 pub(crate) fn content_notice(result: &SearchResult) -> String {
@@ -337,10 +380,78 @@ fn merge_line_ranges(mut line_ranges: Vec<StdRange<usize>>) -> Vec<StdRange<usiz
 #[cfg(test)]
 mod bounds_tests {
     use super::{
-        HIGHLIGHT_MAX_LINE_BYTES, get_contextual_line_ranges_from_matches, highlighting_is_bounded,
-        print_highlighted_content, snippet_range_for_match,
+        ContentStyle, HIGHLIGHT_MAX_CONTENT_BYTES, HIGHLIGHT_MAX_LINE_BYTES,
+        escape_terminal_controls, get_contextual_line_ranges_from_matches, highlighting_is_bounded,
+        neutralize_terminal_controls, print_content_with_style, print_highlighted_content,
+        snippet_range_for_match,
     };
     use std::time::{Duration, Instant};
+
+    fn render(content: &str, use_color: bool) -> String {
+        let mut out = Vec::new();
+        print_content_with_style(
+            &mut out,
+            content,
+            "rs",
+            ContentStyle {
+                with_line_numbers: false,
+                use_color,
+            },
+            0,
+        )
+        .unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn small_content_is_highlighted() {
+        let rendered = render("fn main() {}\n", true);
+        assert!(rendered.contains("\x1b["), "colored: {rendered:?}");
+        let mut direct = Vec::new();
+        print_highlighted_content(&mut direct, "fn main() {}\n", "rs", false, 0).unwrap();
+        assert!(String::from_utf8(direct).unwrap().contains("\x1b["));
+    }
+
+    #[test]
+    fn content_bound_accepts_the_limit_and_rejects_one_more_byte() {
+        let line = format!("{}\n", "a".repeat(63));
+        let at_limit = line.repeat(HIGHLIGHT_MAX_CONTENT_BYTES / line.len());
+        assert_eq!(at_limit.len(), HIGHLIGHT_MAX_CONTENT_BYTES);
+        assert!(highlighting_is_bounded(&at_limit));
+        assert!(!highlighting_is_bounded(&format!("{at_limit}b")));
+    }
+
+    #[test]
+    fn oversized_content_with_short_lines_renders_plain() {
+        let content = "let x = 1;\n".repeat(HIGHLIGHT_MAX_CONTENT_BYTES / 11 + 1);
+        assert!(content.len() > HIGHLIGHT_MAX_CONTENT_BYTES);
+        assert_eq!(render(&content, true), content, "rendered without escapes");
+    }
+
+    #[test]
+    fn terminal_controls_are_neutralized_without_moving_offsets() {
+        let hostile = "a\u{1b}]0;PWNED\u{7}\u{1b}[2J\u{9b}b\tc\r\n";
+        let safe = neutralize_terminal_controls(hostile);
+        assert_eq!(safe.len(), hostile.len(), "byte offsets stay valid");
+        assert!(
+            !safe
+                .chars()
+                .any(|ch| ch.is_control() && !"\t\r\n".contains(ch))
+        );
+        assert_eq!(safe, "a?]0;PWNED??[2J??b\tc\r\n");
+        assert!(matches!(
+            neutralize_terminal_controls("plain\n"),
+            std::borrow::Cow::Borrowed(_)
+        ));
+    }
+
+    #[test]
+    fn stderr_text_escapes_controls_but_keeps_lines() {
+        assert_eq!(
+            escape_terminal_controls("x\u{1b}]0;T\u{7}.txt\n  --> 1:1"),
+            "x\\u{1b}]0;T\\u{7}.txt\n  --> 1:1"
+        );
+    }
 
     fn matched(line: usize) -> crate::Match {
         crate::Match {
