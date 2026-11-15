@@ -1484,29 +1484,28 @@ fn search_cancelled_result() -> McpResult<ToolResult> {
     tool_error_result(&error, format!("Search cancelled: {}", error.message))
 }
 
-fn default_max_concurrent_searches() -> usize {
-    std::env::var("RDUMP_MCP_MAX_CONCURRENT_SEARCHES")
+/// A positive numeric `RDUMP_MCP_*` setting, parsed as [`check_environment`]
+/// validates it (surrounding whitespace is ignored); `None` when unset, zero,
+/// or invalid.
+fn positive_env_setting<T: std::str::FromStr + PartialOrd + Default>(name: &str) -> Option<T> {
+    std::env::var(name)
         .ok()
-        .and_then(|value| value.parse::<usize>().ok())
-        .filter(|value| *value > 0)
+        .and_then(|value| value.trim().parse::<T>().ok())
+        .filter(|value| *value > T::default())
+}
+
+fn default_max_concurrent_searches() -> usize {
+    positive_env_setting("RDUMP_MCP_MAX_CONCURRENT_SEARCHES")
         .unwrap_or_else(rdump::default_max_concurrent_searches)
 }
 
 fn default_session_ttl() -> Duration {
-    std::env::var("RDUMP_MCP_SESSION_TTL_SECONDS")
-        .ok()
-        .and_then(|value| value.parse::<u64>().ok())
-        .filter(|value| *value > 0)
-        .map(Duration::from_secs)
-        .unwrap_or_else(|| Duration::from_secs(15 * 60))
+    positive_env_setting("RDUMP_MCP_SESSION_TTL_SECONDS")
+        .map_or_else(|| Duration::from_secs(15 * 60), Duration::from_secs)
 }
 
 fn default_max_cached_sessions() -> usize {
-    std::env::var("RDUMP_MCP_MAX_CACHED_SESSIONS")
-        .ok()
-        .and_then(|value| value.parse::<usize>().ok())
-        .filter(|value| *value > 0)
-        .unwrap_or(16)
+    positive_env_setting("RDUMP_MCP_MAX_CACHED_SESSIONS").unwrap_or(16)
 }
 
 /// Environment variable bounding the estimated pager state of all cached
@@ -1538,11 +1537,7 @@ fn cached_bytes(sessions: &SessionMap) -> usize {
 }
 
 fn queue_overload_threshold_millis() -> u64 {
-    std::env::var("RDUMP_MCP_QUEUE_OVERLOAD_MILLIS")
-        .ok()
-        .and_then(|value| value.parse::<u64>().ok())
-        .filter(|value| *value > 0)
-        .unwrap_or(200)
+    positive_env_setting("RDUMP_MCP_QUEUE_OVERLOAD_MILLIS").unwrap_or(200)
 }
 
 fn tool_schema<T: schemars::JsonSchema>() -> ToolInputSchema {

@@ -1381,3 +1381,34 @@ async fn e2e_invalid_numeric_setting_fails_startup() -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+/// Audit (a6): startup validation trimmed whitespace and accepted ` 3`, but the
+/// settings were then read untrimmed, failed to parse, and silently fell back
+/// to their defaults. A value startup accepts must be the value used.
+#[tokio::test]
+async fn e2e_numeric_settings_accepted_at_startup_are_applied() -> anyhow::Result<()> {
+    let mut child = spawn_raw_server_with_env(&[
+        ("RDUMP_MCP_MAX_CACHED_SESSIONS", std::ffi::OsStr::new(" 3")),
+        ("RDUMP_MCP_SESSION_TTL_SECONDS", std::ffi::OsStr::new("7 ")),
+    ])?;
+    let mut stdin = child.stdin.take().context("missing stdin pipe")?;
+    let mut reader = BufReader::new(child.stdout.take().context("missing stdout pipe")?);
+    initialize_raw(&mut stdin, &mut reader).await?;
+    write_json_line(
+        &mut stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "resources/read",
+            "params": { "uri": "rdump://docs/session-cache" }
+        }),
+    )
+    .await?;
+    let text = read_until_id(&mut reader, 2, &[]).await?.to_string();
+    ensure!(
+        text.contains("max_cached_sessions=3") && text.contains("session_ttl_seconds=7"),
+        "the padded settings are applied: {text}"
+    );
+    drop(stdin);
+    shutdown_raw_server(child).await
+}
