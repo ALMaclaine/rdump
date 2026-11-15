@@ -87,10 +87,24 @@ fn contains_jwt(content: &str) -> bool {
 ///
 /// `path` or `root` cannot be canonicalized (missing, unreadable), or `path` resolves
 /// outside `root`.
+#[expect(
+    clippy::ptr_arg,
+    reason = "published 0.1.x signature; `&PathBuf` is kept for compatibility"
+)]
 pub fn safe_canonicalize(path: &PathBuf, root: &PathBuf) -> anyhow::Result<PathBuf> {
     let canonical_root = dunce::canonicalize(root)?;
+    canonicalize_under(path, &canonical_root)
+}
+
+/// [`safe_canonicalize`] with the root already canonicalized, for walks that check every file
+/// against the same root (canonicalizing the root again per file cost one extra `realpath` of
+/// the root for every file searched).
+pub(crate) fn canonicalize_under(
+    path: &std::path::Path,
+    canonical_root: &std::path::Path,
+) -> anyhow::Result<PathBuf> {
     let canonical = dunce::canonicalize(path)?;
-    if !canonical.starts_with(&canonical_root) {
+    if !canonical.starts_with(canonical_root) {
         anyhow::bail!(
             "Path {} escapes root {}",
             canonical.display(),

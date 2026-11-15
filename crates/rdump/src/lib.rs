@@ -95,6 +95,7 @@ mod execution;
 pub mod formatter;
 /// Resource limits and safety bounds used during discovery and content loading.
 pub mod limits;
+pub(crate) mod parse_gate;
 pub mod parser;
 /// Query planning: validation, preset expansion, explanation, and staged evaluation plans.
 pub mod planner;

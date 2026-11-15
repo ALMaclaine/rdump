@@ -1,0 +1,286 @@
+//! Process-wide bound on the source bytes whose syntax trees are held at once.
+//!
+//! Tree-sitter needs far more memory than the source it parses: about 90 bytes per source byte
+//! for ordinary minified JavaScript and up to about 450 for bracket-dense input (10 MiB of
+//! source peaked at 4.6 GB). Each file is capped at [`MAX_FILE_SIZE`], but concurrent searches
+//! (the MCP server runs one per available CPU by default, and library callers may run any
+//! number) multiplied that per-file peak: four concurrent searches of a 10 MiB JavaScript file
+//! peaked at 3.5 GB. Rust-OE INPUT-1 asks for limits before materialization, so every parse
+//! takes a [`ParsePermit`] weighted by its source length from one gate whose capacity is
+//! [`MAX_CONCURRENT_PARSE_BYTES`], and holds it for as long as the tree is cached.
+//!
+//! Permits are granted in arrival order (a large file is not starved by a stream of small
+//! ones). A request larger than the capacity runs alone. A waiter gives up when its deadline
+//! passes, which the caller reports like a parse stopped by its budget; without a deadline it
+//! waits for the parses ahead of it, which are themselves bounded by the file size limit.
+
+use std::collections::BTreeSet;
+use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
+
+use crate::limits::MAX_FILE_SIZE;
+
+/// Source bytes whose syntax trees may be held at once, across every search in the process.
+///
+/// Equal to the per-file limit: one maximum-size file at a time, or any mix of smaller files
+/// that fits (a proposed default; see `docs/rust-oe-decisions.md`).
+pub(crate) const MAX_CONCURRENT_PARSE_BYTES: u64 = MAX_FILE_SIZE;
+
+/// Longest single wait between deadline checks (wake-ups normally come from releases).
+const POLL: Duration = Duration::from_millis(100);
+
+#[derive(Debug, Default)]
+struct GateState {
+    in_use: u64,
+    next_ticket: u64,
+    serving: u64,
+    abandoned: BTreeSet<u64>,
+    #[cfg(test)]
+    peak_in_use: u64,
+}
+
+impl GateState {
+    /// Moves `serving` past tickets whose waiters gave up.
+    fn skip_abandoned(&mut self) {
+        while self.abandoned.remove(&self.serving) {
+            self.serving += 1;
+        }
+    }
+}
+
+/// A FIFO counting gate over source bytes.
+#[derive(Debug)]
+pub(crate) struct ParseGate {
+    capacity: u64,
+    state: Mutex<GateState>,
+    changed: Condvar,
+}
+
+/// Holds `weight` bytes of the gate until dropped.
+#[derive(Debug)]
+pub(crate) struct ParsePermit {
+    gate: &'static ParseGate,
+    weight: u64,
+}
+
+impl Drop for ParsePermit {
+    fn drop(&mut self) {
+        let mut state = self.gate.lock();
+        state.in_use = state.in_use.saturating_sub(self.weight);
+        drop(state);
+        self.gate.changed.notify_all();
+    }
+}
+
+impl ParseGate {
+    pub(crate) const fn new(capacity: u64) -> Self {
+        Self {
+            capacity,
+            state: Mutex::new(GateState {
+                in_use: 0,
+                next_ticket: 0,
+                serving: 0,
+                abandoned: BTreeSet::new(),
+                #[cfg(test)]
+                peak_in_use: 0,
+            }),
+            changed: Condvar::new(),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, GateState> {
+        // A panic while holding this lock leaves the counters consistent (every update is a
+        // single assignment), so a poisoned lock is still usable.
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Waits for `weight` bytes of capacity, in arrival order.
+    ///
+    /// Returns `None` if `deadline` passes first.
+    pub(crate) fn acquire(
+        &'static self,
+        weight: u64,
+        deadline: Option<Instant>,
+    ) -> Option<ParsePermit> {
+        let mut state = self.lock();
+        let ticket = state.next_ticket;
+        state.next_ticket += 1;
+        loop {
+            if self.try_admit(&mut state, ticket, weight) {
+                drop(state);
+                // The next ticket may fit alongside this one.
+                self.changed.notify_all();
+                return Some(ParsePermit { gate: self, weight });
+            }
+            let now = Instant::now();
+            if deadline.is_some_and(|deadline| now >= deadline) {
+                Self::abandon(&mut state, ticket);
+                drop(state);
+                self.changed.notify_all();
+                return None;
+            }
+            let wait = deadline.map_or(POLL, |deadline| (deadline - now).min(POLL));
+            state = self
+                .changed
+                .wait_timeout(state, wait)
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0;
+        }
+    }
+
+    /// Admits `ticket` if it is next in line and its weight fits (an empty gate admits any).
+    fn try_admit(&self, state: &mut GateState, ticket: u64, weight: u64) -> bool {
+        let fits = state.in_use == 0 || state.in_use.saturating_add(weight) <= self.capacity;
+        if state.serving != ticket || !fits {
+            return false;
+        }
+        state.in_use = state.in_use.saturating_add(weight);
+        state.serving += 1;
+        state.skip_abandoned();
+        #[cfg(test)]
+        {
+            state.peak_in_use = state.peak_in_use.max(state.in_use);
+        }
+        true
+    }
+
+    /// Gives up `ticket`'s turn: skipped now if it is being served, otherwise when reached.
+    fn abandon(state: &mut GateState, ticket: u64) {
+        if state.serving == ticket {
+            state.serving += 1;
+            state.skip_abandoned();
+        } else {
+            let _new = state.abandoned.insert(ticket);
+        }
+    }
+
+    #[cfg(test)]
+    fn peak_in_use(&self) -> u64 {
+        self.lock().peak_in_use
+    }
+
+    #[cfg(test)]
+    fn reset_peak(&self) {
+        let mut state = self.lock();
+        state.peak_in_use = state.in_use;
+    }
+}
+
+/// The gate shared by every search in the process.
+pub(crate) fn global() -> &'static ParseGate {
+    static GATE: OnceLock<ParseGate> = OnceLock::new();
+    GATE.get_or_init(|| ParseGate::new(MAX_CONCURRENT_PARSE_BYTES))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn leaked(capacity: u64) -> &'static ParseGate {
+        Box::leak(Box::new(ParseGate::new(capacity)))
+    }
+
+    fn soon(millis: u64) -> Option<Instant> {
+        Some(Instant::now() + Duration::from_millis(millis))
+    }
+
+    #[test]
+    fn permits_that_fit_are_held_together_and_released_on_drop() {
+        let gate = leaked(10);
+        let first = gate.acquire(4, None).expect("fits");
+        let second = gate.acquire(6, None).expect("fits beside the first");
+        assert!(gate.acquire(1, soon(30)).is_none(), "the gate is full");
+        drop(first);
+        let third = gate
+            .acquire(4, soon(1_000))
+            .expect("released capacity is reused");
+        assert_eq!(gate.peak_in_use(), 10);
+        drop((second, third));
+        assert_eq!(gate.lock().in_use, 0);
+    }
+
+    #[test]
+    fn a_request_larger_than_the_capacity_runs_alone() {
+        let gate = leaked(10);
+        let big = gate
+            .acquire(25, None)
+            .expect("an empty gate admits any size");
+        assert!(gate.acquire(1, soon(30)).is_none());
+        drop(big);
+        assert!(gate.acquire(1, soon(1_000)).is_some());
+    }
+
+    #[test]
+    fn waiters_are_served_in_arrival_order_and_abandoned_tickets_are_skipped() {
+        let gate = leaked(10);
+        let holder = gate.acquire(8, None).expect("fits");
+        // Ticket 1 (needs 5) cannot fit; ticket 2 (needs 1) would fit but must not pass it.
+        let large = std::thread::spawn(move || gate.acquire(5, soon(2_000)).map(|_permit| ()));
+        while gate.lock().next_ticket < 2 {
+            std::thread::yield_now();
+        }
+        assert!(
+            gate.acquire(1, soon(50)).is_none(),
+            "a later small request does not overtake the waiting large one"
+        );
+        drop(holder);
+        assert!(
+            large.join().expect("join").is_some(),
+            "the large request ran"
+        );
+        // Ticket 2, abandoned above, no longer blocks the queue.
+        assert!(gate.acquire(10, soon(1_000)).is_some());
+    }
+
+    #[test]
+    fn a_waiter_past_its_deadline_gives_up_and_frees_its_turn() {
+        let gate = leaked(4);
+        let holder = gate.acquire(4, None).expect("fits");
+        let started = Instant::now();
+        assert!(gate.acquire(4, soon(80)).is_none());
+        assert!(started.elapsed() >= Duration::from_millis(80));
+        drop(holder);
+        assert!(gate.acquire(4, soon(1_000)).is_some(), "the queue moved on");
+    }
+
+    /// Concurrent parses through [`crate::evaluator::FileContext`] never hold more than the
+    /// gate's capacity of source bytes at once. Two 6 MiB files would hold 12 MiB together.
+    #[test]
+    fn concurrent_file_parses_stay_within_the_gate() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let source = "var a = [1, 2, 3];\n".repeat(6 * 1024 * 1024 / 19);
+        let paths: Vec<_> = (0..2)
+            .map(|index| {
+                let path = dir.path().join(format!("f{index}.js"));
+                std::fs::write(&path, &source).expect("write");
+                path
+            })
+            .collect();
+        global().reset_peak();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(paths.len()));
+        let workers: Vec<_> = paths
+            .into_iter()
+            .map(|path| {
+                let root = dir.path().to_path_buf();
+                let barrier = std::sync::Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    let mut context = crate::evaluator::FileContext::new(path, root);
+                    let language: tree_sitter::Language = tree_sitter_javascript::LANGUAGE.into();
+                    let _leader = barrier.wait();
+                    context.get_tree("javascript", language).map(|_tree| ())
+                })
+            })
+            .collect();
+        for worker in workers {
+            worker.join().expect("join").expect("parse");
+        }
+        let peak = global().peak_in_use();
+        assert!(
+            peak <= MAX_CONCURRENT_PARSE_BYTES,
+            "{peak} source bytes held at once (capacity {MAX_CONCURRENT_PARSE_BYTES})"
+        );
+        assert!(peak > 0, "the parses went through the gate");
+    }
+}
