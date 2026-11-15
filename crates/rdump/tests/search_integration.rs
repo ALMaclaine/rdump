@@ -4,11 +4,11 @@
 mod linked_deps;
 
 use anyhow::Result;
+#[cfg(unix)]
+use rdump::commands::search::run_search;
 use rdump::commands::search::search_request_from_args;
 use rdump::contracts::SearchItem;
-use rdump::{
-    ColorChoice, Format, SearchArgs, commands::search::run_search, execute_search_request,
-};
+use rdump::{ColorChoice, Format, SearchArgs, execute_search_request};
 use std::fs;
 use std::path::Path;
 use tempfile::tempdir;

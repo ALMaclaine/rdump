@@ -75,8 +75,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: "1.98.1"
+          components: clippy
       - name: Test workspace
         run: cargo test --workspace --all-targets --all-features --locked
+      # Platform `cfg` branches are linted only where they compile: the required `test` lane
+      # runs clippy on Linux, so Windows-only dead code and imports were never linted (CI-5).
+      - name: Clippy (platform cfg branches)
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
   smoke:
     name: smoke

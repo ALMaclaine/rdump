@@ -21,6 +21,7 @@ mod isolated;
 
 #[cfg(feature = "cli")]
 mod stderr_text {
+    #[cfg(unix)]
     use std::fs;
     use std::path::Path;
     use std::process::{Output, Stdio};
@@ -45,6 +46,7 @@ mod stderr_text {
         String::from_utf8_lossy(&output.stderr).into_owned()
     }
 
+    #[cfg(unix)]
     const DETAILS: &str = "; set RDUMP_LOG_DIAGNOSTICS=1 or use --format json for details\n";
 
     /// A query whose error message (from the regex parser) embeds a terminal escape: the
