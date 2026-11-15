@@ -5,9 +5,10 @@
 //!
 //! Trust boundary: MCP clients are trusted with the server process's own
 //! filesystem authority. A client-supplied `root` may name any directory the
-//! process can read; there is no allow-list or confinement beyond rdump's own
-//! root-boundary checks during the walk. Run the server with an account (or
-//! sandbox) whose readable filesystem matches what clients may search.
+//! process can read unless `RDUMP_MCP_ALLOWED_ROOTS` restricts it (a canonical
+//! path-prefix check, not race-free confinement; see [`search::check_root_allowed`]).
+//! Run the server with an account (or sandbox) whose readable filesystem matches
+//! what clients may search.
 
 // Dev-dependencies used only by integration tests, visible to the lib test build
 // (unused_crate_dependencies is forbidden).
@@ -53,6 +54,9 @@ const SESSION_TOKEN_VERSION: &str = "v1";
 
 struct CachedSearchSession {
     pager: rdump::request::SearchRequestPager,
+    /// Token the pager was built with. Cancelling it ends the session: a
+    /// cancelled page is not resumable, so the session is not cached again.
+    cancellation: rdump::SearchCancellationToken,
     created_at: Instant,
     last_accessed: Instant,
 }
@@ -63,6 +67,19 @@ struct SessionCacheMetrics {
     evicted_ttl: AtomicU64,
     evicted_capacity: AtomicU64,
     invalid_tokens: AtomicU64,
+    /// Progress notifications dropped because the bounded queue was full.
+    progress_dropped: AtomicU64,
+}
+
+/// Cancellation state of one in-flight JSON-RPC request.
+///
+/// The stdio transport registers every request before dispatching it, so a
+/// `notifications/cancelled` that arrives before the search starts is not
+/// lost: tokens linked later are cancelled immediately.
+#[derive(Default)]
+struct RequestCancellation {
+    cancelled: bool,
+    tokens: Vec<rdump::SearchCancellationToken>,
 }
 
 #[derive(Clone)]
@@ -75,6 +92,7 @@ struct SearchProgressSink {
 struct SearchProgressEmitter {
     progress_token: String,
     notifications_tx: Sender<JsonRpcNotification>,
+    metrics: Arc<SessionCacheMetrics>,
 }
 
 /// Cached continuation sessions keyed by session id.
@@ -83,6 +101,8 @@ type SessionMap = HashMap<String, CachedSearchSession>;
 type SharedSessions = Arc<Mutex<SessionMap>>;
 /// Progress sinks keyed by JSON-RPC request id.
 type SharedProgressSinks = Arc<Mutex<HashMap<String, SearchProgressSink>>>;
+/// Cancellation state keyed by JSON-RPC request id.
+type SharedCancellations = Arc<Mutex<HashMap<String, RequestCancellation>>>;
 /// Result of running the first page of a new search on the blocking pool.
 type FirstPageOutcome = McpResult<(
     rdump::contracts::SearchResponse,
@@ -102,6 +122,7 @@ pub struct RdumpServer {
     search_semaphore: Arc<Semaphore>,
     search_sessions: SharedSessions,
     progress_sinks: SharedProgressSinks,
+    request_cancellations: SharedCancellations,
     session_metrics: Arc<SessionCacheMetrics>,
     session_ttl: Duration,
     max_cached_sessions: usize,
@@ -137,6 +158,7 @@ impl RdumpServer {
             search_semaphore: Arc::new(Semaphore::new(default_max_concurrent_searches())),
             search_sessions: Arc::new(Mutex::new(HashMap::new())),
             progress_sinks: Arc::new(Mutex::new(HashMap::new())),
+            request_cancellations: Arc::new(Mutex::new(HashMap::new())),
             session_metrics: Arc::new(SessionCacheMetrics::default()),
             session_ttl: default_session_ttl(),
             max_cached_sessions: default_max_cached_sessions(),
@@ -164,7 +186,12 @@ impl RdumpServer {
             }
         }
 
-        let request = match build_search_request(args) {
+        // Building the request may canonicalize `root` against the allow-list,
+        // which is filesystem I/O, so it runs on the blocking pool.
+        let built = tokio::task::spawn_blocking(move || build_search_request(args))
+            .await
+            .map_err(|err| McpError::internal(format!("Search setup task failed: {err}")))?;
+        let request = match built {
             Ok(request) => request,
             Err(err) => {
                 let error = rdump::request::contract_error(
@@ -182,19 +209,25 @@ impl RdumpServer {
         };
         let queue_wait_started = Instant::now();
         self.prune_expired_sessions();
+        // Cancellation contract: the search runs on Tokio's blocking pool, which
+        // cannot abort a started closure. The token is linked to the JSON-RPC
+        // request, so `notifications/cancelled`, transport shutdown, or a dropped
+        // request future (`cancel_on_drop`) fire it and the search stops
+        // cooperatively at its next cancellation check; the blocking thread and
+        // its search permit are released only then. Completed searches disarm
+        // the guard below.
+        let cancellation = rdump::SearchCancellationToken::new();
+        self.link_cancellation(request_id, &cancellation);
+        let mut cancel_on_drop = rdump::CancelOnDrop::new(cancellation.clone());
         let permit = Arc::clone(&self.search_semaphore)
             .acquire_owned()
             .await
             .map_err(|err| McpError::unavailable(format!("Search limiter is closed: {err}")))?;
-        // Cancellation contract: the search runs on Tokio's blocking pool, which
-        // cannot abort a started closure. If this request future is dropped
-        // (client cancellation or session teardown), `cancel_on_drop` fires the
-        // token and the search stops cooperatively at its next cancellation
-        // check; the blocking thread and its search permit are released only
-        // then. Completed searches disarm the guard below.
-        let cancellation = rdump::SearchCancellationToken::new();
+        if cancellation.is_cancelled() {
+            cancel_on_drop.disarm();
+            return search_cancelled_result();
+        }
         let task_cancellation = cancellation.clone();
-        let mut cancel_on_drop = rdump::CancelOnDrop::new(cancellation);
         let progress = request_id.and_then(|request_id| self.progress_emitter(request_id));
         let session_id = SEARCH_SESSION_COUNTER
             .fetch_add(1, Ordering::Relaxed)
@@ -208,7 +241,7 @@ impl RdumpServer {
                 search_runtime,
                 &request,
                 pager_session_id,
-                Some(task_cancellation),
+                Some(task_cancellation.clone()),
             )
             .map_err(|err| McpError::tool_execution_failed("search", err.to_string()))?;
             let response = pager
@@ -218,16 +251,18 @@ impl RdumpServer {
                     }
                 })
                 .map_err(|err| McpError::tool_execution_failed("search", err.to_string()))?;
-            let session = if response.next_offset.is_some() && !pager.is_finished() {
+            let resumable = response.next_offset.is_some()
+                && !pager.is_finished()
+                && !task_cancellation.is_cancelled();
+            let session = resumable.then(|| {
                 let now = Instant::now();
-                Some(CachedSearchSession {
+                CachedSearchSession {
                     pager,
+                    cancellation: task_cancellation,
                     created_at: now,
                     last_accessed: now,
-                })
-            } else {
-                None
-            };
+                }
+            });
             Ok((response, session))
         })
         .await
@@ -273,6 +308,16 @@ impl RdumpServer {
     ) -> McpResult<ToolResult> {
         let queue_wait_started = Instant::now();
         self.prune_expired_sessions();
+        // The session's pager was built with its own token; link it to this
+        // request so cancelling the page (or dropping this future) stops it.
+        // A cancelled page ends the session.
+        let session_cancellation = lock_sessions(&self.search_sessions)
+            .get(session_id)
+            .map(|session| session.cancellation.clone());
+        let mut cancel_on_drop = session_cancellation.map(|token| {
+            self.link_cancellation(request_id, &token);
+            rdump::CancelOnDrop::new(token)
+        });
         let permit = Arc::clone(&self.search_semaphore)
             .acquire_owned()
             .await
@@ -292,13 +337,70 @@ impl RdumpServer {
             }
         })
         .await
-        .map_err(|err| McpError::tool_execution_failed("search", err.to_string()))?;
+        .map_err(|err| McpError::tool_execution_failed("search", err.to_string()));
+        if let Some(guard) = cancel_on_drop.as_mut() {
+            guard.disarm();
+        }
 
-        let mut response = response?;
+        let mut response = response??;
         response.stats.semaphore_wait_millis = elapsed_millis(queue_wait_started);
         self.maybe_attach_queue_overload_diagnostic(&mut response);
         let text = format_search_response_text(&response);
         tool_result(&response, text)
+    }
+
+    /// Registers an in-flight JSON-RPC request so it can be cancelled by id.
+    pub(crate) fn begin_request(&self, request_id: String) {
+        drop(
+            lock_recovering(&self.request_cancellations)
+                .insert(request_id, RequestCancellation::default()),
+        );
+    }
+
+    /// Forgets a finished request's cancellation state.
+    pub(crate) fn end_request(&self, request_id: &str) {
+        drop(lock_recovering(&self.request_cancellations).remove(request_id));
+    }
+
+    /// Cancels the work linked to an in-flight request. Returns `false` when
+    /// no such request is in flight.
+    pub(crate) fn cancel_request(&self, request_id: &str) -> bool {
+        let mut guard = lock_recovering(&self.request_cancellations);
+        let Some(entry) = guard.get_mut(request_id) else {
+            return false;
+        };
+        entry.cancelled = true;
+        for token in &entry.tokens {
+            token.cancel();
+        }
+        true
+    }
+
+    /// Cancels every in-flight request (transport shutdown or client gone).
+    pub(crate) fn cancel_all_requests(&self) {
+        let mut guard = lock_recovering(&self.request_cancellations);
+        for entry in guard.values_mut() {
+            entry.cancelled = true;
+            for token in &entry.tokens {
+                token.cancel();
+            }
+        }
+    }
+
+    /// Ties `token` to `request_id`'s cancellation; cancels it at once if the
+    /// request was already cancelled. A request the transport did not register
+    /// (direct handler use) is left unlinked.
+    fn link_cancellation(&self, request_id: Option<&str>, token: &rdump::SearchCancellationToken) {
+        let Some(request_id) = request_id else {
+            return;
+        };
+        let mut guard = lock_recovering(&self.request_cancellations);
+        if let Some(entry) = guard.get_mut(request_id) {
+            if entry.cancelled {
+                token.cancel();
+            }
+            entry.tokens.push(token.clone());
+        }
     }
 
     pub(crate) fn register_progress_sink(
@@ -327,29 +429,45 @@ impl RdumpServer {
             .map(|sink| SearchProgressEmitter {
                 progress_token: sink.progress_token,
                 notifications_tx: sink.notifications_tx,
+                metrics: Arc::clone(&self.session_metrics),
             })
     }
 
     fn insert_session(&self, session_id: String, session: CachedSearchSession) {
         let mut guard = lock_sessions(&self.search_sessions);
-        prune_expired_sessions_locked(&mut guard, self.session_ttl, &self.session_metrics);
+        let mut removed = prune_expired_sessions_locked(
+            &mut guard,
+            self.session_ttl,
+            Instant::now(),
+            &self.session_metrics,
+        );
         while guard.len() >= self.max_cached_sessions {
             let Some(evicted_id) = least_recently_used_session_id(&guard) else {
                 break;
             };
-            drop(guard.remove(&evicted_id));
+            removed.extend(guard.remove(&evicted_id));
             let _previous_evicted = self
                 .session_metrics
                 .evicted_capacity
                 .fetch_add(1, Ordering::Relaxed);
         }
         drop(guard.insert(session_id, session));
+        drop(guard);
+        // Pagers can hold large result state; free them outside the lock.
+        drop(removed);
         let _previous_created = self.session_metrics.created.fetch_add(1, Ordering::Relaxed);
     }
 
     fn prune_expired_sessions(&self) {
         let mut guard = lock_sessions(&self.search_sessions);
-        prune_expired_sessions_locked(&mut guard, self.session_ttl, &self.session_metrics);
+        let removed = prune_expired_sessions_locked(
+            &mut guard,
+            self.session_ttl,
+            Instant::now(),
+            &self.session_metrics,
+        );
+        drop(guard);
+        drop(removed);
     }
 
     fn maybe_attach_queue_overload_diagnostic(
@@ -387,7 +505,7 @@ impl RdumpServer {
         drop(guard);
 
         format!(
-            "rdump MCP session cache\nactive_sessions={active_sessions}\nretained_bytes={retained_bytes}\noldest_session_age_seconds={oldest_session_age_seconds}\nsession_ttl_seconds={}\nmax_cached_sessions={}\nsessions_created={}\nevicted_ttl={}\nevicted_capacity={}\ninvalid_tokens={}",
+            "rdump MCP session cache\nactive_sessions={active_sessions}\nretained_bytes={retained_bytes}\noldest_session_age_seconds={oldest_session_age_seconds}\nsession_ttl_seconds={}\nmax_cached_sessions={}\nsessions_created={}\nevicted_ttl={}\nevicted_capacity={}\ninvalid_tokens={}\nprogress_dropped={}",
             self.session_ttl.as_secs(),
             self.max_cached_sessions,
             self.session_metrics.created.load(Ordering::Relaxed),
@@ -396,6 +514,9 @@ impl RdumpServer {
                 .evicted_capacity
                 .load(Ordering::Relaxed),
             self.session_metrics.invalid_tokens.load(Ordering::Relaxed),
+            self.session_metrics
+                .progress_dropped
+                .load(Ordering::Relaxed),
         )
     }
 
@@ -438,95 +559,120 @@ impl RdumpServer {
         tool_result(&response, text)
     }
 
-    fn validate_query_tool(&self, args: ValidateQueryArgs) -> McpResult<ToolResult> {
-        let response = match rdump::parser::parse_query(&args.query) {
-            Ok(_) => {
-                let explanation = rdump::explain_query_with_runtime(
-                    &self.search_runtime,
-                    &args.query,
-                    &rdump::SearchOptions::default(),
-                )
-                .ok();
-                ValidateQueryResponse {
-                    schema_version: types::SCHEMA_VERSION.to_string(),
-                    valid: true,
-                    normalized_query: explanation
-                        .as_ref()
-                        .map(|explanation| explanation.effective_query.clone()),
-                    warnings: explanation
-                        .map(|explanation| explanation.notes)
-                        .unwrap_or_default(),
-                    errors: Vec::new(),
-                }
-            },
-            Err(err) => ValidateQueryResponse {
-                schema_version: types::SCHEMA_VERSION.to_string(),
-                valid: false,
-                normalized_query: None,
-                warnings: Vec::new(),
-                errors: vec![rdump::request::contract_error(
-                    types::ErrorCode::QuerySyntax,
-                    err.to_string(),
-                    Some("query".to_string()),
-                    false,
-                    Some(
-                        "Use explain_query to inspect the normalized query and stages.".to_string(),
-                    ),
-                )],
-            },
-        };
-
-        let text = if response.valid {
-            if response.warnings.is_empty() {
-                "Query is valid.".to_string()
-            } else {
-                format!(
-                    "Query is valid with {} warning(s).",
-                    response.warnings.len()
-                )
-            }
-        } else {
-            format!(
-                "Query is invalid: {}",
-                response
-                    .errors
-                    .first()
-                    .map(|error| error.message.as_str())
-                    .unwrap_or("unknown error")
-            )
-        };
-
-        match response.errors.first() {
-            Some(error) if !response.valid => tool_error_result(error, text),
-            Some(_) | None => tool_result(&response, text),
-        }
+    /// Runs `validate_query` on the blocking pool: explaining a valid query
+    /// loads rdump configuration from disk.
+    async fn validate_query_tool(&self, args: ValidateQueryArgs) -> McpResult<ToolResult> {
+        let runtime = self.search_runtime.clone();
+        tokio::task::spawn_blocking(move || validate_query_blocking(&runtime, &args))
+            .await
+            .map_err(|err| McpError::internal(format!("validate_query task failed: {err}")))?
     }
 
-    fn explain_query_tool(&self, args: ExplainQueryArgs) -> McpResult<ToolResult> {
-        let options = rdump::SearchOptions {
-            presets: args.presets,
-            ..Default::default()
-        };
-        match rdump::explain_query_with_runtime(&self.search_runtime, &args.query, &options) {
-            Ok(response) => {
-                let text = format!(
-                    "Effective query: {}\nEstimated cost: {}\nStages: {}",
-                    response.effective_query,
-                    response.estimated_cost,
-                    response
-                        .stages
-                        .iter()
-                        .map(|stage| stage.name.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                );
-                tool_result(&response, text)
-            },
-            Err(err) => {
-                let error = rdump::request::classify_error(&err);
-                tool_error_result(&error, format!("Explain failed: {}", error.message))
-            },
+    /// Runs `explain_query` on the blocking pool after bounding the preset list:
+    /// expansion loads configuration from disk.
+    async fn explain_query_tool(&self, args: ExplainQueryArgs) -> McpResult<ToolResult> {
+        if let Err(err) = search::check_preset_bounds(&args.presets) {
+            return invalid_arguments(&err, "Request at most 64 presets with short names.");
         }
+        let runtime = self.search_runtime.clone();
+        tokio::task::spawn_blocking(move || explain_query_blocking(&runtime, args))
+            .await
+            .map_err(|err| McpError::internal(format!("explain_query task failed: {err}")))?
+    }
+}
+
+fn validate_query_blocking(
+    search_runtime: &rdump::SearchRuntime,
+    args: &ValidateQueryArgs,
+) -> McpResult<ToolResult> {
+    let response = match rdump::parser::parse_query(&args.query) {
+        Ok(_) => {
+            let explanation = rdump::explain_query_with_runtime(
+                search_runtime,
+                &args.query,
+                &rdump::SearchOptions::default(),
+            )
+            .ok();
+            ValidateQueryResponse {
+                schema_version: types::SCHEMA_VERSION.to_string(),
+                valid: true,
+                normalized_query: explanation
+                    .as_ref()
+                    .map(|explanation| explanation.effective_query.clone()),
+                warnings: explanation
+                    .map(|explanation| explanation.notes)
+                    .unwrap_or_default(),
+                errors: Vec::new(),
+            }
+        },
+        Err(err) => ValidateQueryResponse {
+            schema_version: types::SCHEMA_VERSION.to_string(),
+            valid: false,
+            normalized_query: None,
+            warnings: Vec::new(),
+            errors: vec![rdump::request::contract_error(
+                types::ErrorCode::QuerySyntax,
+                err.to_string(),
+                Some("query".to_string()),
+                false,
+                Some("Use explain_query to inspect the normalized query and stages.".to_string()),
+            )],
+        },
+    };
+
+    let text = if response.valid {
+        if response.warnings.is_empty() {
+            "Query is valid.".to_string()
+        } else {
+            format!(
+                "Query is valid with {} warning(s).",
+                response.warnings.len()
+            )
+        }
+    } else {
+        format!(
+            "Query is invalid: {}",
+            response
+                .errors
+                .first()
+                .map(|error| error.message.as_str())
+                .unwrap_or("unknown error")
+        )
+    };
+
+    match response.errors.first() {
+        Some(error) if !response.valid => tool_error_result(error, text),
+        Some(_) | None => tool_result(&response, text),
+    }
+}
+
+fn explain_query_blocking(
+    search_runtime: &rdump::SearchRuntime,
+    args: ExplainQueryArgs,
+) -> McpResult<ToolResult> {
+    let options = rdump::SearchOptions {
+        presets: args.presets,
+        ..Default::default()
+    };
+    match rdump::explain_query_with_runtime(search_runtime, &args.query, &options) {
+        Ok(response) => {
+            let text = format!(
+                "Effective query: {}\nEstimated cost: {}\nStages: {}",
+                response.effective_query,
+                response.estimated_cost,
+                response
+                    .stages
+                    .iter()
+                    .map(|stage| stage.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+            tool_result(&response, text)
+        },
+        Err(err) => {
+            let error = rdump::request::classify_error(&err);
+            tool_error_result(&error, format!("Explain failed: {}", error.message))
+        },
     }
 }
 
@@ -562,13 +708,13 @@ fn parse_session_token(token: &str) -> Result<SessionCursor, String> {
         .map_err(|err| format!("Continuation token offset is not a valid integer: {err}."))?;
     let checksum = parts
         .next()
-        .ok_or_else(|| "Continuation token is missing an integrity checksum.".to_string())?;
+        .ok_or_else(|| "Continuation token is missing its staleness checksum.".to_string())?;
     let expected = session_token_checksum(&session_id, offset);
     let parsed = u64::from_str_radix(checksum, 16)
         .map_err(|err| format!("Continuation token checksum is malformed: {err}."))?;
     if parsed != expected {
         return Err(
-            "Continuation token failed integrity validation. It may be stale, tampered, or from a different schema version."
+            "Continuation token checksum does not match. It may be stale, mistyped, or from a different server version."
                 .to_string(),
         );
     }
@@ -582,6 +728,11 @@ fn format_session_token(session_id: &str, offset: usize) -> String {
     )
 }
 
+/// Staleness check for continuation tokens, not tamper protection: the hash is
+/// unkeyed and session ids are sequential, so a client can forge a matching
+/// token. It only catches tokens from another schema/token version or a
+/// mangled offset; a forged token still has to name a live session in this
+/// process and match its cursor.
 fn session_token_checksum(session_id: &str, offset: usize) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     rdump::contracts::SCHEMA_VERSION.hash(&mut hasher);
@@ -591,20 +742,30 @@ fn session_token_checksum(session_id: &str, offset: usize) -> u64 {
     hasher.finish()
 }
 
+/// Removes sessions idle for longer than `session_ttl` as of `now` and returns
+/// them, so the caller can drop the (possibly large) pagers after unlocking.
 fn prune_expired_sessions_locked(
     sessions: &mut HashMap<String, CachedSearchSession>,
     session_ttl: Duration,
+    now: Instant,
     metrics: &SessionCacheMetrics,
-) {
+) -> Vec<CachedSearchSession> {
     let expired: Vec<_> = sessions
         .iter()
-        .filter(|(_, session)| session.last_accessed.elapsed() > session_ttl)
+        .filter(|(_, session)| session_expired(session, session_ttl, now))
         .map(|(session_id, _)| session_id.clone())
         .collect();
+    let mut removed = Vec::with_capacity(expired.len());
     for session_id in expired {
-        drop(sessions.remove(&session_id));
+        removed.extend(sessions.remove(&session_id));
         let _previous_expired = metrics.evicted_ttl.fetch_add(1, Ordering::Relaxed);
     }
+    removed
+}
+
+/// Whether `session` has been idle for longer than `session_ttl` as of `now`.
+fn session_expired(session: &CachedSearchSession, session_ttl: Duration, now: Instant) -> bool {
+    now.saturating_duration_since(session.last_accessed) > session_ttl
 }
 
 fn least_recently_used_session_id(
@@ -628,24 +789,29 @@ struct SessionCacheHandle {
 /// The session is taken out of the cache while its page runs, so the cache
 /// lock is never held across a search (other requests are not serialized
 /// behind it). A concurrent request for the same session sees it as unknown.
-/// After the page, the session is reinserted unless it is finished; it is also
-/// reinserted after a search error, matching the previous behavior of keeping
-/// a session whose page failed.
+/// After the page, the session is reinserted unless it is finished or was
+/// cancelled; it is also reinserted after a search error, matching the
+/// previous behavior of keeping a session whose page failed.
 fn next_session_page(
     cache: &SessionCacheHandle,
     session_id: &str,
     offset: usize,
     progress: Option<&SearchProgressEmitter>,
 ) -> McpResult<rdump::contracts::SearchResponse> {
+    let now = Instant::now();
     let mut cached = {
         let mut guard = lock_sessions(&cache.sessions);
-        prune_expired_sessions_locked(&mut guard, cache.ttl, &cache.metrics);
+        let expired = prune_expired_sessions_locked(&mut guard, cache.ttl, now, &cache.metrics);
         let Some(cached) = guard.remove(session_id) else {
+            drop(guard);
+            drop(expired);
             return Err(McpError::invalid_request(format!(
                 "Unknown continuation session `{session_id}`"
             )));
         };
-        if cached.last_accessed.elapsed() > cache.ttl {
+        drop(guard);
+        drop(expired);
+        if session_expired(&cached, cache.ttl, now) {
             let _previous_expired = cache.metrics.evicted_ttl.fetch_add(1, Ordering::Relaxed);
             return Err(McpError::invalid_request(format!(
                 "Continuation session `{session_id}` expired after {}s of inactivity",
@@ -654,7 +820,7 @@ fn next_session_page(
         }
         let cursor = cached.pager.current_offset();
         if offset != cursor {
-            drop(guard.insert(session_id.to_owned(), cached));
+            drop(lock_sessions(&cache.sessions).insert(session_id.to_owned(), cached));
             return Err(McpError::invalid_request(format!(
                 "Continuation offset `{offset}` does not match the live session cursor `{cursor}`"
             )));
@@ -668,10 +834,11 @@ fn next_session_page(
             progress.emit(event);
         }
     });
-    let finished = match &page {
-        Ok(response) => response.next_offset.is_none() || cached.pager.is_finished(),
-        Err(_) => false,
-    };
+    let finished = cached.cancellation.is_cancelled()
+        || match &page {
+            Ok(response) => response.next_offset.is_none() || cached.pager.is_finished(),
+            Err(_) => false,
+        };
     if !finished {
         drop(lock_sessions(&cache.sessions).insert(session_id.to_owned(), cached));
     }
@@ -767,6 +934,9 @@ impl SearchProgressEmitter {
                     ),
                 })
             },
+            // `ProgressEvent` is non-exhaustive: events added later are not
+            // forwarded until this server knows how to render them.
+            _ => return,
         };
         let notification =
             JsonRpcNotification::new("notifications/progress".to_string(), Some(params));
@@ -774,7 +944,13 @@ impl SearchProgressEmitter {
         // (slow client) or closed (session ending), the update is dropped
         // rather than blocking the search thread. See `stdio` module docs.
         match self.notifications_tx.try_send(notification) {
-            Ok(()) | Err(TrySendError::Full(_) | TrySendError::Closed(_)) => {},
+            Ok(()) | Err(TrySendError::Closed(_)) => {},
+            Err(TrySendError::Full(_)) => {
+                let _previous = self
+                    .metrics
+                    .progress_dropped
+                    .fetch_add(1, Ordering::Relaxed);
+            },
         }
     }
 }
@@ -782,14 +958,14 @@ impl SearchProgressEmitter {
 impl McpHandler for RdumpServer {
     fn server_info(&self) -> ServerInfo {
         ServerInfo::new("rdump", env!("CARGO_PKG_VERSION"))
-            .with_description("Search codebases using rdump and RQL. Structured outputs are versioned with schema_version=rdump.v1.")
+            .with_description("Search codebases using rdump and RQL. Structured outputs are versioned with schema_version=rdump.v2.")
     }
 
     fn list_tools(&self) -> Vec<Tool> {
         vec![
             Tool::new(
                 "search",
-                "Search codebases using rdump + RQL. Output modes: paths|matches|snippets|full|summary. Limits accept null for unlimited.",
+                "Search codebases using rdump + RQL. Output modes: paths|matches|snippets|full|summary. A null limit means the server maximum.",
             )
             .with_schema(tool_schema::<SearchArgs>())
             .read_only(),
@@ -930,13 +1106,13 @@ impl McpHandler for RdumpServer {
                 },
                 "list_languages" => self.list_languages_tool(),
                 "validate_query" => match parse_args(args) {
-                    Ok(args) => self.validate_query_tool(args),
+                    Ok(args) => self.validate_query_tool(args).await,
                     Err(err) => {
                         invalid_arguments(&err, "Provide a JSON object with a `query` string.")
                     },
                 },
                 "explain_query" => match parse_args(args) {
-                    Ok(args) => self.explain_query_tool(args),
+                    Ok(args) => self.explain_query_tool(args).await,
                     Err(err) => invalid_arguments(
                         &err,
                         "Provide a JSON object with `query` and optional `presets`.",
@@ -991,11 +1167,11 @@ impl McpHandler for RdumpServer {
                 )),
                 "rdump://docs/runtime" => Ok(ResourceResult::text(
                     uri,
-                    include_str!("../../../docs/runtime-guide.md").to_string(),
+                    include_str!("../docs/runtime-guide.md").to_string(),
                 )),
                 "rdump://docs/stdio" => Ok(ResourceResult::text(
                     uri,
-                    include_str!("../../../docs/mcp-stdio-guide.md").to_string(),
+                    include_str!("../docs/mcp-stdio-guide.md").to_string(),
                 )),
                 "rdump://docs/session-cache" => {
                     Ok(ResourceResult::text(uri, self.session_cache_text()))
@@ -1006,7 +1182,7 @@ impl McpHandler for RdumpServer {
                 )),
                 "rdump://docs/stability" => Ok(ResourceResult::text(
                     uri,
-                    include_str!("../../../docs/stability.md").to_string(),
+                    include_str!("../docs/stability.md").to_string(),
                 )),
                 "rdump://docs/capabilities" => Ok(ResourceResult::text(
                     uri,
@@ -1022,11 +1198,11 @@ impl McpHandler for RdumpServer {
                 )),
                 "rdump://config/active" => Ok(ResourceResult::text(
                     uri,
-                    json_resource_text(&rdump::config::load_config().unwrap_or_default())?,
+                    json_resource_text(&load_config_blocking().await?)?,
                 )),
                 "rdump://config/presets" => Ok(ResourceResult::text(
                     uri,
-                    json_resource_text(&rdump::config::load_config().unwrap_or_default().presets)?,
+                    json_resource_text(&load_config_blocking().await?.presets)?,
                 )),
                 _ => Err(McpError::resource_not_found(&uri)),
             }
@@ -1062,6 +1238,26 @@ impl McpHandler for RdumpServer {
 pub async fn run_stdio() -> Result<(), Box<dyn std::error::Error>> {
     stdio::run(RdumpServer::default()).await?;
     Ok(())
+}
+
+/// Loads the merged rdump configuration on the blocking pool (file I/O); a
+/// missing or unreadable config yields the default, as before.
+async fn load_config_blocking() -> McpResult<rdump::config::Config> {
+    tokio::task::spawn_blocking(|| rdump::config::load_config().unwrap_or_default())
+        .await
+        .map_err(|err| McpError::internal(format!("config load task failed: {err}")))
+}
+
+/// The tool result for a search cancelled before it started executing.
+fn search_cancelled_result() -> McpResult<ToolResult> {
+    let error = rdump::request::contract_error(
+        types::ErrorCode::SearchCancelled,
+        "Search was cancelled before it started".to_string(),
+        None,
+        true,
+        None,
+    );
+    tool_error_result(&error, format!("Search cancelled: {}", error.message))
 }
 
 fn default_max_concurrent_searches() -> usize {
@@ -1260,6 +1456,235 @@ mod tests {
                 .expect("search tool should emit structured content"),
         )
         .expect("structured content should decode as SearchResponse")
+    }
+
+    /// A runtime over a virtual tree of `count` files that each match `contains:hello`.
+    fn hello_runtime(count: usize) -> (rdump::SearchRuntime, PathBuf) {
+        let root = PathBuf::from("/virtual");
+        let files = (0..count).map(|index| {
+            (
+                PathBuf::from(format!("f{index}.txt")),
+                format!("hello {index}\n").into_bytes(),
+            )
+        });
+        let runtime =
+            rdump::SearchRuntime::with_backend(Arc::new(FakeBackend::new(root.clone(), files)));
+        (runtime, root)
+    }
+
+    /// Search arguments returning one path per page, so every search over more
+    /// than one file leaves a cached continuation session.
+    fn one_per_page(root: &Path) -> SearchArgs {
+        SearchArgs {
+            query: Some("contains:hello".to_string()),
+            root: Some(root.display().to_string()),
+            output: Some(OutputMode::Paths),
+            limits: Some(
+                serde_json::from_value(serde_json::json!({ "max_results": 1 }))
+                    .expect("limits literal"),
+            ),
+            ..SearchArgs::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn idle_sessions_expire_only_after_the_ttl() {
+        let (runtime, root) = hello_runtime(3);
+        let server = RdumpServer::with_search_runtime(runtime);
+        let first = decode_response(
+            server
+                .search_tool(one_per_page(&root), None)
+                .await
+                .expect("first page"),
+        );
+        assert!(first.continuation_token.is_some(), "search should be paged");
+
+        let ttl = Duration::from_secs(60);
+        let mut guard = lock_sessions(&server.search_sessions);
+        let accessed = guard
+            .values()
+            .map(|session| session.last_accessed)
+            .max()
+            .expect("one cached session");
+        let kept = prune_expired_sessions_locked(
+            &mut guard,
+            ttl,
+            accessed + Duration::from_secs(59),
+            &server.session_metrics,
+        );
+        assert!(
+            kept.is_empty(),
+            "a session idle for less than the TTL is kept"
+        );
+        assert_eq!(guard.len(), 1);
+        let expired = prune_expired_sessions_locked(
+            &mut guard,
+            ttl,
+            accessed + Duration::from_secs(61),
+            &server.session_metrics,
+        );
+        drop(guard);
+        assert_eq!(expired.len(), 1, "a session idle past the TTL is removed");
+        assert_eq!(
+            server.session_metrics.evicted_ttl.load(Ordering::Relaxed),
+            1,
+            "TTL evictions are counted"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_least_recently_used_session_is_evicted_at_capacity() {
+        let (runtime, root) = hello_runtime(3);
+        let mut server = RdumpServer::with_search_runtime(runtime);
+        server.max_cached_sessions = 1;
+
+        let first = decode_response(
+            server
+                .search_tool(one_per_page(&root), None)
+                .await
+                .expect("first search"),
+        );
+        let second = decode_response(
+            server
+                .search_tool(one_per_page(&root), None)
+                .await
+                .expect("second search"),
+        );
+        assert_eq!(lock_sessions(&server.search_sessions).len(), 1);
+        assert_eq!(
+            server
+                .session_metrics
+                .evicted_capacity
+                .load(Ordering::Relaxed),
+            1,
+            "the older session is evicted to make room"
+        );
+
+        let resume = |token: Option<String>| SearchArgs {
+            continuation_token: token,
+            ..SearchArgs::default()
+        };
+        let evicted = server
+            .search_tool(resume(first.continuation_token), None)
+            .await;
+        assert!(
+            evicted.is_err(),
+            "the evicted session can no longer be resumed"
+        );
+        let live = decode_response(
+            server
+                .search_tool(resume(second.continuation_token), None)
+                .await
+                .expect("the newer session resumes"),
+        );
+        assert_eq!(live.results.len(), 1);
+    }
+
+    #[test]
+    fn a_cancellation_received_before_the_search_starts_still_applies() {
+        let server = RdumpServer::default();
+        server.begin_request("7".to_string());
+        assert!(
+            server.cancel_request("7"),
+            "a registered request can be cancelled"
+        );
+        let token = rdump::SearchCancellationToken::new();
+        server.link_cancellation(Some("7"), &token);
+        assert!(
+            token.is_cancelled(),
+            "a token linked after cancellation is cancelled"
+        );
+
+        server.end_request("7");
+        assert!(
+            !server.cancel_request("7"),
+            "a finished request is no longer cancellable"
+        );
+        assert!(!server.cancel_request("unknown"));
+    }
+
+    #[test]
+    fn cancel_all_requests_cancels_every_linked_token() {
+        let server = RdumpServer::default();
+        let tokens: Vec<_> = (0..3)
+            .map(|index| {
+                let id = index.to_string();
+                server.begin_request(id.clone());
+                let token = rdump::SearchCancellationToken::new();
+                server.link_cancellation(Some(&id), &token);
+                token
+            })
+            .collect();
+        server.cancel_all_requests();
+        assert!(
+            tokens
+                .iter()
+                .all(rdump::SearchCancellationToken::is_cancelled)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_search_is_not_cached_as_a_session() {
+        let (runtime, root) = hello_runtime(3);
+        let server = RdumpServer::with_search_runtime(runtime);
+        server.begin_request("9".to_string());
+        assert!(server.cancel_request("9"));
+        let result = server
+            .search_tool(one_per_page(&root), Some("9"))
+            .await
+            .expect("tool result");
+        assert_eq!(
+            result.is_error,
+            Some(true),
+            "a pre-cancelled search reports an error"
+        );
+        assert!(
+            lock_sessions(&server.search_sessions).is_empty(),
+            "a cancelled search leaves no session"
+        );
+    }
+
+    #[test]
+    fn dropped_progress_notifications_are_counted() {
+        let metrics = Arc::new(SessionCacheMetrics::default());
+        let (notifications_tx, _notifications_rx) = tokio::sync::mpsc::channel(1);
+        let emitter = SearchProgressEmitter {
+            progress_token: "p".to_string(),
+            notifications_tx,
+            metrics: Arc::clone(&metrics),
+        };
+        let event: rdump::contracts::ProgressEvent = serde_json::from_value(serde_json::json!({
+            "kind": "phase",
+            "session_id": "s",
+            "name": "evaluate",
+            "completed_items": 1,
+            "total_items": null
+        }))
+        .expect("phase event literal");
+        emitter.emit(&event);
+        emitter.emit(&event);
+        emitter.emit(&event);
+        assert_eq!(
+            metrics.progress_dropped.load(Ordering::Relaxed),
+            2,
+            "events beyond the queue capacity are dropped and counted"
+        );
+    }
+
+    #[tokio::test]
+    async fn explain_query_rejects_more_presets_than_search_accepts() {
+        let server = RdumpServer::default();
+        let presets = (0..=search::MAX_PRESETS)
+            .map(|index| format!("p{index}"))
+            .collect();
+        let result = server
+            .explain_query_tool(ExplainQueryArgs {
+                query: "ext:rs".to_string(),
+                presets,
+            })
+            .await
+            .expect("tool result");
+        assert_eq!(result.is_error, Some(true), "65 presets must be rejected");
     }
 
     #[tokio::test]

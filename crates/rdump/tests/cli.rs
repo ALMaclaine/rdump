@@ -256,7 +256,7 @@ fn test_output_formatting_flags() {
     let _assert2 = cmd_json
         .assert()
         .success()
-        .stdout(predicate::str::contains(r#""schema_version": "rdump.v1""#))
+        .stdout(predicate::str::contains(r#""schema_version": "rdump.v2""#))
         .stdout(predicate::str::contains(r#""output": "full""#))
         .stdout(predicate::str::contains(r#""content": "fn main() {}""#));
 

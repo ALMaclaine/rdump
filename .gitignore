@@ -31,3 +31,6 @@ fuzz/coverage/
 fuzz/corpus/*/*
 !fuzz/corpus/*/seed*
 !fuzz/corpus/*/regression-*
+
+# Test runs from the package directory must not recreate a committed config.
+/crates/rdump/.rdump/

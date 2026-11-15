@@ -1,11 +1,19 @@
 # Release Checklist
 
-1. Run `scripts/regenerate-generated-docs.sh`.
-2. Run `cargo test --workspace`.
-3. Run `cargo test -p rdump --features async`.
-4. Run `cargo test -p rdump --test perf_smoke -- --ignored`.
-6. Build release binaries for `rdump` and `rdump-mcp`.
-7. Smoke-check `rdump --help`, `rdump search --help`, and `rdump-mcp --help`.
-8. Verify no drift in `docs/generated/`.
-9. If publishing from CI, ensure the crates.io publish chain is `rdump-contracts -> rdump -> rdump-mcp`.
-10. Update `CHANGELOG.md` with contract-surface changes.
+Publishing happens only in CI. Locally:
+
+1. Move the `## [Unreleased]` notes in `CHANGELOG.md` under `## [X.Y.Z]` and commit to `main`.
+2. Run `cargo xtask guidance` (full `rust-oe check`; CI runs only the offline subset).
+3. Run `cargo test -p rdump --test perf_smoke --release -- --ignored --test-threads=1`.
+4. Run `scripts/release.sh X.Y.Z`. It requires `main` == `origin/main` and a clean tree, bumps
+   `rdump-contracts`, `rdump`, and `rdump-mcp` (and their internal requirements) in lockstep,
+   runs `cargo xtask ci` (which includes generated-docs drift), commits, tags, and pushes.
+
+In CI (tag `vX.Y.Z`):
+
+5. `test`, `platforms`, and `smoke` (workspace `cargo publish --dry-run`) must pass.
+6. `release-build` builds and packages every target without secrets.
+7. Approve the `release` environment deployment; `publish` checks the tag against all crate
+   versions, publishes `rdump-contracts -> rdump -> rdump-mcp`, and creates the GitHub release
+   with all archives and `SHA256SUMS`.
+8. If `publish` fails part-way, fix the cause and re-run the job: published versions are skipped.

@@ -36,7 +36,7 @@
   ],
   "root": "<FIXTURE_ROOT>",
   "schema_reference": "rdump://docs/sdk",
-  "schema_version": "rdump.v1",
+  "schema_version": "rdump.v2",
   "stats": {
     "candidate_files": 13,
     "diagnostics": 0,

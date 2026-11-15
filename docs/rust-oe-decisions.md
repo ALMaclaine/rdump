@@ -8,8 +8,10 @@ exceptions, and gaps live here.
   (`rust-oe.toml`, `rust-oe.lock.json`). Verify with `cargo xtask guidance` (`rust-oe check`); CI runs the offline
   `cargo xtask guidance-lock` subset (managed-file digests, unrecorded files, `AGENTS.md` block,
   bundle revisions) as part of `cargo xtask ci`.
-- **Adopted:** 2026-11-13. **Owner:** rdump maintainer (sole maintainer; also response owner for
-  every CI lane and dependency-policy change until a team is named).
+- **Adopted:** 2026-11-13. **Owner:** rdump maintainer (repository admin; also response owner for
+  every CI lane and dependency-policy change until a team is named). The repository also has a
+  second collaborator with `write` access, so review and release gates must be enforced by
+  GitHub settings, not by convention (see Release).
 - **Revalidate:** on a Rust-OE revision bump, toolchain/MSRV change, dependency or cargo-deny
   update, new trust boundary (input source, subprocess, network), or a release.
 
@@ -58,6 +60,8 @@ were fixed rather than suppressed. The remaining narrow, reasoned exceptions (ea
 | `crates/rdump/src/predicates/helpers.rs` `size_in_bytes` | `clippy::as_conversions` | f64→u64 after explicit finite/range check; std has no `TryFrom` |
 | `crates/rdump/src/parser.rs` generated `grammar` module | `missing_docs` | pest_derive 2.8.6 emits undocumented `Rule::all_rules` |
 | `crates/rdump/tests/perf_smoke.rs` | `clippy::print_stderr` | perf harness publishes timings to the CI perf-review log |
+| `crates/rdump-mcp/src/stdio.rs` transport loop | `clippy::too_many_lines` | one `select!` loop owns the transport state (in-flight map, drain deadline, writers) |
+| `crates/rdump/tests/modified_predicate.rs` fixture helpers | `clippy::expect_used` | `allow-expect-in-tests` covers only `#[test]` functions; setup failure should abort |
 
 Integration tests link the package's dependency set through `crates/rdump/tests/support/linked_deps.rs`
 because `unused_crate_dependencies` is forbidden and each test file is its own crate.
@@ -66,7 +70,10 @@ because `unused_crate_dependencies` is forbidden and each test file is its own c
 
 - `cargo xtask deny` runs cargo-deny 0.19.8 against `deny.toml`: licenses restricted to those
   present in the shipped graph; crates.io only; dev-dependencies excluded (they do not ship);
-  graph targets are the four release targets.
+  graph targets are the four release targets. It then runs `deny-dev.toml` (bans, sources,
+  advisories) over the dev graph too, because dev build scripts and proc macros run on every
+  build. That pass found 12 advisories (rustls, aws-lc, h2 via the `turbomcp-client` test
+  client), fixed by `cargo update`; `pin-utils` (unmaintained, dev-only) is ignored with a reason.
 - `[bans.build] allow-build-scripts` lists every build-script crate at its **exact** locked
   version. This is permission to build, not an audit; any `Cargo.lock` change must re-review it.
 - Advisories fixed on adoption: anyhow (RUSTSEC-2026-0190), crossbeam-epoch (RUSTSEC-2026-0204),
@@ -85,19 +92,44 @@ because `unused_crate_dependencies` is forbidden and each test file is its own c
 | --- | --- | --- |
 | `test` | required | `cargo xtask ci` on Linux / 1.98.1: fmt, check, features, clippy, test, doctest, deny, doc, generated-docs drift |
 | `platforms` | required (macOS), informational (Windows) | `cargo test --workspace --all-targets --all-features --locked`. Release binaries ship for both (CI-6); Windows becomes required after a green baseline run |
-| `smoke` | required | release build, `--help` smoke, `cargo publish --dry-run` for `rdump-contracts` |
+| `smoke` | required | release build, `--help` smoke, `cargo publish --dry-run --workspace --exclude xtask` (every publishable crate; `rdump-mcp` previously could not be packaged) |
 | `semver` | informational | cargo-semver-checks 0.51.0 vs latest crates.io releases (CI-7). Piloted locally against `main` (via `--baseline-root`; `--baseline-rev` fails on the `/non/existent/file` test-fixture symlink): only `copy_impl_added` → release as 0.2.0 (see CHANGELOG) |
 | `vet` | informational | `cargo vet --locked --no-minimize-exemptions` (cargo-vet 0.10.2) |
+| `stable` | informational, PRs | current stable compiler on the locked graph: clippy `-D warnings` + tests (separates compiler changes from dependency changes) |
 | `fresh-deps` | informational, weekly | `cargo update` on stable with `CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=allow` (CI-4) |
-| `perf-review` | tags/manual | existing ignored perf harnesses with env budgets |
-| `fuzz-smoke` | manual | 60 s `rql_parse` run on nightly-2026-10-19, crash artifacts kept 7 days |
+| `perf-review` | tags/manual | ignored perf harnesses, `--release`, `--test-threads=1`, result counts asserted, env budgets (single sample: a smoke signal, not a benchmark) |
+| `fuzz-smoke` | manual | `cargo xtask fuzz rql_parse` (30 s, lockfile drift check) on nightly-2026-10-19, crash artifacts kept 7 days |
 
 `release.yml` was removed: it duplicated tag-triggered release publication with deprecated
-`actions-rs`. Release assets now come only from the `publish` job (`.tar.gz`/`.zip` per target);
-the old `rdump-<os>-amd64` raw-binary asset names are no longer produced.
+`actions-rs`. The old `rdump-<os>-amd64` raw-binary asset names are no longer produced.
 
-Branch protection must actually require `test`, `platforms (macos-latest)`, and `smoke`; this
-repository cannot verify that setting.
+### Release (standards §8, §10)
+
+- **Lockstep versions.** All three published crates share one version (starting at 0.2.0);
+  `scripts/check-release-tag.sh` fails the release unless the tag equals every crate version.
+- **Local:** `scripts/release.sh X.Y.Z` only prepares: requires `main` identical to `origin/main`,
+  a clean tree, a CHANGELOG section and an unused tag; bumps all three crates and their internal
+  requirements; runs `cargo xtask ci`; commits, creates an annotated tag, and pushes atomically.
+  It never publishes (previously it published `rdump` alone from the maintainer's machine before
+  CI and before pushing, and could not bump to 0.2.0).
+- **CI:** `release-build` (matrix, read-only token, no secrets, `persist-credentials: false`)
+  builds and uploads archives; dependency build scripts and proc macros never run next to the
+  registry token. `publish` (single job, `environment: release`, `concurrency: publish`) checks
+  the tag again, writes `SHA256SUMS`, runs `scripts/publish-crates.sh`
+  (`cargo publish --no-verify`; packaging is verified by `smoke`), then creates the GitHub release
+  with every asset at once.
+- `scripts/publish-crates.sh` is idempotent: it checks the crates.io sparse index with an
+  identifying User-Agent (the old API check got HTTP 403 for curl's default User-Agent, so it never
+  skipped published crates), treats "already exists" as success, and retries only transient
+  failures. A partially failed release is recovered by re-running the `publish` job.
+- Tag and target names reach shell steps only through `env:`, never `${{ }}` inside `run:`.
+
+**Owner configuration required** (not representable in the repo): give the `release` environment
+required reviewers; add a ruleset on `main` requiring `test`, `platforms (macos-latest)`, `smoke`
+and code-owner review; protect `v*` tags; enable private vulnerability reporting; prefer crates.io
+trusted publishing (OIDC) over the stored `CARGO_REGISTRY_TOKEN`. Verified 2026-11-14 via the
+GitHub API: `main` has no branch protection or rulesets and private vulnerability reporting is
+disabled.
 
 ## Review findings fixed (task-triggered practices)
 
@@ -133,9 +165,12 @@ themselves in a child process with `Command::env` (`tests/common.rs` `run_in_chi
 - CLI-5: a closed downstream pipe (`rdump search … | head`) used to panic (exit 101) or report
   "Broken pipe". BrokenPipe anywhere in the error chain now exits 0 with no stderr. Other write
   failures exit 1 with the full context chain. Exit 2 remains invalid query/request.
-- CLI-4: `--output PATH` writes `PATH.partial`, then renames over `PATH`; on failure the partial file
-  remains and the previous `PATH` is untouched. Consequences: a symlinked destination is replaced
-  rather than written through, and the new file gets default permissions. FIFOs/devices are still
+- CLI-4: `--output PATH` writes a uniquely named `PATH.<pid>-<seq>-<nanos>.partial` created with
+  `create_new` (O_EXCL; `crates/rdump/src/atomic_write.rs`), then renames over `PATH`; on failure
+  the partial file remains and the previous `PATH` is untouched. Consequences: neither the
+  destination nor a pre-existing `*.partial` symlink is written through (the fixed `PATH.partial`
+  name used to follow a planted symlink — fixed in the third pass), and the new file gets default
+  permissions. FIFOs/devices are still
   written directly. `config::save_config*` and `scripts/regenerate-generated-docs.sh` use the same
   partial-then-rename publication.
 - Tests: `crates/rdump/tests/cli_output_contract.rs`.
@@ -165,17 +200,61 @@ unconditionally; fixed.
 | Unstable fingerprint | API-8 | FNV-1a over a fixed byte encoding with a golden test (independently recomputed). The in-memory MCP session checksum still uses `DefaultHasher`: it never leaves the process |
 | No coverage/complexity evidence | TEST-2/3 | Baseline 82.7% regions / 83.0% lines; worklist: `run_query` CRAP 1788 → 14 (split per action + contract tests), formatter paths 0% → 70–85%, MCP dispatch → 100%. After: 85.4% regions / 85.8% lines; summed CRAP 5,207 → 2,781. No threshold gate selected |
 | No mutation evidence | TEST-4/5 | Pilot: cargo-mutants 27.1.0 on `parser.rs` with lib tests, isolated copies, one job, 60 s per mutant (~4 min): first run 29 caught / **7 missed** / 6 unviable. Triage: all 7 were missing observable assertions (canonical `normalize_query` output, `quote_if_needed` quoting rules, depth decrement on `)`); contract tests added; re-run **36 caught / 0 missed**. No PR mutation lane yet (budget not measured beyond this file) |
-| cargo-vet not adopted | DEPS | Store in `supply-chain/`; imports: actix, ariel-os, bytecode-alliance, embark-studios, fermyon, google, isrg, mozilla, zcash (the full public cargo-vet registry). Third pass: per-crate `trusted` entries (safe-to-deploy, expiring 2027-11-14) for the 87 crates whose publisher is trusted *for that crate* by at least two imported organizations; no `trust --all`. Result: 227 fully audited, 1 partially, **181 exemptions** (from `cargo vet init` + `prune`; these are *not* audits). Owner reviews them over time; never add exemptions to make CI pass. No `certify` entries were added: an audit records a named human reviewer |
-| No security policy | standards §8 | `SECURITY.md` (GitHub private vulnerability reporting, latest 0.1.x/0.2.x supported) |
+| cargo-vet not adopted | DEPS | Store in `supply-chain/`; imports: actix, ariel-os, bytecode-alliance, embark-studios, fermyon, google, isrg, mozilla, zcash (the full public cargo-vet registry). Third pass: per-crate `trusted` entries (safe-to-deploy, expiring 2027-11-14) for the 87 crates whose publisher is trusted *for that crate* by at least two imported organizations; no `trust --all`. Result: 226 fully audited, 1 partially, **179 exemptions** (rdump's own crates are `audit-as-crates-io = false`, removing three self-exemptions; the dev-only security updates moved four exemptions to the fixed versions and added one for `h2` 0.4.20, whose publisher differs from the trusted one) (from `cargo vet init` + `prune`; these are *not* audits). Owner reviews them over time; never add exemptions to make CI pass. No `certify` entries were added: an audit records a named human reviewer |
+| No security policy | standards §8 | `SECURITY.md` (GitHub private vulnerability reporting — must be enabled by the owner; latest published minor supported) |
 | No threat model / owners | standards §10 | `docs/threat-model.md`; `.github/CODEOWNERS` (routing only until a ruleset requires it) |
+
+## Third pass: independent audit (2026-11-14)
+
+Five reviewers audited the tree against the adopted practices without seeing earlier
+conclusions (CLI/INPUT/FUZZ; ACTOR/ASYNC/PERF; API/standards; SAFE/FFI/TEST; CI/DEPS/TOOLS).
+Each finding below was reproduced (or confirmed in code) and fixed with a regression test.
+
+| Finding | Rule | Fix |
+| --- | --- | --- |
+| Quoted `)` lowered the counted nesting depth: a 7.7 KB query overflowed the stack (CLI and MCP server aborted) — contradicted the B1 "mitigated" record | INPUT-1/2 | depth counted on tokens, skipping quoted spans; 2 MiB-stack tests; fuzz harness now runs on a 2 MiB thread with limit seeds |
+| Repository `.rdump.toml` preset includes expanded exponentially (>6 GB) or overflowed the stack | INPUT-1, B5 | include depth 32, 256 presets, checked expansion budget (64 KiB / 1,024 clauses) |
+| Fixed-name `PATH.partial` followed a planted symlink (`preset add` could overwrite `~/.bashrc`) — contradicted the CLI-4 record | CLI-4, INPUT-5 | exclusive unique temp files (`atomic_write.rs`), script uses `mktemp` |
+| Budget overrun under `skip_errors` returned partial results as complete; idle time between pages consumed the budget | standards §3/§6 | terminal budget, `truncation_reason: "execution_budget"`, active-time clock, discovery inside the budget |
+| tree-sitter parse/query ignored budgets (27 s on a 400 KB file) | FFI, standards §9 | `parse_with_options` / `matches_with_options` progress deadlines |
+| Highlighting (syntect/Oniguruma) quadratic on long lines (>2 min) | FFI, PERF | 4 KiB line / 1 MiB content caps |
+| Error causes flattened to strings, so I/O errors under `query/` or `cancelled/` paths were misclassified — contradicted the second-pass record | CLI-1/2, API-8 | `.context` everywhere, `ClassifiedError` keeps its source; classification at source in planner/config/engine |
+| MCP `notifications/cancelled` returned `method_not_found` and cancelled nothing; notifications were answered; drain on EOF unbounded | ACTOR | in-flight cancellation map, no replies to notifications, `"id": null` errors, 60 s default budget, bounded drain, clean exit on broken stdout |
+| Published limits JSON Schema described the Rust enum, not the wire format; `Unset` round-tripped to `Unlimited` | API-8 | manual schema, `skip_serializing_if`, golden tests |
+| Profiles overrode explicit `error_mode`; `SearchRequest::default()` disagreed with serde | API | `Option<ErrorMode>`, manual `Default` |
+| `rdump-mcp` could not be packaged (`include_str!` outside the crate); smoke dry-ran one crate | standards §1 | docs moved into the crate; workspace dry run |
+| Release: crates.io check always 403 (default curl UA); `release.sh` published locally before CI, bumped one crate, tagged the default branch; token present during dependency builds | standards §8/§10 | see Release |
+| `eyj` substring hid ordinary files (`keyJson`) | INPUT | JWT-shaped match + negative tests |
+| Mutants on the file-size limit survived; preset tests wrote a tracked file; sleep/timezone-based tests | TEST | pinned constant + boundary tests; isolated config dir; explicit mtimes |
+
+Decisions recorded in this pass:
+
+- **`Copy` stays** on the plain value types listed in CHANGELOG; `missing_copy_implementations`
+  stays `forbid` (an `#[expect]` cannot override `forbid`). 0.2.0 is breaking regardless.
+- **`#[non_exhaustive]`** is applied to evolving *enums* only. Structs with public fields
+  (`SearchOptions`, `SearchRequest`, …) stay constructible with literals; `OutputMode` stays
+  exhaustive because it selects the result shape and callers construct, not match, it.
+- **Dependency types:** `rdump::evaluator` and `rdump::predicates` expose tree-sitter types and
+  are `#[doc(hidden)]`, outside semver. `anyhow::Error` in the public API and `schemars`
+  `JsonSchema` impls are accepted.
+- **Grammar:** an unquoted value still absorbs `|`/`&` (`ext:rs|ext:py` is one `ext` predicate);
+  changing it would silently change existing queries. Quote values or use spaces.
+- **Exit codes:** operational failure, budget, cancellation, and internal errors all exit 1;
+  only invalid query/request exits 2. Distinct codes are deferred until a consumer needs them.
+- **`RDUMP_MAX_SEARCH_MILLIS`** stays as a library-level fallback (now documented on the budget
+  fields); `None` or `0` defers to it.
+- **No tracing subscriber** in `rdump-mcp`: it would add `tracing-subscriber`; turbomcp's
+  `tracing` diagnostics are dropped. Revisit with a dependency review.
+- **Deferred:** exit-status-only assertions in some Go/Python/Java language tests.
 
 ## Open gaps and accepted risks
 
 | Gap | Rule | Owner decision needed |
 | --- | --- | --- |
-| 181 cargo-vet exemptions are unaudited; publisher trust expires 2027-11-14 | DEPS | review/replace with audits or imports; decide when `vet` becomes required |
+| 179 cargo-vet exemptions are unaudited; publisher trust expires 2027-11-14 | DEPS | review/replace with audits or imports; decide when `vet` becomes required |
 | Windows test lane informational; macOS/Windows/`/dev/full` tests not run in CI yet | CI-6 | promote after the first green runs |
 | MCP root confinement is opt-in and lexical (canonical prefix), not race-free | INPUT-5 | set `RDUMP_MCP_ALLOWED_ROOTS` in deployments; OS sandboxing if stronger isolation is needed |
 | Full `rust-oe check` not in GitHub CI (rust-oe-cli is on the private Kellnr registry); CI runs the offline `guidance-lock` subset, which cannot see upstream changes or recompute the config fingerprint | TOOLS | run `cargo xtask guidance` locally before release |
-| Branch protection / required reviews not verifiable from the repo | CI, standards §10 | configure rulesets for `test`, `platforms (macos-latest)`, `smoke`, code owners |
-| Version bump to 0.2.0 not performed | CI-7 | do it in the release commit (scripts/release.sh) |
+| No branch protection, rulesets, tag protection or `release` environment reviewers (verified 2026-11-14); private vulnerability reporting disabled | CI, standards §8, §10 | owner configures them (see Release) |
+| `x86_64-apple-darwin` binaries are cross-built on arm64 `macos-latest` and never tested | CI-6 | add an Intel macOS runner to `platforms` or accept |
+| Version bump to 0.2.0 not performed | CI-7 | `scripts/release.sh 0.2.0` |

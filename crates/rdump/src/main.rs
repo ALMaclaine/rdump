@@ -91,13 +91,15 @@ fn exit_code_for(code: ErrorCode) -> ExitCode {
         ErrorCode::QuerySyntax | ErrorCode::QueryValidation | ErrorCode::InvalidRequest => {
             ExitCode::from(2)
         },
+        // `ErrorCode` is non-exhaustive: codes added later are operational failures.
         ErrorCode::Config
         | ErrorCode::SearchExecution
         | ErrorCode::SearchBudgetExceeded
         | ErrorCode::SearchCancelled
         | ErrorCode::AsyncJoin
         | ErrorCode::UnsupportedLanguage
-        | ErrorCode::Internal => ExitCode::from(1),
+        | ErrorCode::Internal
+        | _ => ExitCode::from(1),
     }
 }
 
@@ -107,11 +109,20 @@ fn exit_code_for(code: ErrorCode) -> ExitCode {
 /// broken pipe can only mean the reader of stdout (or of a FIFO given to
 /// `--output`) went away.
 fn is_broken_pipe(err: &anyhow::Error) -> bool {
-    err.chain().any(|cause| {
+    let is_pipe = |cause: &(dyn std::error::Error + 'static)| {
         let io_kind = cause.downcast_ref::<io::Error>().map(io::Error::kind);
         let json_kind = cause
             .downcast_ref::<serde_json::Error>()
             .and_then(serde_json::Error::io_error_kind);
         io_kind == Some(ErrorKind::BrokenPipe) || json_kind == Some(ErrorKind::BrokenPipe)
+    };
+    err.chain().any(|cause| {
+        // A classified error displays its wrapped error but does not repeat it as a
+        // cause, so look at the wrapped error itself too.
+        is_pipe(cause)
+            || cause
+                .downcast_ref::<rdump::request::ClassifiedError>()
+                .and_then(rdump::request::ClassifiedError::inner)
+                .is_some_and(|inner| is_pipe(inner.as_ref()))
     })
 }

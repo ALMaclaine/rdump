@@ -1,13 +1,30 @@
 //! Running tree-sitter queries against a file and collecting matching ranges.
 
 use super::{CodeAwareSettings, SqlDialect, profiles};
-use crate::evaluator::{FileContext, MatchResult};
+use crate::evaluator::{FileContext, MatchResult, ParseDeadlineExceeded};
 use crate::parser::PredicateKey;
 use anyhow::Result;
 use regex::Regex;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
-use tree_sitter::{Query, QueryCursor, StreamingIterator, Tree};
+use std::ops::ControlFlow;
+use std::time::Instant;
+use tree_sitter::{Query, QueryCursor, QueryCursorOptions, StreamingIterator, Tree};
+
+/// Records a semantic budget exhaustion for `context`'s file.
+fn record_budget_exhaustion(context: &mut FileContext, settings: &CodeAwareSettings, what: &str) {
+    if let Some(telemetry) = &settings.telemetry {
+        telemetry.record_budget_exhaustion();
+    }
+    let message = format!(
+        "Semantic {what} for {} stopped at its time budget",
+        context.display_path.display()
+    );
+    context.push_semantic_skip(crate::SemanticSkipReason::BudgetExhausted, message);
+}
+
+/// Whether `err` is a parse abandoned at its deadline.
+fn is_parse_deadline(err: &anyhow::Error) -> bool {
+    err.downcast_ref::<ParseDeadlineExceeded>().is_some()
+}
 
 /// The profile and parsed tree a semantic predicate will run against.
 pub(super) struct ExecutionPlan {
@@ -43,7 +60,15 @@ pub(super) fn resolve_execution_plan(
             telemetry.record_tree_cache_miss();
         }
     }
-    match context.get_tree(&profile_key, profile.language.clone()) {
+    match context.get_tree_before(
+        &profile_key,
+        profile.language.clone(),
+        settings.semantic_deadline(),
+    ) {
+        Err(err) if is_parse_deadline(&err) => {
+            record_budget_exhaustion(context, settings, "parsing");
+            Ok(None)
+        },
         Ok(tree) => {
             if profile_key != SqlDialect::Generic.key()
                 && profile_key.starts_with("sql")
@@ -71,11 +96,13 @@ pub(super) fn resolve_execution_plan(
 
 /// Run `query` over `tree` and collect the `@match` captures accepted for `target`.
 ///
-/// Stops early when the semantic time budget is exhausted; the per-file match limit is
-/// passed to tree-sitter, saturating at `u32::MAX`.
+/// Stops when the semantic deadline (the per-file semantic budget or the search's
+/// remaining execution budget, whichever is sooner) passes, including while tree-sitter
+/// is still searching for the next match, and records the file as budget-exhausted.
+/// The per-file match limit is passed to tree-sitter, saturating at `u32::MAX`.
 pub(super) fn execute_captures(
+    context: &mut FileContext,
     tree: &Tree,
-    content: &Arc<str>,
     query: &Query,
     target: CaptureTarget<'_>,
     settings: &CodeAwareSettings,
@@ -87,16 +114,28 @@ pub(super) fn execute_captures(
         cursor.set_match_limit(u32::try_from(limit.max(1)).unwrap_or(u32::MAX));
     }
     let mut ranges = Vec::new();
+    let content = context.get_content_arc()?;
     let source = content.as_bytes();
-    let mut captures = cursor.matches(query, tree.root_node(), source);
-    let started = Instant::now();
-    let semantic_budget = settings.semantic_budget_ms.map(Duration::from_millis);
+    let deadline = settings.semantic_deadline();
+    let past_deadline = || deadline.is_some_and(|deadline| Instant::now() >= deadline);
+    let mut timed_out = false;
+    let mut progress = |_state: &tree_sitter::QueryCursorState| {
+        if past_deadline() {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    };
+    let mut captures = cursor.matches_with_options(
+        query,
+        tree.root_node(),
+        source,
+        QueryCursorOptions::new().progress_callback(&mut progress),
+    );
 
     while let Some(matched) = captures.next() {
-        if semantic_budget.is_some_and(|budget| started.elapsed() > budget) {
-            if let Some(telemetry) = &settings.telemetry {
-                telemetry.record_budget_exhaustion();
-            }
+        if past_deadline() {
+            timed_out = true;
             break;
         }
         for capture in matched.captures {
@@ -113,6 +152,10 @@ pub(super) fn execute_captures(
                 ranges.push(captured_node.range());
             }
         }
+    }
+    // A progress-callback stop ends the iteration without a final check above.
+    if timed_out || past_deadline() {
+        record_budget_exhaustion(context, settings, "query evaluation");
     }
 
     Ok(MatchResult::Hunks(ranges))
@@ -155,7 +198,15 @@ fn fallback_execution_plan(
                     telemetry.record_tree_cache_miss();
                 }
             }
-            match context.get_tree(SqlDialect::Generic.key(), generic_profile.language.clone()) {
+            match context.get_tree_before(
+                SqlDialect::Generic.key(),
+                generic_profile.language.clone(),
+                settings.semantic_deadline(),
+            ) {
+                Err(fallback_err) if is_parse_deadline(&fallback_err) => {
+                    record_budget_exhaustion(context, settings, "parsing");
+                    return Ok(None);
+                },
                 Ok(tree) => {
                     return Ok(Some(ExecutionPlan {
                         profile_key: SqlDialect::Generic.key().to_string(),

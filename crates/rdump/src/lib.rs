@@ -65,6 +65,7 @@ use tokio as _;
 // Declare all our modules
 #[cfg(feature = "async")]
 mod async_api;
+mod atomic_write;
 /// Storage abstraction ([`SearchBackend`]), the real-filesystem backend, discovery, and
 /// the [`SearchRuntime`] entry points built on them.
 pub mod backend;
@@ -74,6 +75,9 @@ pub mod config;
 /// content diagnostics.
 pub mod content;
 mod engine;
+// Hidden from docs: exposes tree-sitter types (a 0.x dependency), so it is not part of
+// the semver-covered API. rdump-mcp and the test suites use it directly.
+#[doc(hidden)]
 pub mod evaluator;
 mod execution;
 pub mod formatter;
@@ -82,6 +86,9 @@ pub mod limits;
 pub mod parser;
 /// Query planning: validation, preset expansion, explanation, and staged evaluation plans.
 pub mod planner;
+// Hidden from docs: exposes tree-sitter types (a 0.x dependency), so it is not part of
+// the semver-covered API. rdump-mcp and the test suites use it directly.
+#[doc(hidden)]
 pub mod predicates;
 /// Contract-level search requests and responses shared with SDK and MCP callers.
 pub mod request;
@@ -94,6 +101,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 pub use rdump_contracts as contracts;
 use rdump_contracts::{ErrorMode, ExecutionProfile, SemanticMatchMode, SnippetMode};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -184,7 +192,9 @@ pub struct SearchOptions {
     /// How per-file materialization failures should be handled by higher-level helpers.
     pub error_mode: ErrorMode,
 
-    /// End-to-end search time budget in milliseconds.
+    /// End-to-end search time budget in milliseconds. `None` or `Some(0)` means no
+    /// budget from the caller; the `RDUMP_MAX_SEARCH_MILLIS` environment variable is
+    /// then used if it is set.
     pub execution_budget_ms: Option<u64>,
 
     /// Per-file semantic evaluation budget in milliseconds.
@@ -211,7 +221,11 @@ pub struct SearchOptions {
     /// If true, record file metadata during evaluation and emit drift diagnostics during later materialization.
     pub snapshot_drift_detection: bool,
 
-    /// Bundled operational defaults for different execution environments.
+    /// Bundled operational defaults for different execution environments. The
+    /// profile's time budgets fill unset budgets on every search path; its error
+    /// mode (`batch` → `fail_fast`) applies only on the request path
+    /// ([`request::search_options_from_request`]), since `error_mode` here is not
+    /// optional.
     pub execution_profile: Option<ExecutionProfile>,
 
     /// If true, emit best-effort diagnostics describing why paths were excluded by ignore handling.
@@ -430,7 +444,9 @@ impl SearchOptionsBuilder {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum ResultKind {
-    /// Only boolean/metadata predicates matched; [`SearchResult::matches`] is empty.
+    /// No match ranges are reported and [`SearchResult::matches`] is empty: only
+    /// boolean/metadata predicates matched, or the content was withheld so ranges
+    /// are unavailable.
     #[default]
     WholeFile,
     /// One or more content/semantic ranges matched.
@@ -463,8 +479,11 @@ pub struct FileIdentity {
 }
 
 /// Why semantic (tree-sitter) evaluation was skipped for a file.
+///
+/// New variants may be added in minor releases; match with a wildcard arm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Hash)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum SemanticSkipReason {
     /// No language profile supports the file.
     UnsupportedLanguage,
@@ -539,12 +558,20 @@ impl FileSnapshot {
 pub struct SearchResultMetadata {
     /// Path identity of the result file.
     pub file: FileIdentity,
-    /// 16-hex-digit hash of path identity, result kind, snapshot, and skip reasons.
-    /// FNV-1a over a fixed byte encoding, so it is reproducible across rdump builds, Rust
-    /// releases, and platforms for the same inputs; a deliberate encoding change is a
-    /// contract change recorded in the changelog.
+    /// 16-hex-digit hash of path identity, result kind, snapshot, and skip reasons,
+    /// set by rdump for every result it produces (`SearchResultMetadata::default()`
+    /// leaves it empty).
+    ///
+    /// FNV-1a over a fixed byte encoding: paths as their raw OS-string bytes (the
+    /// display path with `\` separators written as `/` on Windows), enums as fixed
+    /// numeric tags, integers little-endian. For the same inputs it is reproducible
+    /// across rdump builds and Rust releases; on different platforms the inputs
+    /// themselves (resolved paths, permissions, inode numbers) usually differ. A
+    /// deliberate encoding change is a contract change recorded in the changelog.
     pub fingerprint: String,
-    /// Whole-file or ranged match.
+    /// Whole-file or ranged match, as computed when rdump built the result. It
+    /// mirrors whether `matches` is empty; [`SearchResult::result_kind`] derives
+    /// the value from `matches` directly.
     pub result_kind: ResultKind,
     /// Reasons semantic evaluation was skipped for this file, if any.
     pub semantic_skip_reasons: Vec<SemanticSkipReason>,
@@ -569,7 +596,9 @@ pub struct SearchMaterializationError {
     pub path: PathBuf,
     /// Failure category.
     pub kind: SearchMaterializationFailureKind,
-    /// True when an evaluation-time snapshot existed, so the file may have changed.
+    /// True when an evaluation-time snapshot was available, so the read failure
+    /// may be explained by the file changing after evaluation. It does not mean
+    /// drift was detected (unlike [`SearchResultMetadata::snapshot_drift`]).
     pub snapshot_drift: bool,
     /// Underlying error message.
     pub message: String,
@@ -632,6 +661,8 @@ impl std::error::Error for SearchMaterializationError {}
 ///     metadata: rdump::SearchResultMetadata::default(),
 /// };
 /// assert_eq!(hunked.matched_lines(), vec![3, 4]);
+/// assert_eq!(hunked.result_kind(), rdump::ResultKind::Ranged);
+/// assert_eq!(whole_file.result_kind(), rdump::ResultKind::WholeFile);
 /// assert_eq!(hunked.match_count(), 1);
 /// assert_eq!(hunked.total_lines_matched(), 2);
 /// ```
@@ -689,9 +720,15 @@ impl SearchResult {
         self.content_state.is_loaded()
     }
 
-    /// Returns whether this is a whole-file or ranged match.
+    /// Returns whether this is a whole-file or ranged match, derived from
+    /// [`SearchResult::matches`] (empty means [`ResultKind::WholeFile`]), so it
+    /// always agrees with [`SearchResult::is_whole_file_match`].
     pub fn result_kind(&self) -> ResultKind {
-        self.metadata.result_kind
+        if self.matches.is_empty() {
+            ResultKind::WholeFile
+        } else {
+            ResultKind::Ranged
+        }
     }
 
     /// Returns the path identity of the result file.
@@ -740,7 +777,8 @@ pub struct Match {
     pub end_column: usize,
     /// Byte range of the match within the file content.
     pub byte_range: Range<usize>,
-    /// The matched text (may be shortened for large hunks).
+    /// The matched text: the bytes of `byte_range`, not shortened. Surfaces that
+    /// apply output limits (for example `max_match_bytes`) truncate their own copy.
     pub text: String,
 }
 
@@ -905,13 +943,14 @@ pub(crate) fn materialize_raw_search_item(raw: Result<RawSearchItem>) -> Result<
             } else {
                 e.to_string()
             };
-            return Err(SearchMaterializationError {
+            // Keep the read error (often an `io::Error`) as the cause, so callers and
+            // `request::classify_error` can see it; the typed error is the context.
+            return Err(e.context(SearchMaterializationError {
                 path: raw.display_path,
                 kind: SearchMaterializationFailureKind::ContentReadFailed,
                 snapshot_drift,
                 message,
-            }
-            .into());
+            }));
         },
     };
 
@@ -1162,9 +1201,51 @@ impl StableFingerprint {
     }
 }
 
+/// Fixed tag for a [`ResultKind`] in the fingerprint encoding. Never reuse a tag.
+const fn result_kind_tag(kind: ResultKind) -> u8 {
+    match kind {
+        ResultKind::WholeFile => 1,
+        ResultKind::Ranged => 2,
+    }
+}
+
+/// Fixed tag for a [`SemanticSkipReason`] in the fingerprint encoding. Never reuse a tag.
+const fn skip_reason_tag(reason: SemanticSkipReason) -> u8 {
+    match reason {
+        SemanticSkipReason::UnsupportedLanguage => 1,
+        SemanticSkipReason::ParseFailed => 2,
+        SemanticSkipReason::ContentUnavailable => 3,
+        SemanticSkipReason::BudgetExhausted => 4,
+    }
+}
+
+/// Raw OS-string bytes of a path (`as_encoded_bytes`: UTF-8 on Unix for UTF-8
+/// names, the platform's self-synchronizing encoding otherwise), so distinct
+/// non-UTF-8 paths never collide.
+fn path_bytes(path: &Path) -> &[u8] {
+    path.as_os_str().as_encoded_bytes()
+}
+
+/// Display-path bytes with Windows `\` separators written as `/`, so the same
+/// relative path hashes the same on every platform. On Unix `\` is an
+/// ordinary file-name byte and is left alone.
+fn display_path_bytes(path: &Path) -> Cow<'_, [u8]> {
+    let bytes = path_bytes(path);
+    if cfg!(windows) && bytes.contains(&b'\\') {
+        Cow::Owned(
+            bytes
+                .iter()
+                .map(|&byte| if byte == b'\\' { b'/' } else { byte })
+                .collect(),
+        )
+    } else {
+        Cow::Borrowed(bytes)
+    }
+}
+
 /// Opaque change-detection token for a result (see `SearchResultMetadata::fingerprint`).
 ///
-/// Encodes paths as lossy UTF-8, enums by their `Debug` names, and integers
+/// Encodes paths as raw OS-string bytes, enums as fixed numeric tags, and integers
 /// little-endian; changing this encoding changes every fingerprint.
 fn result_fingerprint(
     display_path: &Path,
@@ -1174,9 +1255,9 @@ fn result_fingerprint(
     semantic_skip_reasons: &[SemanticSkipReason],
 ) -> String {
     let mut hasher = StableFingerprint::new();
-    hasher.field(display_path.to_string_lossy().as_bytes());
-    hasher.field(resolved_path.to_string_lossy().as_bytes());
-    hasher.field(format!("{result_kind:?}").as_bytes());
+    hasher.field(&display_path_bytes(display_path));
+    hasher.field(path_bytes(resolved_path));
+    hasher.bytes(&[result_kind_tag(result_kind)]);
     match snapshot {
         Some(snapshot) => {
             hasher.bytes(&[1]);
@@ -1208,8 +1289,13 @@ fn result_fingerprint(
         },
         None => hasher.bytes(&[0]),
     }
+    hasher.bytes(
+        &u64::try_from(semantic_skip_reasons.len())
+            .unwrap_or(u64::MAX)
+            .to_le_bytes(),
+    );
     for reason in semantic_skip_reasons {
-        hasher.field(format!("{reason:?}").as_bytes());
+        hasher.bytes(&[skip_reason_tag(*reason)]);
     }
     format!("{:016x}", hasher.0)
 }
@@ -2069,9 +2155,11 @@ mod tests {
             None,
             &[],
         );
-        // Golden value: a change here changes every published fingerprint.
+        // Golden values, recomputed independently from the documented encoding
+        // (FNV-1a, length-prefixed fields, fixed enum tags). A change here changes
+        // every published fingerprint.
         assert_eq!(
-            fingerprint, "9604f2fb7497c2a7",
+            fingerprint, "757e1c733b5696e0",
             "fingerprint encoding changed"
         );
         assert_ne!(
@@ -2085,6 +2173,72 @@ mod tests {
             ),
             "length-prefixed fields do not alias across boundaries"
         );
+    }
+
+    #[test]
+    fn result_fingerprint_pins_the_snapshot_and_skip_reason_encoding() {
+        let snapshot = FileSnapshot {
+            len: 42,
+            modified_unix_millis: Some(1_700_000_000_000),
+            readonly: false,
+            permissions_display: "rw-r--r--".to_string(),
+            stable_token: None,
+            device_id: Some(7),
+            inode: Some(99),
+        };
+        assert_eq!(
+            result_fingerprint(
+                Path::new("src/lib.rs"),
+                Path::new("/repo/src/lib.rs"),
+                ResultKind::Ranged,
+                Some(&snapshot),
+                &[
+                    SemanticSkipReason::ParseFailed,
+                    SemanticSkipReason::BudgetExhausted,
+                ],
+            ),
+            "115b0698ca17bbf8"
+        );
+        let other = FileSnapshot {
+            len: 42,
+            modified_unix_millis: None,
+            readonly: true,
+            permissions_display: "r--r--r--".to_string(),
+            stable_token: Some("etag-1".to_string()),
+            device_id: None,
+            inode: None,
+        };
+        assert_eq!(
+            result_fingerprint(
+                Path::new("src/lib.rs"),
+                Path::new("/repo/src/lib.rs"),
+                ResultKind::Ranged,
+                Some(&other),
+                &[SemanticSkipReason::ContentUnavailable],
+            ),
+            "2c4a238372b6525c"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn result_fingerprint_distinguishes_non_utf8_paths() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        let fingerprint = |bytes: &[u8]| {
+            let path = Path::new(OsStr::from_bytes(bytes));
+            result_fingerprint(path, path, ResultKind::WholeFile, None, &[])
+        };
+        // Both are rendered as "a\u{fffd}" by lossy UTF-8 conversion.
+        assert_ne!(fingerprint(b"a\xff"), fingerprint(b"a\xfe"));
+    }
+
+    #[test]
+    fn result_kind_is_derived_from_matches() {
+        let mut result = sample_result("a.rs", "fn a() {}", Vec::new());
+        result.metadata.result_kind = ResultKind::Ranged;
+        assert_eq!(result.result_kind(), ResultKind::WholeFile);
+        assert!(result.is_whole_file_match());
     }
 
     fn sample_result(path: &str, content: &str, matches: Vec<Match>) -> SearchResult {
@@ -2690,6 +2844,10 @@ mod tests {
         );
         assert!(materialization.snapshot_drift);
         assert!(materialization.message.contains("missing.txt"));
+        assert!(
+            err.chain().any(|cause| cause.is::<std::io::Error>()),
+            "the read error stays in the chain: {err:#}"
+        );
     }
 
     #[test]

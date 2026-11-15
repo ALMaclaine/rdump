@@ -14,7 +14,7 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::LazyLock;
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use crate::engine;
 use crate::limits::{DEFAULT_MAX_DEPTH, safe_canonicalize};
@@ -141,6 +141,66 @@ pub struct DiscoveryRequest {
     pub ignore_debug: bool,
 }
 
+/// Deadline and cancellation that bound one discovery walk.
+///
+/// Passed to [`SearchBackend::discover_with_interrupt`]; backends that walk large trees
+/// should call [`check`](Self::check) per visited entry so a search's execution budget
+/// and cancellation also cover discovery.
+#[derive(Debug, Clone, Default)]
+pub struct DiscoveryInterrupt {
+    deadline: Option<Instant>,
+    budget: Option<Duration>,
+    cancellation: Option<SearchCancellationToken>,
+}
+
+impl DiscoveryInterrupt {
+    /// An interrupt that fires at `deadline` (reporting `budget` in its message) or when
+    /// `cancellation` is cancelled.
+    #[must_use]
+    pub const fn new(
+        deadline: Option<Instant>,
+        budget: Option<Duration>,
+        cancellation: Option<SearchCancellationToken>,
+    ) -> Self {
+        Self {
+            deadline,
+            budget,
+            cancellation,
+        }
+    }
+
+    /// Returns an error once the deadline has passed or the search was cancelled.
+    ///
+    /// # Errors
+    ///
+    /// A `SearchCancelled` or `SearchBudgetExceeded` [`ClassifiedError`](crate::request::ClassifiedError).
+    pub fn check(&self) -> Result<()> {
+        if self
+            .cancellation
+            .as_ref()
+            .is_some_and(SearchCancellationToken::is_cancelled)
+        {
+            return Err(anyhow::Error::new(crate::request::ClassifiedError::new(
+                rdump_contracts::ErrorCode::SearchCancelled,
+                "Search was cancelled during file discovery",
+            )));
+        }
+        if self
+            .deadline
+            .is_some_and(|deadline| Instant::now() >= deadline)
+        {
+            let budget = self.budget.map_or(0, |budget| budget.as_millis());
+            return Err(anyhow::Error::new(crate::request::ClassifiedError::new(
+                rdump_contracts::ErrorCode::SearchBudgetExceeded,
+                format!(
+                    "Search exceeded configured time budget of {budget}ms during file discovery"
+                ),
+            )));
+        }
+        Ok(())
+    }
+}
+
 /// Candidate file identities and skip counters returned by backend discovery.
 #[derive(Debug, Clone, Default)]
 pub struct DiscoveryReport {
@@ -169,6 +229,23 @@ pub trait SearchBackend: Send + Sync + fmt::Debug {
     fn normalize_root(&self, root: &Path) -> Result<PathBuf>;
     /// Discovers candidate files plus skip diagnostics for one search session.
     fn discover(&self, request: &DiscoveryRequest) -> Result<DiscoveryReport>;
+    /// [`discover`](Self::discover), stopping early when `interrupt` fires.
+    ///
+    /// The search engine calls this. The default implementation checks `interrupt`
+    /// once before delegating to `discover`; backends that walk large trees should
+    /// override it and check per entry.
+    ///
+    /// # Errors
+    ///
+    /// Discovery errors, or the interrupt's cancellation or budget error.
+    fn discover_with_interrupt(
+        &self,
+        request: &DiscoveryRequest,
+        interrupt: &DiscoveryInterrupt,
+    ) -> Result<DiscoveryReport> {
+        interrupt.check()?;
+        self.discover(request)
+    }
     /// Normalizes one path into backend identity projections.
     fn normalize_path(
         &self,
@@ -245,6 +322,17 @@ impl SearchRuntime {
     }
 
     /// Collects all results into memory.
+    ///
+    /// Discards the statistics and diagnostics, including diagnostics for files
+    /// skipped after a per-file error under [`ErrorMode::SkipErrors`](rdump_contracts::ErrorMode::SkipErrors),
+    /// so an empty result can also mean every candidate failed. Use
+    /// [`search_with_stats`](Self::search_with_stats) to see them.
+    ///
+    /// # Errors
+    ///
+    /// Invalid queries or presets, an inaccessible root, an exhausted execution budget,
+    /// cancellation during discovery, and per-file errors under fail-fast. (Cancellation
+    /// after discovery ends the search early with the results found so far.)
     pub fn search(&self, query: &str, options: &SearchOptions) -> Result<Vec<SearchResult>> {
         Ok(self.search_with_stats(query, options)?.results)
     }
@@ -280,6 +368,14 @@ impl SearchBackend for RealFsSearchBackend {
     }
 
     fn discover(&self, request: &DiscoveryRequest) -> Result<DiscoveryReport> {
+        self.discover_with_interrupt(request, &DiscoveryInterrupt::default())
+    }
+
+    fn discover_with_interrupt(
+        &self,
+        request: &DiscoveryRequest,
+        interrupt: &DiscoveryInterrupt,
+    ) -> Result<DiscoveryReport> {
         let mut files = Vec::new();
         let mut seen = std::collections::BTreeSet::new();
         let mut diagnostics = Vec::new();
@@ -316,6 +412,7 @@ impl SearchBackend for RealFsSearchBackend {
         }
 
         for result in walker_builder.build() {
+            interrupt.check()?;
             let entry = match result {
                 Ok(entry) => entry,
                 Err(err) => {
@@ -354,13 +451,7 @@ impl SearchBackend for RealFsSearchBackend {
             }
         }
 
-        let mut report = analyze_discovery_impl(
-            &request.root,
-            request.no_ignore,
-            request.hidden,
-            request.max_depth,
-            request.ignore_debug,
-        );
+        let mut report = analyze_discovery_impl(request, interrupt)?;
         report.diagnostics.extend(diagnostics);
         report.candidates = files;
         report.candidates.sort_by(|left, right| {
@@ -509,7 +600,7 @@ pub(crate) fn collect_search_report(
     let mut iter = runtime.search_raw_iter(query, options, cancellation)?;
     let mut result_diagnostics = Vec::new();
     let mut results = Vec::with_capacity(iter.remaining_hint());
-    let materialize_started = std::time::Instant::now();
+    let materialize_started = Instant::now();
 
     for item in iter.by_ref() {
         match crate::materialize_raw_search_item(item) {
@@ -517,14 +608,25 @@ pub(crate) fn collect_search_report(
                 result_diagnostics.extend(result.diagnostics.iter().cloned());
                 results.push(result);
             },
+            // An exhausted budget or a cancellation ends the whole search; reporting it as
+            // a skipped file would present a partial result set as complete.
+            Err(err) if is_search_wide_error(&err) => {
+                return Err(err);
+            },
             Err(err) => match error_mode {
                 rdump_contracts::ErrorMode::SkipErrors => {
                     if force_fail_fast {
                         return Err(err);
                     }
-                    result_diagnostics.push(SearchDiagnostic::walk_warning(
-                        None,
-                        format!("Skipping result after per-file error: {err}"),
+                    let path = engine::failed_file_path(&err).or_else(|| {
+                        err.downcast_ref::<crate::SearchMaterializationError>()
+                            .map(|failure| failure.path.clone())
+                    });
+                    result_diagnostics.push(SearchDiagnostic::new(
+                        crate::content::DiagnosticLevel::Error,
+                        crate::content::DiagnosticKind::WalkWarning,
+                        format!("Skipping result after per-file error: {err:#}"),
+                        path,
                     ));
                 },
                 rdump_contracts::ErrorMode::FailFast => return Err(err),
@@ -583,8 +685,19 @@ pub(crate) fn collect_search_report(
     })
 }
 
+/// Whether `err` ends a whole search (budget exhausted, cancelled) rather than one file.
+fn is_search_wide_error(err: &anyhow::Error) -> bool {
+    matches!(
+        crate::request::explicit_error_code(err),
+        Some(
+            rdump_contracts::ErrorCode::SearchBudgetExceeded
+                | rdump_contracts::ErrorCode::SearchCancelled
+        )
+    )
+}
+
 /// Elapsed milliseconds as `u64`, saturating at `u64::MAX` (about 584 million years).
-pub(crate) fn saturating_millis(elapsed: std::time::Duration) -> u64 {
+pub(crate) fn saturating_millis(elapsed: Duration) -> u64 {
     u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
 }
 
@@ -597,12 +710,14 @@ struct RootIgnorePatterns {
 }
 
 fn analyze_discovery_impl(
-    root: &Path,
-    no_ignore: bool,
-    hidden: bool,
-    max_depth: Option<usize>,
-    ignore_debug: bool,
-) -> DiscoveryReport {
+    request: &DiscoveryRequest,
+    interrupt: &DiscoveryInterrupt,
+) -> Result<DiscoveryReport> {
+    let root = request.root.as_path();
+    let no_ignore = request.no_ignore;
+    let hidden = request.hidden;
+    let max_depth = request.max_depth;
+    let ignore_debug = request.ignore_debug;
     let mut report = DiscoveryReport::default();
     let effective_max_depth = max_depth.unwrap_or(DEFAULT_MAX_DEPTH);
     let root_unignores = if no_ignore {
@@ -632,6 +747,7 @@ fn analyze_discovery_impl(
         .git_exclude(false);
 
     for result in walker_builder.build() {
+        interrupt.check()?;
         match result {
             Ok(entry) => {
                 if !entry
@@ -713,7 +829,7 @@ fn analyze_discovery_impl(
         }
     }
 
-    report
+    Ok(report)
 }
 
 fn maybe_record_ignore_debug(
@@ -936,12 +1052,12 @@ mod tests {
     #[test]
     fn saturating_millis_converts_without_truncation() {
         assert_eq!(
-            saturating_millis(std::time::Duration::from_millis(1500)),
+            saturating_millis(Duration::from_millis(1500)),
             1500,
             "ordinary durations convert exactly"
         );
         assert_eq!(
-            saturating_millis(std::time::Duration::MAX),
+            saturating_millis(Duration::MAX),
             u64::MAX,
             "durations beyond u64 milliseconds saturate"
         );

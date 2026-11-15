@@ -14,18 +14,16 @@ pub fn build_search_request(args: SearchArgs) -> McpResult<SearchRequest> {
     check_field_bounds(&args)?;
     let query = normalize_query(args.query, args.presets.as_ref())?;
     check_root_allowed(args.root.as_deref())?;
-    let error_mode = args
-        .error_mode
-        .or_else(|| {
-            args.skip_errors.map(|skip| {
-                if skip {
-                    ErrorMode::SkipErrors
-                } else {
-                    ErrorMode::FailFast
-                }
-            })
+    // Left unset when the client sends neither field, so the execution profile decides.
+    let error_mode = args.error_mode.or_else(|| {
+        args.skip_errors.map(|skip| {
+            if skip {
+                ErrorMode::SkipErrors
+            } else {
+                ErrorMode::FailFast
+            }
         })
-        .unwrap_or(ErrorMode::SkipErrors);
+    });
 
     let offset = args.offset.unwrap_or_else(|| {
         args.continuation_token
@@ -47,7 +45,9 @@ pub fn build_search_request(args: SearchArgs) -> McpResult<SearchRequest> {
         limits: crate::limits::cap_limits(args.limits),
         context_lines: args.context_lines,
         error_mode,
-        execution_budget_ms: args.execution_budget_ms,
+        execution_budget_ms: args
+            .execution_budget_ms
+            .or_else(|| default_execution_budget_ms(args.execution_profile)),
         semantic_budget_ms: args.semantic_budget_ms,
         max_semantic_matches_per_file: args.max_semantic_matches_per_file,
         language_override: args.language_override,
@@ -66,6 +66,34 @@ pub fn build_search_request(args: SearchArgs) -> McpResult<SearchRequest> {
         line_endings: args.line_endings,
         include_match_text: args.include_match_text.unwrap_or(true),
     })
+}
+
+/// Environment variable overriding [`DEFAULT_EXECUTION_BUDGET_MS`]; `0` disables
+/// the default budget.
+pub const DEFAULT_EXECUTION_BUDGET_ENV: &str = "RDUMP_MCP_DEFAULT_EXECUTION_BUDGET_MS";
+
+/// End-to-end time budget applied to an MCP search that sets neither
+/// `execution_budget_ms` nor a budget-carrying `execution_profile` (`batch`,
+/// `agent`). An unattended server must not run a client's search without a
+/// bound: a runaway search holds a search permit and delays shutdown.
+pub const DEFAULT_EXECUTION_BUDGET_MS: u64 = 60_000;
+
+/// The budget to use when the client gave none: `None` when the profile
+/// supplies its own, otherwise [`DEFAULT_EXECUTION_BUDGET_MS`] or its
+/// [`DEFAULT_EXECUTION_BUDGET_ENV`] override.
+fn default_execution_budget_ms(profile: Option<crate::types::ExecutionProfile>) -> Option<u64> {
+    use crate::types::ExecutionProfile;
+    if matches!(
+        profile,
+        Some(ExecutionProfile::Batch | ExecutionProfile::Agent)
+    ) {
+        return None;
+    }
+    let configured = std::env::var(DEFAULT_EXECUTION_BUDGET_ENV)
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .unwrap_or(DEFAULT_EXECUTION_BUDGET_MS);
+    (configured > 0).then_some(configured)
 }
 
 /// Environment variable naming the directories MCP clients may search, as a
@@ -217,6 +245,29 @@ pub const MAX_PRESET_NAME_BYTES: usize = 256;
 /// Largest accepted `continuation_token` or `language_override`, in bytes.
 pub const MAX_TOKEN_BYTES: usize = 512;
 
+/// Bounds a client-supplied preset list: at most [`MAX_PRESETS`] names of at most
+/// [`MAX_PRESET_NAME_BYTES`] each. Shared by `search` and `explain_query`, which both
+/// expand presets before the RQL parser's own bounds apply.
+///
+/// # Errors
+/// Returns `invalid_request` when the list or a name is over its bound.
+pub fn check_preset_bounds(presets: &[String]) -> McpResult<()> {
+    if presets.len() > MAX_PRESETS {
+        return Err(McpError::invalid_request(format!(
+            "presets names more than the maximum of {MAX_PRESETS} presets"
+        )));
+    }
+    if presets
+        .iter()
+        .any(|name| name.len() > MAX_PRESET_NAME_BYTES)
+    {
+        return Err(McpError::invalid_request(format!(
+            "a preset name exceeds the maximum of {MAX_PRESET_NAME_BYTES} bytes"
+        )));
+    }
+    Ok(())
+}
+
 /// Bounds the open-schema string/collection fields of `search` independently of the
 /// 10 MiB message cap (Rust-OE INPUT-6). The query itself is bounded by the RQL parser
 /// (`rdump::parser::MAX_QUERY_BYTES`).
@@ -235,17 +286,7 @@ fn check_field_bounds(args: &SearchArgs) -> McpResult<()> {
         return Err(too_long("root", MAX_ROOT_BYTES));
     }
     if let Some(presets) = &args.presets {
-        if presets.len() > MAX_PRESETS {
-            return Err(McpError::invalid_request(format!(
-                "presets names more than the maximum of {MAX_PRESETS} presets"
-            )));
-        }
-        if presets
-            .iter()
-            .any(|name| name.len() > MAX_PRESET_NAME_BYTES)
-        {
-            return Err(too_long("a preset name", MAX_PRESET_NAME_BYTES));
-        }
+        check_preset_bounds(presets)?;
     }
     if args
         .continuation_token
@@ -324,6 +365,55 @@ mod tests {
                 "one past a bound is rejected: {args:?}"
             );
         }
+    }
+
+    #[test]
+    fn searches_without_a_budget_get_the_default_and_explicit_budgets_win() {
+        // Assumes RDUMP_MCP_DEFAULT_EXECUTION_BUDGET_MS is unset in the test environment.
+        let base = || SearchArgs {
+            query: Some("ext:rs".to_string()),
+            ..SearchArgs::default()
+        };
+        let defaulted = build_search_request(base()).expect("request");
+        assert_eq!(
+            defaulted.execution_budget_ms,
+            Some(DEFAULT_EXECUTION_BUDGET_MS)
+        );
+
+        let explicit = build_search_request(SearchArgs {
+            execution_budget_ms: Some(5),
+            ..base()
+        })
+        .expect("request");
+        assert_eq!(explicit.execution_budget_ms, Some(5));
+
+        for profile in [
+            crate::types::ExecutionProfile::Agent,
+            crate::types::ExecutionProfile::Batch,
+        ] {
+            let profiled = build_search_request(SearchArgs {
+                execution_profile: Some(profile),
+                ..base()
+            })
+            .expect("request");
+            assert_eq!(
+                profiled.execution_budget_ms, None,
+                "{profile:?} supplies its own budget"
+            );
+        }
+    }
+
+    #[test]
+    fn preset_bounds_accept_the_limit_and_reject_one_more() {
+        let names = |count: usize| {
+            (0..count)
+                .map(|index| format!("p{index}"))
+                .collect::<Vec<_>>()
+        };
+        assert!(check_preset_bounds(&names(MAX_PRESETS)).is_ok());
+        assert!(check_preset_bounds(&names(MAX_PRESETS + 1)).is_err());
+        assert!(check_preset_bounds(&["a".repeat(MAX_PRESET_NAME_BYTES)]).is_ok());
+        assert!(check_preset_bounds(&["a".repeat(MAX_PRESET_NAME_BYTES + 1)]).is_err());
     }
 
     #[test]

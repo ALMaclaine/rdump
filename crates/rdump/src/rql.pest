@@ -70,12 +70,16 @@ double_quoted = @{ "\"" ~ ("\\" ~ ANY | !"\"" ~ ANY)* ~ "\"" }
 
 // --- Operators and Whitespace ---
 // Logical operators can be symbols or case-insensitive keywords.
-/// Logical AND: `&` or case-insensitive `and`.
-AND = { "&" | ("a" | "A") ~ ("n" | "N") ~ ("d" | "D") }
-/// Logical OR: `|` or case-insensitive `or`.
-OR = { "|" | ("o" | "O") ~ ("r" | "R") }
-/// Logical NOT: `!` or case-insensitive `not`.
-NOT = { "!" | ("n" | "N") ~ ("o" | "O") ~ ("t" | "T") }
+// Keyword forms are atomic and must not be followed by an identifier character, so
+// `notes:x` is the predicate key `notes`, never `not` applied to `es:x`.
+/// Logical AND: `&` or case-insensitive `and` as a whole word.
+AND = @{ "&" | ^"and" ~ !KEYWORD_CHAR }
+/// Logical OR: `|` or case-insensitive `or` as a whole word.
+OR = @{ "|" | ^"or" ~ !KEYWORD_CHAR }
+/// Logical NOT: `!` or case-insensitive `not` as a whole word.
+NOT = @{ "!" | ^"not" ~ !KEYWORD_CHAR }
+/// A character that continues an identifier, so a keyword followed by it is not a keyword.
+KEYWORD_CHAR = _{ ASCII_ALPHANUMERIC | "_" }
 
 // `WHITESPACE` is defined to be ignored between other tokens, making the
 // query format more flexible.

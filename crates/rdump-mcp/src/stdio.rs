@@ -4,40 +4,53 @@
 //! - **Ingress bound:** each request line is accumulated only up to
 //!   [`MAX_MESSAGE_SIZE`] bytes (including its newline). Longer lines are
 //!   discarded without being buffered and answered with an `invalid_request`
-//!   error; the connection stays usable. Lines that are not UTF-8 get the same
-//!   treatment.
+//!   error whose `id` is `null`; the connection stays usable. Lines that are
+//!   not UTF-8 or not JSON-RPC get the same treatment.
 //! - **Backpressure:** at most `MAX_IN_FLIGHT_REQUESTS` requests execute
 //!   concurrently. At capacity the transport stops reading stdin until a request
 //!   finishes, so a fast client is slowed by its own pipe instead of growing
 //!   server memory.
+//! - **Notifications** (messages without an `id`) never get a reply.
+//!   `notifications/cancelled` cancels the named in-flight request: its search
+//!   stops at the next cancellation check and, as the MCP specification asks,
+//!   no response is sent for it. Other notifications are dispatched to the
+//!   handler and their result is discarded.
 //! - **Progress notifications** go through a bounded queue of
 //!   `NOTIFICATION_QUEUE_CAPACITY`; when it is full, new progress updates are
-//!   dropped (progress is advisory). Responses are never dropped.
-//! - **Shutdown:** on stdin EOF the transport stops reading, lets every
-//!   in-flight request finish, writes its response, and only then runs
-//!   `on_shutdown`. A write failure on stdout ends the session immediately.
+//!   dropped (progress is advisory) and counted in the session-cache resource.
+//!   Responses are never dropped, except for cancelled requests.
+//! - **Shutdown:** on stdin EOF the transport stops reading and lets in-flight
+//!   requests finish and write their responses, for at most the drain timeout
+//!   (`RDUMP_MCP_SHUTDOWN_DRAIN_MS`, default 10 s). Then every in-flight search
+//!   is cancelled, and after a further grace period the transport stops waiting.
+//!   A stdout write failure cancels every in-flight search and ends the
+//!   session; a broken pipe (client gone) is a clean shutdown.
 
+use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::{Semaphore, mpsc};
-use turbomcp::CallToolRequest;
+use tokio::time::Instant;
 use turbomcp::JsonRpcNotification;
 use turbomcp::prelude::{McpError, McpHandler, McpResult, RequestContext};
 use turbomcp_server::transport::MAX_MESSAGE_SIZE;
-use turbomcp_server::{JsonRpcOutgoing, parse_request, route_request};
+use turbomcp_server::{JsonRpcIncoming, JsonRpcOutgoing, parse_request, route_request};
 
 use crate::RdumpServer;
 
 /// Maximum number of requests executing concurrently on one stdio session.
 ///
 /// Searches are additionally limited by the server's search semaphore
-/// (`RDUMP_MCP_MAX_CONCURRENT_SEARCHES`); this bound covers every request kind
-/// and caps the memory held by queued request futures and their pending
-/// responses at 64 messages of at most [`MAX_MESSAGE_SIZE`] input each. A
-/// single MCP client rarely pipelines more than a handful of calls, so 64 only
-/// engages for misbehaving or flooding clients. At capacity, stdin is not read
-/// until a request completes.
+/// (`RDUMP_MCP_MAX_CONCURRENT_SEARCHES`); this bound covers every request kind.
+/// It bounds memory only coarsely: each in-flight request may hold its parsed
+/// input (up to [`MAX_MESSAGE_SIZE`], 10 MiB) and, once finished, a response
+/// whose structured content and text rendering can each approach the 8 MiB
+/// total-bytes ceiling, plus up to `RESPONSE_QUEUE_CAPACITY` finished
+/// responses waiting for stdout. The worst case for one session is therefore
+/// on the order of 1–1.5 GiB; typical clients pipeline a handful of calls.
+/// At capacity, stdin is not read until a request completes.
 pub(crate) const MAX_IN_FLIGHT_REQUESTS: usize = 64;
 
 /// Capacity of the progress-notification queue between request tasks and the
@@ -47,6 +60,18 @@ pub(crate) const NOTIFICATION_QUEUE_CAPACITY: usize = 256;
 /// Capacity of the response queue between request tasks and the stdout writer.
 /// Request tasks wait for space, so responses are never dropped.
 const RESPONSE_QUEUE_CAPACITY: usize = 32;
+
+/// Environment variable overriding [`DEFAULT_SHUTDOWN_DRAIN`], in milliseconds.
+pub const SHUTDOWN_DRAIN_ENV: &str = "RDUMP_MCP_SHUTDOWN_DRAIN_MS";
+
+/// How long in-flight requests may keep running after stdin closes before
+/// they are cancelled.
+pub const DEFAULT_SHUTDOWN_DRAIN: Duration = Duration::from_secs(10);
+
+/// How long the transport keeps writing responses after cancelling in-flight
+/// work at shutdown. Searches stop at their next cancellation check, so this
+/// only expires when a single file's evaluation is still running.
+const SHUTDOWN_CANCEL_GRACE: Duration = Duration::from_secs(5);
 
 /// Outcome of reading one bounded line from stdin.
 #[derive(Debug, PartialEq, Eq)]
@@ -120,24 +145,97 @@ impl BoundedLineReader {
 ///
 /// # Errors
 /// Returns an error if initialization or shutdown hooks fail, if stdin cannot
-/// be read, or if a response cannot be written to stdout.
+/// be read, or if stdout fails for a reason other than the client closing it.
 pub async fn run(handler: RdumpServer) -> McpResult<()> {
     handler.on_initialize().await?;
 
     let mut reader = BufReader::new(tokio::io::stdin());
     let mut writer = tokio::io::stdout();
-    let result = serve(&handler, &mut reader, &mut writer).await;
+    let result = serve(&handler, &mut reader, &mut writer, shutdown_drain()).await;
 
     handler.on_shutdown().await?;
     result
 }
 
-async fn serve<R, W>(handler: &RdumpServer, reader: &mut R, writer: &mut W) -> McpResult<()>
+/// The drain timeout from [`SHUTDOWN_DRAIN_ENV`], or [`DEFAULT_SHUTDOWN_DRAIN`].
+fn shutdown_drain() -> Duration {
+    std::env::var(SHUTDOWN_DRAIN_ENV)
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .map_or(DEFAULT_SHUTDOWN_DRAIN, Duration::from_millis)
+}
+
+/// Shutdown progress after stdin EOF.
+#[derive(Debug, Clone, Copy)]
+enum Shutdown {
+    /// Still reading stdin.
+    Running,
+    /// Stdin closed; in-flight requests may finish until the deadline.
+    Draining { cancel_at: Instant },
+    /// In-flight requests were cancelled; stop waiting at `abandon_at`.
+    Cancelled { abandon_at: Instant },
+}
+
+async fn serve<R, W>(
+    handler: &RdumpServer,
+    reader: &mut R,
+    writer: &mut W,
+    drain: Duration,
+) -> McpResult<()>
 where
     R: AsyncBufRead + Unpin,
     W: AsyncWrite + Unpin,
 {
-    let (response_tx, mut response_rx) = mpsc::channel::<JsonRpcOutgoing>(RESPONSE_QUEUE_CAPACITY);
+    let result = serve_inner(handler, reader, writer, drain).await;
+    match result {
+        Ok(()) => Ok(()),
+        Err(ServeError::Write(err)) => {
+            // Nobody can receive results any more: stop the work.
+            handler.cancel_all_requests();
+            if err.kind() == std::io::ErrorKind::BrokenPipe {
+                Ok(())
+            } else {
+                Err(McpError::internal(format!(
+                    "Failed to write to stdout: {err}"
+                )))
+            }
+        },
+        Err(ServeError::Other(err)) => {
+            handler.cancel_all_requests();
+            Err(err)
+        },
+    }
+}
+
+/// Why the serve loop stopped early.
+enum ServeError {
+    /// Writing to stdout failed.
+    Write(std::io::Error),
+    /// Reading stdin or the request limiter failed.
+    Other(McpError),
+}
+
+impl From<std::io::Error> for ServeError {
+    fn from(err: std::io::Error) -> Self {
+        Self::Write(err)
+    }
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one select loop owns the transport state; splitting it would scatter that state"
+)]
+async fn serve_inner<R, W>(
+    handler: &RdumpServer,
+    reader: &mut R,
+    writer: &mut W,
+    drain: Duration,
+) -> Result<(), ServeError>
+where
+    R: AsyncBufRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
+    let (response_tx, mut response_rx) = mpsc::channel::<Reply>(RESPONSE_QUEUE_CAPACITY);
     let (notification_tx, mut notification_rx) =
         mpsc::channel::<JsonRpcNotification>(NOTIFICATION_QUEUE_CAPACITY);
     // The loop's own senders; dropped at EOF so the channels close once every
@@ -145,9 +243,19 @@ where
     let mut senders = Some((response_tx, notification_tx));
     let in_flight = Arc::new(Semaphore::new(MAX_IN_FLIGHT_REQUESTS));
     let mut line_reader = BoundedLineReader::default();
+    // Ids of requests currently executing, and those cancelled by the client
+    // (whose responses are suppressed).
+    let mut running: HashSet<String> = HashSet::new();
+    let mut suppressed: HashSet<String> = HashSet::new();
+    let mut shutdown = Shutdown::Running;
 
     loop {
         let reading = senders.is_some();
+        let deadline = match shutdown {
+            Shutdown::Running => None,
+            Shutdown::Draining { cancel_at } => Some(cancel_at),
+            Shutdown::Cancelled { abandon_at } => Some(abandon_at),
+        };
         tokio::select! {
             biased;
 
@@ -155,13 +263,31 @@ where
                 write_json_line(writer, &notification).await?;
             }
 
-            response = response_rx.recv() => {
-                let Some(response) = response else {
+            reply = response_rx.recv() => {
+                let Some(reply) = reply else {
                     // Only reachable after EOF: all request tasks are done.
                     break;
                 };
-                if response.should_send() {
-                    write_json_line(writer, &response).await?;
+                if let Some(id) = reply.request_id.as_deref() {
+                    let _was_running = running.remove(id);
+                    if suppressed.remove(id) {
+                        continue;
+                    }
+                }
+                if reply.response.should_send() {
+                    write_json_line(writer, &reply.response).await?;
+                }
+            }
+
+            () = sleep_until_or_forever(deadline), if deadline.is_some() => {
+                match shutdown {
+                    Shutdown::Draining { .. } => {
+                        handler.cancel_all_requests();
+                        shutdown = Shutdown::Cancelled {
+                            abandon_at: Instant::now() + SHUTDOWN_CANCEL_GRACE,
+                        };
+                    },
+                    Shutdown::Cancelled { .. } | Shutdown::Running => break,
                 }
             }
 
@@ -176,17 +302,20 @@ where
                     .map_err(|err| McpError::internal(format!("Failed to read stdio line: {err}")))?;
                 Ok::<_, McpError>((permit, read))
             }, if reading => {
-                let (permit, read) = read?;
+                let (permit, read) = read.map_err(ServeError::Other)?;
                 match read {
                     LineRead::Eof => {
                         // Stop reading; keep writing until in-flight requests drain.
                         drop(senders.take());
+                        shutdown = Shutdown::Draining { cancel_at: Instant::now() + drain };
                     },
                     LineRead::Oversized => {
                         drop(permit);
-                        write_invalid_request(
+                        write_null_id_error(
                             writer,
-                            format!("Message exceeds maximum size of {MAX_MESSAGE_SIZE} bytes"),
+                            McpError::invalid_request(format!(
+                                "Message exceeds maximum size of {MAX_MESSAGE_SIZE} bytes"
+                            )),
                         )
                         .await?;
                     },
@@ -194,8 +323,11 @@ where
                         let bytes = line_reader.take_line();
                         let Ok(text) = std::str::from_utf8(&bytes) else {
                             drop(permit);
-                            write_invalid_request(writer, "Message is not valid UTF-8".to_owned())
-                                .await?;
+                            write_null_id_error(
+                                writer,
+                                McpError::invalid_request("Message is not valid UTF-8"),
+                            )
+                            .await?;
                             continue;
                         };
                         let trimmed = text.trim();
@@ -204,8 +336,31 @@ where
                             continue;
                         }
                         match parse_request(trimmed) {
+                            Ok(request) if request.is_notification() => {
+                                if request.method == "notifications/cancelled" {
+                                    drop(permit);
+                                    if let Some(id) = cancelled_request_id(&request)
+                                        && running.contains(&id)
+                                        && handler.cancel_request(&id)
+                                    {
+                                        let _newly_suppressed = suppressed.insert(id);
+                                    }
+                                } else if let Some((responses, notifications)) = senders.as_ref() {
+                                    spawn_request(
+                                        handler,
+                                        request,
+                                        responses.clone(),
+                                        notifications.clone(),
+                                        permit,
+                                    );
+                                }
+                            },
                             Ok(request) => {
                                 if let Some((responses, notifications)) = senders.as_ref() {
+                                    if let Some(id) = request.id.as_ref().map(request_id_key) {
+                                        handler.begin_request(id.clone());
+                                        let _inserted = running.insert(id);
+                                    }
                                     spawn_request(
                                         handler,
                                         request,
@@ -217,7 +372,7 @@ where
                             },
                             Err(err) => {
                                 drop(permit);
-                                write_json_line(writer, &JsonRpcOutgoing::error(None, err)).await?;
+                                write_null_id_error(writer, err).await?;
                             },
                         }
                     },
@@ -229,14 +384,39 @@ where
     Ok(())
 }
 
+/// Sleeps until `deadline`, or forever when there is none (the branch is
+/// disabled then, but `select!` still builds its future).
+async fn sleep_until_or_forever(deadline: Option<Instant>) {
+    match deadline {
+        Some(deadline) => tokio::time::sleep_until(deadline).await,
+        None => std::future::pending().await,
+    }
+}
+
+/// A finished request task's output: the response and the request id it answers.
+struct Reply {
+    request_id: Option<String>,
+    response: JsonRpcOutgoing,
+}
+
+/// The `requestId` named by a `notifications/cancelled` message.
+fn cancelled_request_id(request: &JsonRpcIncoming) -> Option<String> {
+    request
+        .params
+        .as_ref()?
+        .get("requestId")
+        .map(request_id_key)
+}
+
 fn spawn_request(
     handler: &RdumpServer,
-    request: turbomcp_server::JsonRpcIncoming,
-    response_tx: mpsc::Sender<JsonRpcOutgoing>,
+    request: JsonRpcIncoming,
+    response_tx: mpsc::Sender<Reply>,
     notification_tx: mpsc::Sender<JsonRpcNotification>,
     permit: tokio::sync::OwnedSemaphorePermit,
 ) {
     let handler = handler.clone();
+    let is_notification = request.is_notification();
     let request_id = request.id.as_ref().map(request_id_key);
     let progress_token = progress_token(&request);
     let ctx = request_context(&request);
@@ -259,26 +439,41 @@ fn spawn_request(
 
         if let Some(request_id) = request_id.as_deref() {
             handler.remove_progress_sink(request_id);
+            handler.end_request(request_id);
+        }
+        if is_notification {
+            // JSON-RPC: a notification is never answered.
+            return;
         }
 
         // A send error means the writer stopped after a stdout failure; the
         // session is already ending, so the response has nowhere to go.
-        drop(response_tx.send(response).await);
+        drop(
+            response_tx
+                .send(Reply {
+                    request_id,
+                    response,
+                })
+                .await,
+        );
     }));
 }
 
-async fn write_invalid_request<W>(writer: &mut W, message: String) -> McpResult<()>
+/// Writes a JSON-RPC error that cannot be tied to a request. JSON-RPC 2.0
+/// requires `"id": null` here, not an absent `id`.
+async fn write_null_id_error<W>(writer: &mut W, error: McpError) -> std::io::Result<()>
 where
     W: AsyncWrite + Unpin,
 {
-    write_json_line(
-        writer,
-        &JsonRpcOutgoing::error(None, McpError::invalid_request(message)),
-    )
-    .await
+    let mut value =
+        serde_json::to_value(JsonRpcOutgoing::error(None, error)).map_err(std::io::Error::other)?;
+    if let Some(object) = value.as_object_mut() {
+        drop(object.insert("id".to_owned(), serde_json::Value::Null));
+    }
+    write_json_line(writer, &value).await
 }
 
-fn request_context(request: &turbomcp_server::JsonRpcIncoming) -> RequestContext {
+fn request_context(request: &JsonRpcIncoming) -> RequestContext {
     let mut ctx = RequestContext::stdio();
     ctx.request_id = request
         .id
@@ -298,18 +493,18 @@ fn request_id_key(id: &serde_json::Value) -> String {
     }
 }
 
-fn progress_token(request: &turbomcp_server::JsonRpcIncoming) -> Option<String> {
+/// The progress token of a `search` tool call, read without copying the params.
+fn progress_token(request: &JsonRpcIncoming) -> Option<String> {
     if request.method != "tools/call" {
         return None;
     }
 
     let params = request.params.as_ref()?;
-    let call = serde_json::from_value::<CallToolRequest>(params.clone()).ok()?;
-    if call.name != "search" {
+    if params.get("name").and_then(serde_json::Value::as_str) != Some("search") {
         return None;
     }
 
-    match call._meta?.get("progressToken")? {
+    match params.get("_meta")?.get("progressToken")? {
         serde_json::Value::String(value) => Some(value.clone()),
         serde_json::Value::Number(value) => Some(value.to_string()),
         serde_json::Value::Null
@@ -319,26 +514,16 @@ fn progress_token(request: &turbomcp_server::JsonRpcIncoming) -> Option<String> 
     }
 }
 
-async fn write_json_line<W, T>(writer: &mut W, value: &T) -> McpResult<()>
+/// Writes one JSON value and a newline, then flushes.
+async fn write_json_line<W, T>(writer: &mut W, value: &T) -> std::io::Result<()>
 where
     W: AsyncWrite + Unpin,
     T: serde::Serialize,
 {
-    let line = serde_json::to_string(value)
-        .map_err(|err| McpError::internal(format!("Failed to serialize stdio payload: {err}")))?;
-    writer
-        .write_all(line.as_bytes())
-        .await
-        .map_err(|err| McpError::internal(format!("Failed to write stdio payload: {err}")))?;
-    writer
-        .write_all(b"\n")
-        .await
-        .map_err(|err| McpError::internal(format!("Failed to write stdio newline: {err}")))?;
-    writer
-        .flush()
-        .await
-        .map_err(|err| McpError::internal(format!("Failed to flush stdio payload: {err}")))?;
-    Ok(())
+    let line = serde_json::to_string(value).map_err(std::io::Error::other)?;
+    writer.write_all(line.as_bytes()).await?;
+    writer.write_all(b"\n").await?;
+    writer.flush().await
 }
 
 #[cfg(test)]

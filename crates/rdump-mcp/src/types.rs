@@ -36,7 +36,7 @@ pub struct SearchArgs {
     pub sql_strict: Option<bool>,
     /// Result shape: paths, matches, snippets, full, or summary.
     pub output: Option<OutputMode>,
-    /// Output limits; omitted fields use execution-profile defaults and `null` means unlimited.
+    /// Output limits; omitted fields use the defaults and `null` means the server maximum.
     pub limits: Option<Limits>,
     /// Lines of context around matches in snippet output.
     pub context_lines: Option<usize>,
@@ -44,7 +44,7 @@ pub struct SearchArgs {
     pub error_mode: Option<ErrorMode>,
     /// Legacy switch: true selects `skip_errors`, false selects `fail_fast`.
     pub skip_errors: Option<bool>,
-    /// End-to-end search time budget, in milliseconds.
+    /// End-to-end search time budget, in milliseconds. Defaults to 60000 unless a `batch` or `agent` profile supplies one.
     pub execution_budget_ms: Option<u64>,
     /// Per-file semantic evaluation budget, in milliseconds.
     pub semantic_budget_ms: Option<u64>,

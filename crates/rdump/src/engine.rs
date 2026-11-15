@@ -1,22 +1,137 @@
 //! Streaming search engine: discovery, staged predicate evaluation, and raw results.
 
 use crate::backend::{
-    DiscoveryRequest, SearchBackend, build_directory_hotspots, saturating_millis,
+    DiscoveryInterrupt, DiscoveryRequest, SearchBackend, build_directory_hotspots,
+    saturating_millis,
 };
 use crate::evaluator::{Evaluator, FileContext, MatchResult};
 use crate::parser::{self, AstNode, PredicateKey};
 use crate::planner::resolve_effective_query;
 use crate::predicates::code_aware::CodeAwareSettings;
 use crate::predicates::{self, PredicateRegistry};
+use crate::request::{ClassifiedError, classify_as};
 use crate::{
     FileSnapshot, PathResolution, RawSearchItem, SearchCancellationToken, SearchDiagnostic,
     SearchOptions, SearchStats,
 };
 use anyhow::{Result, anyhow};
+use rdump_contracts::ErrorCode;
 use std::fmt;
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
+
+/// Time accounting for one search's execution budget.
+///
+/// Only active work counts: the clock runs from the start of planning through discovery
+/// and while results are being produced, and a pager pauses it between pages so that a
+/// continuation requested later is not charged for the idle time in between.
+#[derive(Debug)]
+pub(crate) struct SearchClock {
+    budget: Option<Duration>,
+    state: Mutex<ClockState>,
+}
+
+#[derive(Debug)]
+struct ClockState {
+    accumulated: Duration,
+    running_since: Option<Instant>,
+}
+
+impl SearchClock {
+    /// A running clock with an optional budget.
+    pub(crate) fn started(budget: Option<Duration>) -> Self {
+        Self {
+            budget,
+            state: Mutex::new(ClockState {
+                accumulated: Duration::ZERO,
+                running_since: Some(Instant::now()),
+            }),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, ClockState> {
+        // Each update leaves the state consistent, so a poisoned lock is still usable.
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Stops charging time to the budget until [`resume`](Self::resume).
+    pub(crate) fn pause(&self) {
+        let mut state = self.lock();
+        if let Some(since) = state.running_since.take() {
+            state.accumulated = state.accumulated.saturating_add(since.elapsed());
+        }
+    }
+
+    /// Starts charging time to the budget again.
+    pub(crate) fn resume(&self) {
+        let mut state = self.lock();
+        if state.running_since.is_none() {
+            state.running_since = Some(Instant::now());
+        }
+    }
+
+    /// Active time charged so far.
+    pub(crate) fn elapsed(&self) -> Duration {
+        let state = self.lock();
+        state.accumulated.saturating_add(
+            state
+                .running_since
+                .map_or(Duration::ZERO, |since| since.elapsed()),
+        )
+    }
+
+    /// The configured budget, if any.
+    pub(crate) const fn budget(&self) -> Option<Duration> {
+        self.budget
+    }
+
+    /// Whether the active time has passed the budget.
+    pub(crate) fn exceeded(&self) -> bool {
+        self.budget.is_some_and(|budget| self.elapsed() > budget)
+    }
+
+    /// The instant at which the budget runs out if the clock keeps running.
+    pub(crate) fn deadline(&self) -> Option<Instant> {
+        let remaining = self.budget?.saturating_sub(self.elapsed());
+        Instant::now().checked_add(remaining)
+    }
+}
+
+/// Context attached to a per-file evaluation failure, naming the file.
+#[derive(Debug, Clone)]
+pub(crate) struct FileEvaluationError {
+    pub(crate) path: PathBuf,
+    stage: &'static str,
+}
+
+impl fmt::Display for FileEvaluationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Error {} {}", self.stage, self.path.display())
+    }
+}
+
+/// The file a per-file failure concerns, if `err` names one.
+pub(crate) fn failed_file_path(err: &anyhow::Error) -> Option<PathBuf> {
+    let direct = err.downcast_ref::<FileEvaluationError>();
+    let wrapped = err
+        .downcast_ref::<ClassifiedError>()
+        .and_then(ClassifiedError::inner)
+        .and_then(|inner| inner.downcast_ref::<FileEvaluationError>());
+    direct.or(wrapped).map(|file| file.path.clone())
+}
+
+/// Wraps a per-file failure: keeps its cause chain, names the file, and classifies it
+/// as a search execution failure unless it already carries a class.
+fn per_file_error(err: anyhow::Error, path: &Path, stage: &'static str) -> anyhow::Error {
+    classify_as(
+        ErrorCode::SearchExecution,
+        err.context(FileEvaluationError {
+            path: path.to_path_buf(),
+            stage,
+        }),
+    )
+}
 
 pub(crate) struct RawSearchReport {
     pub(crate) results: Vec<RawSearchItem>,
@@ -46,8 +161,8 @@ pub(crate) struct SearchRawIterator {
     options: SearchOptions,
     stats: SearchStats,
     diagnostics: Vec<SearchDiagnostic>,
-    started: Instant,
-    time_budget: Option<Duration>,
+    clock: Arc<SearchClock>,
+    budget_exhausted: bool,
     metadata_evaluator: Evaluator,
     full_evaluator: Evaluator,
     semantic_telemetry: Arc<predicates::code_aware::SemanticTelemetry>,
@@ -73,25 +188,37 @@ impl SearchRawIterator {
     pub(crate) fn new(
         backend: Arc<dyn SearchBackend>,
         query: &str,
-        options: &SearchOptions,
+        requested: &SearchOptions,
         cancellation: Option<SearchCancellationToken>,
     ) -> Result<Self> {
-        let canonical_root = backend.normalize_root(&options.root)?;
+        // The library path honors `execution_profile` budgets too (the request path has
+        // already filled them; filling is idempotent).
+        let mut profiled = requested.clone();
+        if let Some(profile) = requested.execution_profile {
+            crate::request::apply_profile_budget_defaults(profile, &mut profiled);
+        }
+        let options = &profiled;
+        let clock = Arc::new(SearchClock::started(search_time_budget(options)));
+        let canonical_root = backend
+            .normalize_root(&options.root)
+            .map_err(|err| classify_as(ErrorCode::InvalidRequest, err))?;
         let query_to_parse = resolve_effective_query(query, options)?;
         let ast = crate::planner::optimize_ast(parser::parse_query(&query_to_parse)?);
-        validate_ast_predicates(&ast, &predicates::create_predicate_registry()).map_err(|err| {
-            crate::request::classify_as(rdump_contracts::ErrorCode::QueryValidation, err)
-        })?;
+        validate_ast_predicates(&ast, &predicates::create_predicate_registry())
+            .map_err(|err| classify_as(ErrorCode::QueryValidation, err))?;
 
         let walk_started = Instant::now();
-        let discovery = backend.discover(&DiscoveryRequest {
-            root: canonical_root.clone(),
-            display_root: options.root.clone(),
-            no_ignore: options.no_ignore,
-            hidden: options.hidden,
-            max_depth: options.max_depth,
-            ignore_debug: options.ignore_debug,
-        })?;
+        let discovery = backend.discover_with_interrupt(
+            &DiscoveryRequest {
+                root: canonical_root.clone(),
+                display_root: options.root.clone(),
+                no_ignore: options.no_ignore,
+                hidden: options.hidden,
+                max_depth: options.max_depth,
+                ignore_debug: options.ignore_debug,
+            },
+            &DiscoveryInterrupt::new(clock.deadline(), clock.budget(), cancellation.clone()),
+        )?;
 
         let candidates: Vec<CandidateEntry> = discovery
             .candidates
@@ -149,6 +276,7 @@ impl SearchRawIterator {
         code_settings.language_debug = options.language_debug;
         code_settings.sql_trace = options.sql_trace;
         code_settings.telemetry = Some(Arc::clone(&semantic_telemetry));
+        code_settings.search_clock = Some(Arc::clone(&clock));
         let full_evaluator = Evaluator::new(
             ast,
             predicates::create_predicate_registry_with_settings(code_settings),
@@ -169,8 +297,8 @@ impl SearchRawIterator {
             options: options.clone(),
             stats,
             diagnostics: discovery.diagnostics,
-            started: Instant::now(),
-            time_budget: search_time_budget(options),
+            clock,
+            budget_exhausted: false,
             metadata_evaluator,
             full_evaluator,
             semantic_telemetry,
@@ -196,6 +324,21 @@ impl SearchRawIterator {
 
     pub(crate) fn was_cancelled(&self) -> bool {
         self.cancelled
+    }
+
+    /// Whether the search stopped because its execution budget ran out.
+    pub(crate) fn budget_exhausted(&self) -> bool {
+        self.budget_exhausted
+    }
+
+    /// Stops charging time to the execution budget (between pages).
+    pub(crate) fn pause_clock(&self) {
+        self.clock.pause();
+    }
+
+    /// Resumes charging time to the execution budget.
+    pub(crate) fn resume_clock(&self) {
+        self.clock.resume();
     }
 
     pub(crate) fn estimated_state_bytes(&self) -> usize {
@@ -251,10 +394,22 @@ impl Iterator for SearchRawIterator {
 
     fn next(&mut self) -> Option<Self::Item> {
         loop {
+            if self.budget_exhausted {
+                return None;
+            }
             if self.should_stop() {
                 self.cancelled = true;
                 self.refresh_runtime_stats();
                 return None;
+            }
+            if self.remaining_hint() > 0
+                && let Some(err) = budget_error(&self.clock)
+            {
+                // Terminal: the remaining candidates are not evaluated, and the error is
+                // reported once rather than once per remaining file.
+                self.budget_exhausted = true;
+                self.refresh_runtime_stats();
+                return Some(Err(err));
             }
 
             let candidate = match self.next_candidate() {
@@ -264,11 +419,6 @@ impl Iterator for SearchRawIterator {
                     return None;
                 },
             };
-
-            if let Some(err) = budget_error(self.started, self.time_budget) {
-                self.refresh_runtime_stats();
-                return Some(Err(err));
-            }
 
             let mut context = FileContext::with_backend(
                 candidate.identity.resolved_path.clone(),
@@ -287,10 +437,10 @@ impl Iterator for SearchRawIterator {
                 Ok(result) => result,
                 Err(err) => {
                     self.refresh_runtime_stats();
-                    return Some(Err(anyhow!(
-                        "Error during pre-filter on {}: {}",
-                        candidate.identity.resolved_path.display(),
-                        err
+                    return Some(Err(per_file_error(
+                        err,
+                        &candidate.identity.resolved_path,
+                        "during pre-filter on",
                     )));
                 },
             };
@@ -338,10 +488,7 @@ impl Iterator for SearchRawIterator {
                         && candidate.identity.resolution == PathResolution::Fallback
                     {
                         self.refresh_runtime_stats();
-                        return Some(Err(anyhow!(
-                            "Strict path resolution failed for {}",
-                            candidate.identity.resolved_path.display()
-                        )));
+                        return Some(Err(strict_path_error(&candidate.identity.resolved_path)));
                     }
                     self.stats.matched_files += 1;
                     self.stats.whole_file_results += 1;
@@ -374,10 +521,7 @@ impl Iterator for SearchRawIterator {
                         && candidate.identity.resolution == PathResolution::Fallback
                     {
                         self.refresh_runtime_stats();
-                        return Some(Err(anyhow!(
-                            "Strict path resolution failed for {}",
-                            candidate.identity.resolved_path.display()
-                        )));
+                        return Some(Err(strict_path_error(&candidate.identity.resolved_path)));
                     }
                     self.stats.matched_files += 1;
                     self.stats.ranged_results += 1;
@@ -402,10 +546,10 @@ impl Iterator for SearchRawIterator {
                 },
                 Err(err) => {
                     self.refresh_runtime_stats();
-                    return Some(Err(anyhow!(
-                        "Error evaluating file {}: {}",
-                        candidate.identity.resolved_path.display(),
-                        err
+                    return Some(Err(per_file_error(
+                        err,
+                        &candidate.identity.resolved_path,
+                        "evaluating file",
                     )));
                 },
             }
@@ -419,6 +563,8 @@ impl Iterator for SearchRawIterator {
 
 impl std::iter::FusedIterator for SearchRawIterator {}
 
+/// The execution budget: `options.execution_budget_ms` when positive, otherwise a
+/// positive `RDUMP_MAX_SEARCH_MILLIS` from the environment, otherwise none.
 fn search_time_budget(options: &SearchOptions) -> Option<Duration> {
     if let Some(value) = options.execution_budget_ms.filter(|value| *value > 0) {
         return Some(Duration::from_millis(value));
@@ -431,19 +577,25 @@ fn search_time_budget(options: &SearchOptions) -> Option<Duration> {
         .map(Duration::from_millis)
 }
 
-fn budget_error(started: Instant, budget: Option<Duration>) -> Option<anyhow::Error> {
-    let budget = budget?;
-    if started.elapsed() <= budget {
+fn budget_error(clock: &SearchClock) -> Option<anyhow::Error> {
+    if !clock.exceeded() {
         return None;
     }
-
-    Some(anyhow::Error::new(crate::request::ClassifiedError::new(
-        rdump_contracts::ErrorCode::SearchBudgetExceeded,
+    let budget = clock.budget()?;
+    Some(anyhow::Error::new(ClassifiedError::new(
+        ErrorCode::SearchBudgetExceeded,
         format!(
             "Search exceeded configured time budget of {}ms",
             budget.as_millis()
         ),
     )))
+}
+
+fn strict_path_error(path: &Path) -> anyhow::Error {
+    anyhow::Error::new(ClassifiedError::new(
+        ErrorCode::SearchExecution,
+        format!("Strict path resolution failed for {}", path.display()),
+    ))
 }
 
 pub(crate) fn attach_resolution_diagnostics(

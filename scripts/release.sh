@@ -1,88 +1,59 @@
-#!/bin/bash
-set -eo pipefail
+#!/usr/bin/env bash
+# Prepare a release: bump every publishable crate to VERSION in lockstep, run the full
+# local CI contract, commit, tag that commit, and push. Publishing happens only in CI
+# (the tag-triggered release-build and publish jobs), never from this machine.
+#
+# Usage: scripts/release.sh X.Y.Z
+set -euo pipefail
 
-# --- Configuration ---
-CARGO_TOML_PATH="crates/rdump/Cargo.toml"
-CARGO_LOCK_PATH="Cargo.lock"
+CRATES=(rdump-contracts rdump rdump-mcp)
 
-# --- Helper Functions ---
-function check_command() {
-  if ! command -v "$1" &> /dev/null; then
-    echo "Error: Required command '$1' is not installed. Please install it and try again."
-    exit 1
-  fi
+die() {
+  echo "error: $*" >&2
+  exit 1
 }
 
-function check_git_clean() {
-  if ! git diff-index --quiet HEAD --; then
-    echo "Error: Git working directory is not clean. Please commit or stash your changes."
-    exit 1
-  fi
-}
+for tool in git cargo; do
+  command -v "$tool" >/dev/null 2>&1 || die "required command '$tool' is not installed"
+done
 
-# --- Main Script ---
-check_command "git"
-check_command "cargo"
-check_command "gh"
-check_git_clean
+VERSION="${1:-}"
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "usage: scripts/release.sh X.Y.Z"
+TAG="v$VERSION"
 
-# 1. Get release type from argument
-BUMP_TYPE="$1"
-if [[ "$BUMP_TYPE" != "patch" && "$BUMP_TYPE" != "minor" && "$BUMP_TYPE" != "major" ]]; then
-  echo "Usage: ./scripts/release.sh [patch|minor|major]"
-  exit 1
+cd "$(git rev-parse --show-toplevel)"
+
+[[ "$(git rev-parse --abbrev-ref HEAD)" == "main" ]] || die "releases are cut from main"
+[[ -z "$(git status --porcelain)" ]] || die "working tree is not clean (including untracked files)"
+git fetch --quiet origin main --tags
+[[ "$(git rev-parse HEAD)" == "$(git rev-parse origin/main)" ]] || die "main is not identical to origin/main"
+if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+  die "tag $TAG already exists"
 fi
+grep -q "^## \[$VERSION\]" CHANGELOG.md || die "CHANGELOG.md has no '## [$VERSION]' section"
 
-# 2. Read current version from Cargo.toml
-CURRENT_VERSION=$(grep "^version" "$CARGO_TOML_PATH" | sed -E 's/version = "([^"]+)"/\1/')
-echo "Current version: $CURRENT_VERSION"
+echo "Release $TAG will:"
+echo "  - set ${CRATES[*]} (and their internal dependency requirements) to $VERSION"
+echo "  - run cargo xtask ci, then commit 'chore(release): $TAG' and tag it"
+echo "  - push main and $TAG; CI then builds, publishes to crates.io, and creates the release"
+read -r -p "Continue? (y/N) " reply
+[[ "$reply" =~ ^[Yy]$ ]] || die "release cancelled"
 
-# 3. Calculate the new version
-IFS='.' read -r -a V <<< "$CURRENT_VERSION"
-case "$BUMP_TYPE" in
-  "patch") V[2]=$((V[2] + 1));;
-  "minor") V[1]=$((V[1] + 1)); V[2]=0;;
-  "major") V[0]=$((V[0] + 1)); V[1]=0; V[2]=0;;
-esac
-NEW_VERSION="${V[0]}.${V[1]}.${V[2]}"
-TAG="v$NEW_VERSION"
+for crate in "${CRATES[@]}"; do
+  manifest="crates/$crate/Cargo.toml"
+  # Package version: the first `version =` line (in [package]).
+  VERSION="$VERSION" perl -0pi -e 's/^version = "[^"]+"/version = "$ENV{VERSION}"/m' "$manifest"
+  # Internal dependency requirements, e.g. rdump = { version = "...", path = "../rdump" }.
+  VERSION="$VERSION" perl -pi -e 's/^((?:rdump|rdump-contracts|rdump-mcp) = \{ version = ")[^"]+(", path = )/$1$ENV{VERSION}$2/' "$manifest"
+done
 
-# 4. Confirm with the user
-echo "This script will perform the following actions:"
-echo "  - Bump version from $CURRENT_VERSION to $NEW_VERSION"
-echo "  - Publish version $NEW_VERSION to crates.io"
-echo "  - Create and push git tag '$TAG'"
-echo "  - Create a GitHub release for '$TAG'"
-read -p "Are you sure you want to continue? (y/n) " -n 1 -r
-echo
-if [[ ! $REPLY =~ ^[Yy]$ ]]; then
-  echo "Release cancelled."
-  exit 1
-fi
+cargo update --workspace --offline
+./scripts/check-release-tag.sh "$TAG"
+cargo xtask ci
 
-# 5. Update Cargo.toml and Cargo.lock
-echo "Updating $CARGO_TOML_PATH to version $NEW_VERSION..."
-sed -i.bak "s/^version = \".*\"/version = \"$NEW_VERSION\"/" "$CARGO_TOML_PATH"
-rm "${CARGO_TOML_PATH}.bak"
-
-# This command will update the workspace Cargo.lock based on the new version in Cargo.toml
-cargo check -p rdump
-
-# 6. Commit the version bump
-echo "Committing version bump..."
-git add "$CARGO_TOML_PATH" "$CARGO_LOCK_PATH"
+git add Cargo.lock crates/*/Cargo.toml
 git commit -m "chore(release): $TAG"
+git tag -a "$TAG" -m "$TAG"
+git push --atomic origin main "$TAG"
 
-# 7. Publish to crates.io
-echo "Publishing to crates.io..."
-cargo publish -p rdump
-
-# 8. Push commit and create tag/release on GitHub
-echo "Pushing commit to GitHub..."
-git push
-
-echo "Creating GitHub release..."
-gh release create "$TAG" --generate-notes --title "$TAG"
-
-echo "✅ Release $TAG successfully published!"
-echo "The GitHub Action workflow will now build binaries and attach them to the release."
+echo "Pushed $TAG. Approve the 'release' environment deployment in GitHub Actions to publish."

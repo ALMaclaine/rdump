@@ -24,6 +24,25 @@ pub enum MatchResult {
     Hunks(Vec<Range>),
 }
 
+/// A tree-sitter parse was abandoned because its time budget ran out.
+#[derive(Debug, Clone)]
+pub struct ParseDeadlineExceeded {
+    /// File whose parse was abandoned.
+    pub path: PathBuf,
+}
+
+impl fmt::Display for ParseDeadlineExceeded {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "Tree-sitter parsing of {} stopped at its time budget",
+            self.path.display()
+        )
+    }
+}
+
+impl std::error::Error for ParseDeadlineExceeded {}
+
 /// Holds the context for a single file being evaluated.
 /// It lazily loads content and caches the tree-sitter AST.
 pub struct FileContext {
@@ -200,6 +219,21 @@ impl FileContext {
         language_key: &str,
         language: tree_sitter::Language,
     ) -> Result<&Tree> {
+        self.get_tree_before(language_key, language, None)
+    }
+
+    /// [`get_tree`](Self::get_tree), abandoning the parse once `deadline` passes.
+    ///
+    /// # Errors
+    ///
+    /// As [`get_tree`](Self::get_tree); a parse stopped by the deadline returns a
+    /// [`ParseDeadlineExceeded`] error and caches nothing.
+    pub fn get_tree_before(
+        &mut self,
+        language_key: &str,
+        language: tree_sitter::Language,
+        deadline: Option<std::time::Instant>,
+    ) -> Result<&Tree> {
         if self.tree.is_none() || self.tree_language_key.as_deref() != Some(language_key) {
             let path_display = self.path.display().to_string();
             let content = self.get_content()?;
@@ -207,9 +241,30 @@ impl FileContext {
             parser.set_language(&language).with_context(|| {
                 format!("Failed to set language for tree-sitter parser on {path_display}")
             })?;
-            let tree = parser
-                .parse(content, None)
-                .ok_or_else(|| anyhow!("Tree-sitter failed to parse {path_display}"))?;
+            let bytes = content.as_bytes();
+            let mut timed_out = false;
+            let mut progress = |_state: &tree_sitter::ParseState| {
+                if deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline) {
+                    timed_out = true;
+                    std::ops::ControlFlow::Break(())
+                } else {
+                    std::ops::ControlFlow::Continue(())
+                }
+            };
+            let parsed = parser.parse_with_options(
+                &mut |offset, _| bytes.get(offset..).unwrap_or_default(),
+                None,
+                Some(tree_sitter::ParseOptions::new().progress_callback(&mut progress)),
+            );
+            let tree = match parsed {
+                Some(tree) => tree,
+                None if timed_out => {
+                    return Err(anyhow::Error::new(ParseDeadlineExceeded {
+                        path: self.path.clone(),
+                    }));
+                },
+                None => return Err(anyhow!("Tree-sitter failed to parse {path_display}")),
+            };
             self.tree_language_key = Some(language_key.to_string());
             return Ok(self.tree.insert(tree));
         }

@@ -1,8 +1,14 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// Maximum file size we will read in bytes (default: 10MB).
+/// Maximum file size we will read in bytes (10 MiB, 10 485 760 bytes).
 pub const MAX_FILE_SIZE: u64 = 10 * 1024 * 1024;
+
+/// How many leading bytes [`is_probably_binary`] is applied to when classifying file content.
+pub const BINARY_SNIFF_BYTES: usize = 8192;
+
+/// Shortest base64url run accepted for each of a JSON Web Token's first two segments.
+const JWT_MIN_SEGMENT_BYTES: usize = 10;
 
 /// Maximum directory depth we will traverse by default.
 pub const DEFAULT_MAX_DEPTH: usize = 100;
@@ -16,6 +22,10 @@ pub fn is_probably_binary(bytes: &[u8]) -> bool {
 }
 
 /// Light heuristic to skip obvious secrets before printing them.
+///
+/// JSON Web Tokens are matched by shape (`eyJ` + base64url + `.` + base64url, case-sensitive)
+/// rather than by the bare `eyj` substring, which also occurs in identifiers such as
+/// `keyJson` or `surveyJs`.
 pub fn maybe_contains_secret(content: &str) -> bool {
     let lower = content.to_lowercase();
     lower.contains("-----begin private key-----")
@@ -24,8 +34,25 @@ pub fn maybe_contains_secret(content: &str) -> bool {
         || lower.contains("secret_key=")
         || lower.contains("secret-key=")
         || lower.contains("authorization: bearer")
-        || lower.contains("eyj")
         || lower.contains("private_key")
+        || contains_jwt(content)
+}
+
+/// Whether `content` contains something shaped like a JSON Web Token's first two segments.
+fn contains_jwt(content: &str) -> bool {
+    let bytes = content.as_bytes();
+    let is_base64url = |byte: &u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_');
+    let run_len = |from: usize| {
+        bytes.get(from..).map_or(0, |rest| {
+            rest.iter().take_while(|byte| is_base64url(byte)).count()
+        })
+    };
+    content.match_indices("eyJ").any(|(start, _)| {
+        let header_end = start + 3 + run_len(start + 3);
+        header_end - start >= JWT_MIN_SEGMENT_BYTES
+            && bytes.get(header_end) == Some(&b'.')
+            && run_len(header_end + 1) >= JWT_MIN_SEGMENT_BYTES
+    })
 }
 
 /// Canonicalize `path` and ensure it stays under `root`. Returns the canonicalized path.
@@ -75,8 +102,29 @@ mod tests {
         assert!(maybe_contains_secret("secret_key=mykey"));
         assert!(maybe_contains_secret("secret-key=mykey"));
         assert!(maybe_contains_secret("Authorization: Bearer token"));
-        assert!(maybe_contains_secret("eyJhbGciOiJIUzI1NiJ9"));
+        assert!(maybe_contains_secret(
+            "token = \"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sig\""
+        ));
         assert!(maybe_contains_secret("private_key: xyz"));
+    }
+
+    #[test]
+    fn jwt_detection_ignores_identifiers_containing_eyj() {
+        for source in [
+            "const keyJson = load();\nfn main() {}",
+            "import surveyJs from 'survey';",
+            "let heyJoe = 1; // eyJ alone",
+            "eyJhbGciOiJIUzI1NiJ9 header without payload",
+            "eyJabc.def short segments",
+        ] {
+            assert!(!maybe_contains_secret(source), "false positive: {source}");
+        }
+    }
+
+    #[test]
+    fn max_file_size_is_ten_mebibytes() {
+        assert_eq!(MAX_FILE_SIZE, 10_485_760);
+        assert_eq!(BINARY_SNIFF_BYTES, 8192);
     }
 
     #[test]

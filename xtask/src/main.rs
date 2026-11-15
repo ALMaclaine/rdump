@@ -281,7 +281,16 @@ fn deny(sh: &Shell) -> Result<(), ()> {
 
     cmd!(sh, "cargo deny --workspace --all-features --locked check")
         .run()
-        .map_err(|err| eprintln!("deny failed: {err}"))
+        .map_err(|err| eprintln!("deny failed: {err}"))?;
+
+    // Dev-dependency build scripts run on every build even though they do not ship.
+    eprintln!(">> cargo deny ... check --config deny-dev.toml bans sources advisories");
+    cmd!(
+        sh,
+        "cargo deny --workspace --all-features --locked check --config deny-dev.toml bans sources advisories"
+    )
+    .run()
+    .map_err(|err| eprintln!("deny (dev graph) failed: {err}"))
 }
 
 /// Build documentation.
@@ -300,7 +309,8 @@ fn doc(sh: &Shell) -> Result<(), ()> {
 /// Check each advertised `rdump` feature selection independently.
 ///
 /// `--all-features` (used by the other tasks) does not prove that the default
-/// CLI build, the library-only build, or the async-only build compile on their own.
+/// CLI build, the library-only build, or the async-only build compile and pass their
+/// library tests on their own.
 ///
 /// # Errors
 /// Returns an error if a required command is unavailable or fails.
@@ -316,6 +326,11 @@ fn features(sh: &Shell) -> Result<(), ()> {
         )
         .run()
         .map_err(|err| eprintln!("feature check failed: {err}"))?;
+        // `test` runs the full suite with --all-features; also run the library's own
+        // tests under each narrower selection so feature-gated code paths execute.
+        cmd!(sh, "cargo test -p rdump --lib --locked {selection...}")
+            .run()
+            .map_err(|err| eprintln!("feature test failed: {err}"))?;
     }
     Ok(())
 }

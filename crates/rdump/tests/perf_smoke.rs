@@ -102,6 +102,8 @@ fn perf_metadata_only_query() {
     )
     .unwrap();
 
+    // A regression that matches nothing would otherwise look like a speed-up.
+    assert_eq!(results.len(), 250, "unexpected result count");
     report_and_check_budget(
         "metadata_only",
         results.len(),
@@ -125,6 +127,8 @@ fn perf_semantic_only_query() {
     )
     .unwrap();
 
+    // A regression that matches nothing would otherwise look like a speed-up.
+    assert_eq!(results.len(), 250, "unexpected result count");
     report_and_check_budget(
         "semantic_only",
         results.len(),
@@ -148,6 +152,8 @@ fn perf_mixed_query() {
     )
     .unwrap();
 
+    // A regression that matches nothing would otherwise look like a speed-up.
+    assert_eq!(results.len(), 250, "unexpected result count");
     report_and_check_budget(
         "mixed_query",
         results.len(),
@@ -171,6 +177,8 @@ fn perf_path_only_query() {
     )
     .unwrap();
 
+    // A regression that matches nothing would otherwise look like a speed-up.
+    assert_eq!(paths.len(), 250, "unexpected result count");
     report_and_check_budget(
         "path_only",
         paths.len(),
@@ -194,6 +202,8 @@ fn synthetic_large_repo_summary() {
     )
     .unwrap();
 
+    // A regression that matches nothing would otherwise look like a speed-up.
+    assert_eq!(results.len(), 1, "unexpected result count");
     report_and_check_budget(
         "large_repo_summary",
         results.len(),
@@ -217,6 +227,8 @@ fn synthetic_large_repo_path_only() {
     )
     .unwrap();
 
+    // A regression that matches nothing would otherwise look like a speed-up.
+    assert_eq!(paths.len(), 5000, "unexpected result count");
     report_and_check_budget(
         "large_repo_path_only",
         paths.len(),

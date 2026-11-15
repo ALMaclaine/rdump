@@ -37,6 +37,27 @@ pub struct CodeAwareSettings {
     pub sql_trace: bool,
     /// Optional sink for semantic evaluation counters.
     pub telemetry: Option<Arc<SemanticTelemetry>>,
+    /// The search's execution-budget clock; semantic parsing and querying stop when it
+    /// runs out, not only when the per-file semantic budget does.
+    pub(crate) search_clock: Option<Arc<crate::engine::SearchClock>>,
+}
+
+impl CodeAwareSettings {
+    /// When semantic work started now must stop: the earlier of the per-file semantic
+    /// budget and the search's remaining execution budget.
+    pub(crate) fn semantic_deadline(&self) -> Option<std::time::Instant> {
+        let semantic = self.semantic_budget_ms.and_then(|budget| {
+            std::time::Instant::now().checked_add(std::time::Duration::from_millis(budget))
+        });
+        let execution = self
+            .search_clock
+            .as_ref()
+            .and_then(|clock| clock.deadline());
+        match (semantic, execution) {
+            (Some(left), Some(right)) => Some(left.min(right)),
+            (left, right) => left.or(right),
+        }
+    }
 }
 
 /// Thread-safe counters describing semantic evaluation across a search.
@@ -227,8 +248,7 @@ impl PredicateEvaluator for CodeAwareEvaluator {
         };
         profile = plan.profile;
 
-        // 3. Get content and the tree-sitter query for the execution profile.
-        let content = context.get_content_arc()?;
+        // 3. Check the content and get the tree-sitter query for the execution profile.
         if !context.content_state()?.is_loaded() {
             context.push_semantic_skip(
                 crate::SemanticSkipReason::ContentUnavailable,
@@ -246,8 +266,8 @@ impl PredicateEvaluator for CodeAwareEvaluator {
 
         // 4. Execute the query and build match hunks.
         execution::execute_captures(
+            context,
             &plan.tree,
-            &content,
             &query,
             execution::CaptureTarget { key, value },
             &self.settings,

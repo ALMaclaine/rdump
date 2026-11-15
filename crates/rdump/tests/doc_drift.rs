@@ -54,7 +54,13 @@ fn operational_docs_track_current_output_and_platform_contracts() {
         );
     }
 
-    let runtime = fs::read_to_string(docs_dir.join("runtime-guide.md")).unwrap();
+    let runtime = fs::read_to_string(
+        docs_dir
+            .parent()
+            .unwrap()
+            .join("crates/rdump-mcp/docs/runtime-guide.md"),
+    )
+    .unwrap();
     for expected in [
         "search_with_stats",
         "search_path_iter",

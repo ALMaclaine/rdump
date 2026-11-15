@@ -2,8 +2,9 @@
 //!
 //! Rust-OE CLI-4 (output publication) and CLI-5 (pipelines): a closed stdout pipe is
 //! an expected downstream close and exits quietly with success; other output write
-//! failures exit 1 with a diagnostic; `--output` files are published through a
-//! `.partial` sibling so failures never clobber a previous complete file.
+//! failures exit 1 with a diagnostic naming the output; `--output` files are published
+//! through a new, uniquely named `.partial` sibling so failures never clobber a previous
+//! complete file and a planted `PATH.partial` symlink is never written through.
 
 // Dependencies of this package used only by its other targets
 // (`unused_crate_dependencies` is forbidden workspace-wide).
@@ -141,6 +142,10 @@ mod contract {
             "stderr must report the write failure, got: {stderr}"
         );
         assert!(
+            stderr.contains("failed to write results to stdout"),
+            "stderr must name the failed output, got: {stderr}"
+        );
+        assert!(
             !stderr.contains("panicked"),
             "write failure must not panic: {stderr}"
         );
@@ -168,9 +173,14 @@ mod contract {
             published.contains("a.txt"),
             "unexpected output: {published}"
         );
+        let leftovers: Vec<_> = fs::read_dir(dir.path())
+            .expect("list temp dir")
+            .map(|entry| entry.expect("dir entry").file_name())
+            .filter(|name| name.to_string_lossy().ends_with(".partial"))
+            .collect();
         assert!(
-            !dir.path().join("out.txt.partial").exists(),
-            "successful publication must not leave a partial file"
+            leftovers.is_empty(),
+            "successful publication must not leave a partial file: {leftovers:?}"
         );
     }
 
@@ -196,6 +206,79 @@ mod contract {
         assert_eq!(
             preserved, "previous complete result\n",
             "a failed run must not clobber the previous complete output"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn planted_partial_symlink_is_not_written_through_by_output() {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        fs::write(dir.path().join("a.txt"), "alpha\n").expect("write fixture");
+        let victim = dir.path().join("victim.keep");
+        fs::write(&victim, "precious\n").expect("write victim");
+        let destination = dir.path().join("out.txt");
+        std::os::unix::fs::symlink(&victim, dir.path().join("out.txt.partial"))
+            .expect("plant symlink");
+
+        let output = Command::new(RDUMP)
+            .args(["search", "--format", "paths", "ext:txt", "--output"])
+            .arg(&destination)
+            .current_dir(dir.path())
+            .output()
+            .expect("run rdump");
+        assert!(
+            output.status.success(),
+            "search with --output failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            fs::read_to_string(&victim).expect("read victim"),
+            "precious\n",
+            "the symlink target must not be truncated or overwritten"
+        );
+        let published = fs::symlink_metadata(&destination).expect("stat destination");
+        assert!(
+            published.file_type().is_file(),
+            "destination must be a regular file, not the planted symlink"
+        );
+        assert!(
+            fs::read_to_string(&destination)
+                .expect("read published output")
+                .contains("a.txt")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn planted_partial_symlink_is_not_written_through_by_preset_add() {
+        let dir = tempfile::tempdir().expect("create temp dir");
+        let config_dir = dir.path().join("cfg");
+        fs::create_dir_all(config_dir.join("rdump")).expect("create config dir");
+        let victim = dir.path().join("victim.keep");
+        fs::write(&victim, "precious\n").expect("write victim");
+        std::os::unix::fs::symlink(&victim, config_dir.join("rdump/config.toml.partial"))
+            .expect("plant symlink");
+
+        let output = Command::new(RDUMP)
+            .args(["preset", "add", "mine", "ext:rs"])
+            .env("RDUMP_TEST_CONFIG_DIR", &config_dir)
+            .current_dir(dir.path())
+            .output()
+            .expect("run rdump");
+        assert!(
+            output.status.success(),
+            "preset add failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            fs::read_to_string(&victim).expect("read victim"),
+            "precious\n",
+            "the symlink target must not be truncated or overwritten"
+        );
+        let saved = fs::read_to_string(config_dir.join("rdump/config.toml")).expect("read config");
+        assert!(
+            saved.contains("mine") && saved.contains("ext:rs"),
+            "preset must be saved: {saved}"
         );
     }
 }

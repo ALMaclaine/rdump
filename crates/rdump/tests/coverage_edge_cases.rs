@@ -13,17 +13,22 @@ use common::setup_custom_project;
 
 #[test]
 fn test_file_exceeds_max_size() {
-    // Create a file larger than MAX_FILE_SIZE (100MB) - we'll use a smaller test
-    // by checking the behavior with a large file message
-    let dir = setup_custom_project(&[("large.rs", "fn main() {}")]);
+    // One byte over the 10 MiB limit (rdump::limits::MAX_FILE_SIZE) is skipped; a small
+    // file with the same content is found.
+    let dir = setup_custom_project(&[("small.rs", "fn main() {}\n")]);
+    let mut large = String::from("fn main() {}\n");
+    let limit = usize::try_from(rdump::limits::MAX_FILE_SIZE).unwrap();
+    large.push_str(&"/".repeat(limit + 1 - large.len()));
+    fs::write(dir.path().join("large.rs"), large).unwrap();
 
-    // This tests the normal path; actual large file test would be too slow
     let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
-        .arg("search")
-        .arg("func:main")
+        .args(["search", "--format", "paths", "contains:main"])
         .assert()
-        .success();
+        .success()
+        .stdout(
+            predicate::str::contains("small.rs").and(predicate::str::contains("large.rs").not()),
+        );
 }
 
 #[test]
@@ -304,7 +309,7 @@ fn test_no_headers_flag() {
 
 #[test]
 fn test_line_numbers_flag() {
-    let dir = setup_custom_project(&[("test.rs", "fn main() {}")]);
+    let dir = setup_custom_project(&[("test.rs", "// header\nfn main() {}\n")]);
 
     let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .current_dir(dir.path())
@@ -313,30 +318,44 @@ fn test_line_numbers_flag() {
         .arg("--format=markdown")
         .arg("func:main")
         .assert()
-        .success();
+        .success()
+        .stdout(predicate::str::contains("2 | fn main() {}"));
 }
 
 #[test]
 fn test_context_lines_flag() {
-    let dir = setup_custom_project(&[(
-        "test.rs",
-        r#"
-// Comment before
-fn main() {
-    println!("hello");
-}
-// Comment after
-"#,
-    )]);
+    let source = "// far before\n// before\nfn main() {\n    println!(\"hello\");\n}\n// after\n// far after\n";
+    let dir = setup_custom_project(&[("test.rs", source)]);
+    let hunks = |context: &str| {
+        assert_cmd::cargo::cargo_bin_cmd!("rdump")
+            .current_dir(dir.path())
+            .args([
+                "search",
+                "--format",
+                "hunks",
+                "--color",
+                "never",
+                "-C",
+                context,
+                "func:main",
+            ])
+            .assert()
+            .success()
+    };
 
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
-        .current_dir(dir.path())
-        .arg("search")
-        .arg("-C")
-        .arg("2")
-        .arg("func:main")
-        .assert()
-        .success();
+    // The `func:main` hunk is the signature line; one line of context adds its neighbours.
+    let _one = hunks("1").stdout(
+        predicate::str::contains("// before")
+            .and(predicate::str::contains("println"))
+            .and(predicate::str::contains("far before").not()),
+    );
+    let _none = hunks("0").stdout(
+        predicate::str::contains("fn main()").and(predicate::str::contains("// before").not()),
+    );
+    // A context far larger than the file clamps to the file instead of overflowing.
+    let _huge = hunks("18446744073709551615").stdout(
+        predicate::str::contains("// far before").and(predicate::str::contains("// far after")),
+    );
 }
 
 // =============================================================================
@@ -426,7 +445,8 @@ fn test_color_always_flag() {
         .arg("--color=always")
         .arg("func:main")
         .assert()
-        .success();
+        .success()
+        .stdout(predicate::str::contains("\u{1b}[").and(predicate::str::contains("main")));
 }
 
 #[test]
@@ -439,7 +459,10 @@ fn test_color_never_flag() {
         .arg("--color=never")
         .arg("func:main")
         .assert()
-        .success();
+        .success()
+        .stdout(
+            predicate::str::contains("fn main() {}").and(predicate::str::contains("\u{1b}[").not()),
+        );
 }
 
 #[test]
@@ -640,42 +663,68 @@ fn test_in_predicate() {
 // PRESET COMMAND TESTS
 // =============================================================================
 
+/// An `rdump` command whose preset config lives in `config_dir` (never the source tree).
+fn rdump_with_config(config_dir: &std::path::Path) -> assert_cmd::Command {
+    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let _isolated = cmd
+        .env("RDUMP_TEST_CONFIG_DIR", config_dir)
+        .current_dir(config_dir);
+    cmd
+}
+
+fn saved_config(config_dir: &std::path::Path) -> String {
+    fs::read_to_string(config_dir.join("rdump").join("config.toml")).unwrap_or_default()
+}
+
 #[test]
 fn test_preset_list() {
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let config_dir = tempfile::tempdir().unwrap();
+    let _added = rdump_with_config(config_dir.path())
+        .args(["preset", "add", "listed_preset", "ext:rs"])
+        .assert()
+        .success();
+    let _assert = rdump_with_config(config_dir.path())
         .arg("preset")
         .arg("list")
         .assert()
-        .success();
+        .success()
+        .stdout(predicate::str::contains("listed_preset").and(predicate::str::contains("ext:rs")));
 }
 
 #[test]
 fn test_preset_add_and_remove() {
-    // Add a preset
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let config_dir = tempfile::tempdir().unwrap();
+    let _assert = rdump_with_config(config_dir.path())
         .arg("preset")
         .arg("add")
         .arg("test_preset_coverage")
         .arg("ext:rs")
         .assert()
         .success();
+    let saved = saved_config(config_dir.path());
+    assert!(
+        saved.contains("test_preset_coverage") && saved.contains("ext:rs"),
+        "preset must be saved: {saved}"
+    );
 
-    // Remove the preset
-    let _assert2 = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert2 = rdump_with_config(config_dir.path())
         .arg("preset")
         .arg("remove")
         .arg("test_preset_coverage")
         .assert()
         .success();
+    assert!(
+        !saved_config(config_dir.path()).contains("test_preset_coverage"),
+        "preset must be removed from the saved config"
+    );
 }
 
 #[test]
 fn test_use_preset() {
-    let dir = setup_custom_project(&[("test.rs", "fn main() {}")]);
+    let dir = setup_custom_project(&[("test.rs", "fn main() {}"), ("notes.txt", "fn main")]);
+    let config_dir = tempfile::tempdir().unwrap();
 
-    // First add a preset
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
-        .current_dir(dir.path())
+    let _assert = rdump_with_config(config_dir.path())
         .arg("preset")
         .arg("add")
         .arg("rust_funcs_coverage")
@@ -683,24 +732,20 @@ fn test_use_preset() {
         .assert()
         .success();
 
-    // Use the preset
-    let _assert2 = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert2 = rdump_with_config(config_dir.path())
         .current_dir(dir.path())
-        .arg("search")
-        .arg("--preset")
-        .arg("rust_funcs_coverage")
+        .args([
+            "search",
+            "--format",
+            "paths",
+            "--preset",
+            "rust_funcs_coverage",
+        ])
         .assert()
         .success()
-        .stdout(predicate::str::contains("test.rs"));
-
-    // Clean up
-    let _assert3 = assert_cmd::cargo::cargo_bin_cmd!("rdump")
-        .current_dir(dir.path())
-        .arg("preset")
-        .arg("remove")
-        .arg("rust_funcs_coverage")
-        .assert()
-        .success();
+        .stdout(
+            predicate::str::contains("test.rs").and(predicate::str::contains("notes.txt").not()),
+        );
 }
 
 // =============================================================================
@@ -730,11 +775,12 @@ fn test_lang_describe() {
 
 #[test]
 fn test_lang_default_action() {
-    // Just `rdump lang` should list languages
+    // Just `rdump lang` lists languages, like `rdump lang list`.
     let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
         .arg("lang")
         .assert()
-        .success();
+        .success()
+        .stdout(predicate::str::contains("rs").and(predicate::str::contains("py")));
 }
 
 // =============================================================================
@@ -1065,8 +1111,8 @@ fn test_in_predicate_dot_notation() {
 
 #[test]
 fn test_preset_remove_nonexistent() {
-    // Try to remove a preset that doesn't exist
-    let _assert = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let config_dir = tempfile::tempdir().unwrap();
+    let _assert = rdump_with_config(config_dir.path())
         .arg("preset")
         .arg("remove")
         .arg("nonexistent_preset_12345")

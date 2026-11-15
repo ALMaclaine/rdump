@@ -1,0 +1,82 @@
+//! Contract tests for untrusted-input bounds reachable from the CLI: query nesting,
+//! repository-supplied preset expansion, `query dialect` reads, and predicate errors.
+#![cfg(test)]
+
+#[path = "support/linked_deps.rs"]
+mod linked_deps;
+
+use predicates::prelude::*;
+use std::fs;
+use std::path::Path;
+use tempfile::tempdir;
+
+fn rdump_in(dir: &Path, args: &[&str]) -> assert_cmd::assert::Assert {
+    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let _cmd = cmd.current_dir(dir).args(args);
+    cmd.assert()
+}
+
+/// A `)` inside a quoted value must not hide real nesting from the depth bound; the
+/// process previously aborted with a stack overflow (exit 134).
+#[test]
+fn quoted_parentheses_cannot_bypass_the_nesting_bound() {
+    let dir = tempdir().unwrap();
+    let unit = format!("{}contains:\"{}\" & ", "(".repeat(60), ")".repeat(60));
+    let query = unit.repeat(40);
+    let _assert = rdump_in(dir.path(), &["query", "validate", &query])
+        .code(2)
+        .stderr(predicate::str::contains("nest deeper"));
+}
+
+/// A small `.rdump.toml` in a searched repository previously expanded presets to
+/// gigabytes on every search, even one naming no preset.
+#[test]
+fn repository_config_cannot_exhaust_memory_through_preset_includes() {
+    let dir = tempdir().unwrap();
+    let presets: String = (0..30)
+        .map(|k| {
+            format!(
+                "[presets.p{k}]\nincludes = [\"p{n}\", \"r{n}\"]\nquery = \"ext:rs\"\n[presets.r{k}]\nincludes = [\"p{n}\"]\nquery = \"ext:rs\"\n",
+                n = k + 1
+            )
+        })
+        .collect();
+    let mut body = format!("schema_version = 1\n{presets}");
+    body.push_str("[presets.p30]\nquery = \"ext:rs\"\n[presets.r30]\nquery = \"ext:rs\"\n");
+    fs::write(dir.path().join(".rdump.toml"), body).unwrap();
+    fs::write(dir.path().join("main.rs"), "fn main() {}\n").unwrap();
+    let _assert = rdump_in(dir.path(), &["search", "ext:rs"])
+        .code(1)
+        .stderr(predicate::str::contains("expands to more than"));
+}
+
+/// `query dialect` keeps the I/O error in the chain, so a path containing "query" is an
+/// operational failure (exit 1), not an invalid query (exit 2).
+#[test]
+fn dialect_read_failure_is_operational_whatever_the_path_contains() {
+    let dir = tempdir().unwrap();
+    let _assert = rdump_in(dir.path(), &["query", "dialect", "missing_query.sql"])
+        .code(1)
+        .stderr(predicate::str::contains("Failed to read missing_query.sql"));
+}
+
+/// `query dialect` reads through the searched-content size bound.
+#[test]
+fn dialect_rejects_files_over_the_content_size_bound() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("big.sql");
+    let file = fs::File::create(&path).unwrap();
+    file.set_len(rdump::limits::MAX_FILE_SIZE + 1).unwrap();
+    let _assert = rdump_in(dir.path(), &["query", "dialect", "big.sql"])
+        .failure()
+        .stderr(predicate::str::contains("exceeds the maximum size"));
+}
+
+#[test]
+fn invalid_size_value_names_the_predicate_value() {
+    let dir = tempdir().unwrap();
+    fs::write(dir.path().join("a.txt"), "x\n").unwrap();
+    let _assert = rdump_in(dir.path(), &["search", "size:abc"])
+        .code(2)
+        .stderr(predicate::str::contains("Invalid size value 'abc'"));
+}

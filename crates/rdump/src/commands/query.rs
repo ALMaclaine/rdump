@@ -1,4 +1,4 @@
-use anyhow::{Result, anyhow};
+use anyhow::{Context as _, Result, anyhow};
 use serde::Serialize;
 use std::io::{self, Write};
 use std::path::Path;
@@ -330,10 +330,33 @@ fn no_results_hint(report: &crate::SearchReport) -> String {
     }
 }
 
+/// Read `path` for dialect detection, through the same [`MAX_FILE_SIZE`] bound as
+/// searched content. The I/O error stays in the chain so it is classified as an
+/// operational failure, whatever the path contains.
+///
+/// [`MAX_FILE_SIZE`]: crate::limits::MAX_FILE_SIZE
+fn read_dialect_input(path: &Path) -> Result<String> {
+    use std::io::Read as _;
+    let limit = crate::limits::MAX_FILE_SIZE;
+    let file =
+        std::fs::File::open(path).with_context(|| format!("Failed to read {}", path.display()))?;
+    let mut text = String::new();
+    let _read = file
+        .take(limit.saturating_add(1))
+        .read_to_string(&mut text)
+        .with_context(|| format!("Failed to read {}", path.display()))?;
+    if u64::try_from(text.len()).map_or(true, |len| len > limit) {
+        return Err(anyhow!(
+            "{} exceeds the maximum size of {limit} bytes",
+            path.display()
+        ));
+    }
+    Ok(text)
+}
+
 /// `rdump query dialect`: the SQL dialect detected for a file and why.
 fn dialect(out: &mut impl Write, path: &Path) -> Result<()> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|err| anyhow!("Failed to read {}: {err}", path.display()))?;
+    let text = read_dialect_input(path)?;
     let (_debug_detected, trace) = detect_sql_dialect_trace_for_debug(&text);
     let detected = detect_sql_dialect_for_debug(&text)
         .map(|dialect| dialect.key().to_string())

@@ -131,7 +131,7 @@ pub fn search_options_from_request(request: &SearchRequest) -> SearchOptions {
         max_depth: request.max_depth,
         sql_dialect: request.sql_dialect.map(Into::into),
         sql_strict: request.sql_strict,
-        error_mode: request.error_mode,
+        error_mode: resolved_error_mode(request),
         execution_budget_ms: request.execution_budget_ms,
         semantic_budget_ms: request.semantic_budget_ms,
         max_semantic_matches_per_file: request.max_semantic_matches_per_file,
@@ -180,6 +180,9 @@ pub struct SearchRequestPager {
     reported_engine_diagnostics: usize,
     started: bool,
     finished: bool,
+    /// A budget error seen while skipping to `offset`, reported on the first page.
+    deferred_budget_error: Option<anyhow::Error>,
+    budget_reported: bool,
 }
 
 impl SearchRequestPager {
@@ -230,8 +233,12 @@ impl SearchRequestPager {
             reported_engine_diagnostics: 0,
             started: false,
             finished: false,
+            deferred_budget_error: None,
+            budget_reported: false,
         };
         pager.skip_to_offset(request.offset)?;
+        // Time between pages is idle; only page production counts against the budget.
+        pager.raw_iter.pause_clock();
         Ok(pager)
     }
 
@@ -265,10 +272,25 @@ impl SearchRequestPager {
 
     /// Produces the next page, reporting progress events to `progress`.
     ///
+    /// The execution budget counts only time spent producing pages, not idle time
+    /// between them. When it runs out the search ends: the page is returned with
+    /// `truncated: true`, `truncation_reason: "execution_budget"`, no `next_offset`, and
+    /// one `search_budget_exceeded` error, under either error mode.
+    ///
     /// # Errors
     /// Fails on the first per-file error under `FailFast`. Under `SkipErrors`, per-file
     /// errors are reported in the response (at most `max_errors`; later ones are dropped).
-    pub fn next_page<F>(&mut self, mut progress: F) -> Result<SearchResponse>
+    pub fn next_page<F>(&mut self, progress: F) -> Result<SearchResponse>
+    where
+        F: FnMut(&ProgressEvent),
+    {
+        self.raw_iter.resume_clock();
+        let page = self.produce_page(progress);
+        self.raw_iter.pause_clock();
+        page
+    }
+
+    fn produce_page<F>(&mut self, mut progress: F) -> Result<SearchResponse>
     where
         F: FnMut(&ProgressEvent),
     {
@@ -300,8 +322,17 @@ impl SearchRequestPager {
 
             let entry = match self.poll_item() {
                 Some(Ok(entry)) => entry,
+                Some(Err(err)) if self.raw_iter.budget_exhausted() => {
+                    self.deferred_budget_error = Some(err);
+                    break;
+                },
                 Some(Err(err)) => {
-                    handle_error(&mut errors, &self.limits, self.request.error_mode, err)?;
+                    handle_error(
+                        &mut errors,
+                        &self.limits,
+                        resolved_error_mode(&self.request),
+                        err,
+                    )?;
                     continue;
                 },
                 None => break,
@@ -328,6 +359,26 @@ impl SearchRequestPager {
             });
         }
 
+        let budget_cut = self.raw_iter.budget_exhausted();
+        if budget_cut {
+            self.finished = true;
+            truncated = true;
+            truncation_reason = Some("execution_budget".to_string());
+            if !self.budget_reported {
+                self.budget_reported = true;
+                let budget_error = self.deferred_budget_error.take().map_or_else(
+                    || {
+                        contract_error_for_code(
+                            ErrorCode::SearchBudgetExceeded,
+                            "Search exceeded its configured time budget",
+                        )
+                    },
+                    |err| classify_error(&err),
+                );
+                errors.push(budget_error);
+            }
+        }
+
         if self.raw_iter.was_cancelled() {
             self.finished = true;
             truncated = true;
@@ -346,11 +397,13 @@ impl SearchRequestPager {
         } = summarize_results_for_stats(&results);
 
         let engine_stats = self.raw_iter.stats().clone();
-        let next_offset = if truncated && (!self.is_finished() || !results.is_empty()) {
-            Some(self.current_offset)
-        } else {
-            None
-        };
+        // A budget cut-off ends the search, so there is no page to continue to.
+        let next_offset =
+            if truncated && !budget_cut && (!self.is_finished() || !results.is_empty()) {
+                Some(self.current_offset)
+            } else {
+                None
+            };
 
         let stats = ContractStats {
             returned_files: results.len(),
@@ -388,6 +441,7 @@ impl SearchRequestPager {
             directory_hotspots: engine_stats.directory_hotspots,
         };
 
+        emit_evaluation_progress(&mut progress, self.raw_iter.stats(), &self.session_id);
         progress(&ProgressEvent::Finished {
             session_id: self.session_id.clone(),
             returned_files: stats.returned_files,
@@ -404,7 +458,7 @@ impl SearchRequestPager {
             effective_query: self.effective_query.clone(),
             root: self.root.clone(),
             output: self.output,
-            error_mode: self.request.error_mode,
+            error_mode: resolved_error_mode(&self.request),
             results,
             stats,
             diagnostics,
@@ -432,7 +486,7 @@ impl SearchRequestPager {
             root: self.root.clone(),
             queue_wait_millis: 0,
         });
-        emit_engine_phase_progress(progress, self.raw_iter.stats(), &self.session_id);
+        emit_discover_progress(progress, self.raw_iter.stats(), &self.session_id);
     }
 
     fn skip_to_offset(&mut self, offset: usize) -> Result<()> {
@@ -441,8 +495,12 @@ impl SearchRequestPager {
                 Some(Ok(_)) => {
                     self.current_offset += 1;
                 },
+                Some(Err(err)) if self.raw_iter.budget_exhausted() => {
+                    self.deferred_budget_error = Some(err);
+                    break;
+                },
                 Some(Err(err)) => {
-                    if self.request.error_mode == ErrorMode::FailFast {
+                    if resolved_error_mode(&self.request) == ErrorMode::FailFast {
                         return Err(err);
                     }
                 },
@@ -771,7 +829,7 @@ pub fn format_search_text(response: &SearchResponse) -> String {
     lines.join("\n")
 }
 
-fn emit_engine_phase_progress<F>(progress: &mut F, stats: &crate::SearchStats, session_id: &str)
+fn emit_discover_progress<F>(progress: &mut F, stats: &crate::SearchStats, session_id: &str)
 where
     F: FnMut(&ProgressEvent),
 {
@@ -781,6 +839,14 @@ where
         completed_items: stats.candidate_files,
         total_items: Some(stats.candidate_files),
     });
+}
+
+/// Reports prefilter/evaluate counts. Evaluation is lazy, so these are emitted after a
+/// page is produced (with the counts so far), not when the search starts.
+fn emit_evaluation_progress<F>(progress: &mut F, stats: &crate::SearchStats, session_id: &str)
+where
+    F: FnMut(&ProgressEvent),
+{
     progress(&ProgressEvent::Phase {
         session_id: session_id.to_string(),
         name: "prefilter".to_string(),
@@ -804,13 +870,8 @@ fn handle_error(
     match error_mode {
         ErrorMode::SkipErrors => {
             if errors.len() < limits.max_errors {
-                errors.push(contract_error(
-                    ErrorCode::SearchExecution,
-                    err.to_string(),
-                    None,
-                    false,
-                    Some("Retry with fail-fast to stop on the first per-file error.".to_string()),
-                ));
+                // Keep the error's own class (and its full cause chain in the message).
+                errors.push(classify_error(&err));
             }
             Ok(())
         },
@@ -1040,7 +1101,9 @@ fn snippet_range(
     let start_line = matched.start_line.saturating_sub(1);
     let end_line = matched.end_line.saturating_sub(1);
     let context_start = start_line.saturating_sub(context_lines);
-    let context_end = (end_line + context_lines).min(total_lines.saturating_sub(1));
+    let context_end = end_line
+        .saturating_add(context_lines)
+        .min(total_lines.saturating_sub(1));
     context_start..context_end + 1
 }
 
@@ -1401,21 +1464,55 @@ fn map_semantic_skip_reason(reason: crate::SemanticSkipReason) -> ContractSemant
     }
 }
 
+/// Applies the request's execution profile.
+///
+/// Budgets: fills only the budgets the request left unset (see
+/// [`apply_profile_budget_defaults`]). Error mode: see [`resolved_error_mode`].
+/// Profiles do not change output limits; `limits` fields that are unset use
+/// [`default_limits`].
 fn apply_execution_profile(request: &SearchRequest, options: &mut SearchOptions) {
-    match request.execution_profile {
-        Some(ExecutionProfile::Interactive) => {},
-        Some(ExecutionProfile::Batch) => {
-            options.error_mode = ErrorMode::FailFast;
+    if let Some(profile) = request.execution_profile {
+        apply_profile_budget_defaults(profile, options);
+    }
+    options.error_mode = resolved_error_mode(request);
+}
+
+/// The error mode a request runs with: an explicit `error_mode` always wins; when it
+/// is omitted, the `batch` profile uses `fail_fast` and everything else `skip_errors`.
+#[must_use]
+pub fn resolved_error_mode(request: &SearchRequest) -> ErrorMode {
+    match (request.error_mode, request.execution_profile) {
+        (Some(mode), _) => mode,
+        (None, Some(ExecutionProfile::Batch)) => ErrorMode::FailFast,
+        (None, Some(ExecutionProfile::Interactive | ExecutionProfile::Agent) | None) => {
+            ErrorMode::SkipErrors
+        },
+    }
+}
+
+/// Fills the budgets an execution profile implies, keeping any value already set.
+///
+/// - `interactive`: none.
+/// - `batch`: 60 s execution, 5 s semantic budget per file.
+/// - `agent`: 15 s execution, 1.5 s semantic budget per file, 25 semantic matches per file.
+///
+/// Applied on both the request path and the library path (from
+/// [`SearchOptions::execution_profile`]).
+pub(crate) fn apply_profile_budget_defaults(
+    profile: ExecutionProfile,
+    options: &mut SearchOptions,
+) {
+    match profile {
+        ExecutionProfile::Interactive => {},
+        ExecutionProfile::Batch => {
             let _execution_budget = options.execution_budget_ms.get_or_insert(60_000);
             let _semantic_budget = options.semantic_budget_ms.get_or_insert(5_000);
         },
-        Some(ExecutionProfile::Agent) => {
-            options.error_mode = ErrorMode::SkipErrors;
+        ExecutionProfile::Agent => {
             let _execution_budget = options.execution_budget_ms.get_or_insert(15_000);
             let _semantic_budget = options.semantic_budget_ms.get_or_insert(1_500);
             let _max_matches = options.max_semantic_matches_per_file.get_or_insert(25);
         },
-        None => {},
     }
 }
 
@@ -1626,13 +1723,18 @@ pub fn error_envelope(error: ContractError, status: SearchStatus) -> ErrorEnvelo
 /// An error that carries its contract [`ErrorCode`] explicitly (Rust-OE CLI-2).
 ///
 /// Producers that know an error's class (query parsing and predicate validation,
-/// execution budgets) return it so that [`classify_error`] does not have to guess from
-/// message text. Its `Display` is the original message, so wrapping does not change
-/// user-visible output.
+/// execution budgets, cancellation, per-file I/O) return it so that [`classify_error`]
+/// does not have to guess from message text.
+///
+/// When it wraps another error (see [`classify_as`]), its `Display` is the wrapped
+/// error's top-level message and [`source`](std::error::Error::source) continues with
+/// the wrapped error's causes, so `{err:#}` output is unchanged and an `io::Error` cause
+/// stays reachable through [`anyhow::Error::chain`].
 #[derive(Debug)]
 pub struct ClassifiedError {
     code: ErrorCode,
     message: String,
+    inner: Option<anyhow::Error>,
 }
 
 impl ClassifiedError {
@@ -1641,6 +1743,7 @@ impl ClassifiedError {
         Self {
             code,
             message: message.into(),
+            inner: None,
         }
     }
 
@@ -1648,6 +1751,12 @@ impl ClassifiedError {
     #[must_use]
     pub const fn code(&self) -> ErrorCode {
         self.code
+    }
+
+    /// The error this classification wraps, if any (including its own top-level cause).
+    #[must_use]
+    pub const fn inner(&self) -> Option<&anyhow::Error> {
+        self.inner.as_ref()
     }
 }
 
@@ -1657,16 +1766,44 @@ impl std::fmt::Display for ClassifiedError {
     }
 }
 
-impl std::error::Error for ClassifiedError {}
+impl std::error::Error for ClassifiedError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.inner.as_ref().and_then(|inner| inner.source())
+    }
+}
 
-/// Re-wraps `err` as a [`ClassifiedError`] with `code`, keeping its full context chain
-/// (`{err:#}`) as the message. An error that is already classified keeps its class.
+/// Classifies `err` as `code` without discarding it: the result displays `err`'s
+/// top-level message and keeps `err`'s cause chain. An error that is already classified
+/// anywhere in its chain keeps its existing class.
 #[must_use]
 pub fn classify_as(code: ErrorCode, err: anyhow::Error) -> anyhow::Error {
     if err.chain().any(|cause| cause.is::<ClassifiedError>()) {
         return err;
     }
-    anyhow::Error::new(ClassifiedError::new(code, format!("{err:#}")))
+    anyhow::Error::new(ClassifiedError {
+        code,
+        message: err.to_string(),
+        inner: Some(err),
+    })
+}
+
+/// Whether any cause of `err`, including causes wrapped by a [`ClassifiedError`], is an
+/// `std::io::Error` that satisfies `predicate`.
+#[must_use]
+pub fn io_error_in_chain(err: &anyhow::Error, predicate: impl Fn(&std::io::Error) -> bool) -> bool {
+    err.chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(&predicate)
+            || cause
+                .downcast_ref::<ClassifiedError>()
+                .and_then(ClassifiedError::inner)
+                .is_some_and(|inner| {
+                    inner
+                        .downcast_ref::<std::io::Error>()
+                        .is_some_and(&predicate)
+                })
+    })
 }
 
 /// Builds the contract error (remediation, retryability) for a known `code`.
@@ -1697,12 +1834,14 @@ pub fn contract_error_for_code(code: ErrorCode, message: &str) -> ContractError 
             true,
             Some("Retry the search or increase the host timeout.".to_string()),
         ),
+        // `ErrorCode` is non-exhaustive: codes added later get the generic remediation.
         ErrorCode::InvalidRequest
         | ErrorCode::Config
         | ErrorCode::SearchExecution
         | ErrorCode::AsyncJoin
         | ErrorCode::UnsupportedLanguage
-        | ErrorCode::Internal => contract_error(
+        | ErrorCode::Internal
+        | _ => contract_error(
             code,
             message.to_string(),
             None,
@@ -1740,20 +1879,29 @@ pub fn classify_error_message(message: &str) -> ContractError {
 /// Uses, in order: an explicit [`ClassifiedError`] anywhere in the chain; then any
 /// `std::io::Error` in the chain → `SearchExecution` (operational failure, so a path that
 /// merely contains "query" is not reported as a query problem); otherwise the legacy
-/// [`classify_error_message`] heuristic on the top-level message.
+/// [`classify_error_message`] heuristic on the top-level message. The contract message
+/// is the full context chain (`{err:#}`), so the root cause is not lost.
 #[must_use]
 pub fn classify_error(err: &anyhow::Error) -> ContractError {
-    let message = err.to_string();
+    let message = format!("{err:#}");
     if let Some(classified) = err
         .chain()
         .find_map(|cause| cause.downcast_ref::<ClassifiedError>())
     {
         return contract_error_for_code(classified.code(), &message);
     }
-    if err.chain().any(|cause| cause.is::<std::io::Error>()) {
+    if io_error_in_chain(err, |_| true) {
         return contract_error_for_code(ErrorCode::SearchExecution, &message);
     }
-    classify_error_message(&message)
+    contract_error_for_code(classify_error_message(&err.to_string()).code, &message)
+}
+
+/// The explicit [`ErrorCode`] of `err`, if a [`ClassifiedError`] is in its chain.
+#[must_use]
+pub fn explicit_error_code(err: &anyhow::Error) -> Option<ErrorCode> {
+    err.chain()
+        .find_map(|cause| cause.downcast_ref::<ClassifiedError>())
+        .map(ClassifiedError::code)
 }
 
 #[cfg(test)]

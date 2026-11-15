@@ -12,18 +12,27 @@
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 /// Version identifier carried in every `schema_version` field of this contract.
-pub const SCHEMA_VERSION: &str = "rdump.v1";
+///
+/// `rdump.v2` (0.2.0): `null` MCP limits mean the server maximum rather than
+/// unlimited, result fingerprints use a stable byte encoding, error envelopes
+/// for searches that did not run report [`SearchStatus::Failed`], and limit
+/// fields left unset are omitted when serialized instead of written as `null`.
+pub const SCHEMA_VERSION: &str = "rdump.v2";
 
 const fn default_true() -> bool {
     true
 }
 
 /// Overall outcome of a search, independent of how many results it returned.
+///
+/// New variants may be added in minor releases; match with a wildcard arm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum SearchStatus {
     /// Every candidate was evaluated and no per-file errors or truncation occurred.
     FullSuccess,
@@ -36,6 +45,9 @@ pub enum SearchStatus {
     /// Every matched result had its content withheld by policy (for example
     /// binary, oversized, or secret-like files).
     PolicySuppressed,
+    /// The search did not run or did not complete, and no results are
+    /// reported; the accompanying error says why.
+    Failed,
 }
 
 /// Compatibility promise attached to a public surface.
@@ -127,8 +139,11 @@ pub struct PathMetadata {
 }
 
 /// Why semantic (tree-sitter) predicates were not evaluated for a file.
+///
+/// New variants may be added in minor releases; match with a wildcard arm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum SemanticSkipReason {
     /// No language profile exists for the file.
     UnsupportedLanguage,
@@ -152,15 +167,19 @@ pub struct MatchCoordinateSemantics {
     pub byte_ranges: String,
 }
 
-/// Preset bundle of limits and budgets tuned for a kind of caller.
+/// Preset bundle of time budgets (and, for `batch`, an error mode) tuned for a
+/// kind of caller. A profile only fills fields the request left unset, and it
+/// never changes output [`Limits`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ExecutionProfile {
-    /// A human at a terminal: fast first results, moderate limits.
+    /// A human at a terminal: no extra budgets.
     Interactive,
-    /// Unattended scripts: larger limits, completeness over latency.
+    /// Unattended scripts: 60 s execution and 5 s per-file semantic budgets, and
+    /// `fail_fast` when `error_mode` is omitted.
     Batch,
-    /// Automated agents (for example MCP clients): bounded output sizes.
+    /// Automated agents (for example MCP clients): 15 s execution and 1.5 s
+    /// per-file semantic budgets, at most 25 semantic matches per file.
     Agent,
 }
 
@@ -238,8 +257,11 @@ pub enum SemanticMatchMode {
 /// On the wire a limit is a non-negative integer or `null`. Deserializing
 /// `null` yields [`LimitValue::Unlimited`]; an omitted field (via
 /// `#[serde(default)]` on the container) yields [`LimitValue::Unset`], meaning
-/// "use the profile default". `Unset` and `Unlimited` both serialize as `null`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, JsonSchema)]
+/// "use the profile default". `Unlimited` serializes as `null`; inside
+/// [`Limits`], `Unset` fields are omitted, so a serialized request
+/// deserializes to the same value. Serializing `Unset` on its own writes
+/// `null`, which reads back as `Unlimited`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum LimitValue {
     /// Not specified; the execution profile's default applies.
     #[default]
@@ -248,6 +270,34 @@ pub enum LimitValue {
     Unlimited,
     /// An explicit maximum.
     Value(usize),
+}
+
+impl LimitValue {
+    /// Whether this limit was left unspecified.
+    #[must_use]
+    pub const fn is_unset(&self) -> bool {
+        matches!(self, Self::Unset)
+    }
+}
+
+/// The wire format is a non-negative integer or `null`, matching the hand-written
+/// serde implementation (not the enum's Rust shape).
+impl JsonSchema for LimitValue {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> Cow<'static, str> {
+        Cow::Borrowed("LimitValue")
+    }
+
+    fn json_schema(_generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": ["integer", "null"],
+            "format": "uint",
+            "minimum": 0
+        })
+    }
 }
 
 impl Serialize for LimitValue {
@@ -282,25 +332,25 @@ impl<'de> Deserialize<'de> for LimitValue {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Limits {
     /// Maximum number of result items (files) returned.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "LimitValue::is_unset")]
     pub max_results: LimitValue,
     /// Maximum number of matches reported per file.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "LimitValue::is_unset")]
     pub max_matches_per_file: LimitValue,
     /// Maximum bytes of file content loaded or returned per file.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "LimitValue::is_unset")]
     pub max_bytes_per_file: LimitValue,
     /// Maximum total bytes of content returned across all results.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "LimitValue::is_unset")]
     pub max_total_bytes: LimitValue,
     /// Maximum bytes of text returned for a single match.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "LimitValue::is_unset")]
     pub max_match_bytes: LimitValue,
     /// Maximum bytes of text returned for a single snippet.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "LimitValue::is_unset")]
     pub max_snippet_bytes: LimitValue,
     /// Maximum number of per-file errors recorded before stopping.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "LimitValue::is_unset")]
     pub max_errors: LimitValue,
 }
 
@@ -329,7 +379,9 @@ pub enum LineEndingMode {
 /// A search request, as accepted by the SDK and the MCP `search` tool.
 ///
 /// Unknown fields are ignored (open schema). All fields except `query` are optional.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+/// [`Default`] matches the serde defaults, so `..Default::default()` and an
+/// omitted JSON field mean the same thing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SearchRequest {
     /// RQL query string (for example `ext:rs & func:main`). May be empty when
     /// presets supply the query.
@@ -365,10 +417,14 @@ pub struct SearchRequest {
     /// Lines of context around matches in snippet output.
     #[serde(default)]
     pub context_lines: Option<usize>,
-    /// Per-file error handling.
-    #[serde(default)]
-    pub error_mode: ErrorMode,
-    /// Overall wall-clock budget for the search, in milliseconds.
+    /// Per-file error handling. When omitted, the execution profile decides
+    /// (`batch` uses `fail_fast`); otherwise `skip_errors`. An explicit value is
+    /// never overridden by a profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_mode: Option<ErrorMode>,
+    /// Overall wall-clock budget for the search, in milliseconds. When omitted
+    /// (or `0`) and no profile supplies one, the `RDUMP_MAX_SEARCH_MILLIS`
+    /// environment variable of the process running the search is used, if set.
     #[serde(default)]
     pub execution_budget_ms: Option<u64>,
     /// Per-file semantic (tree-sitter) evaluation budget, in milliseconds.
@@ -392,7 +448,7 @@ pub struct SearchRequest {
     /// Make path canonicalization fallback a hard error.
     #[serde(default)]
     pub strict_path_resolution: bool,
-    /// Preset bundle of limits/budgets; overridden by explicit fields.
+    /// Preset bundle of budgets (and the `batch` error mode); explicit fields win.
     #[serde(default)]
     pub execution_profile: Option<ExecutionProfile>,
     /// Number of leading results to skip (pagination).
@@ -425,9 +481,49 @@ pub struct SearchRequest {
     pub include_match_text: bool,
 }
 
+impl Default for SearchRequest {
+    fn default() -> Self {
+        Self {
+            query: String::new(),
+            root: None,
+            presets: Vec::new(),
+            no_ignore: false,
+            hidden: false,
+            max_depth: None,
+            sql_dialect: None,
+            sql_strict: false,
+            output: None,
+            limits: None,
+            context_lines: None,
+            error_mode: None,
+            execution_budget_ms: None,
+            semantic_budget_ms: None,
+            max_semantic_matches_per_file: None,
+            language_override: None,
+            semantic_match_mode: SemanticMatchMode::default(),
+            snippet_mode: SnippetMode::default(),
+            semantic_strict: false,
+            strict_path_resolution: false,
+            execution_profile: None,
+            offset: 0,
+            continuation_token: None,
+            snapshot_drift_detection: default_true(),
+            ignore_debug: false,
+            language_debug: false,
+            sql_trace: false,
+            path_display: None,
+            line_endings: None,
+            include_match_text: default_true(),
+        }
+    }
+}
+
 /// Stable machine-readable error category.
+///
+/// New variants may be added in minor releases; match with a wildcard arm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum ErrorCode {
     /// The request was malformed or had invalid field values.
     InvalidRequest,
@@ -963,8 +1059,11 @@ pub struct ErrorEnvelope {
 ///
 /// Every event carries the `session_id` of the search it belongs to. Progress
 /// is advisory: surfaces may drop events under backpressure.
+///
+/// New variants may be added in minor releases; match with a wildcard arm.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum ProgressEvent {
     /// The search began executing.
     Started {
@@ -1010,4 +1109,78 @@ pub enum ProgressEvent {
         /// Whether results were truncated.
         truncated: bool,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LimitValue, Limits, SearchRequest};
+
+    #[test]
+    fn limit_schema_matches_the_wire_format() {
+        let schema = serde_json::to_value(schemars::schema_for!(Limits)).expect("schema");
+        let text = schema.to_string();
+        for rust_shape in ["\"Unset\"", "\"Unlimited\"", "\"Value\"", "oneOf"] {
+            assert!(
+                !text.contains(rust_shape),
+                "schema leaks {rust_shape}: {text}"
+            );
+        }
+        let max_results = schema
+            .pointer("/properties/max_results")
+            .expect("max_results property");
+        assert_eq!(
+            max_results.get("type"),
+            Some(&serde_json::json!(["integer", "null"]))
+        );
+        assert_eq!(max_results.get("minimum"), Some(&serde_json::json!(0)));
+    }
+
+    #[test]
+    fn limits_round_trip_through_json() {
+        let cases = [
+            Limits::default(),
+            Limits {
+                max_results: LimitValue::Value(5),
+                max_matches_per_file: LimitValue::Unlimited,
+                ..Limits::default()
+            },
+        ];
+        for limits in cases {
+            let json = serde_json::to_string(&limits).expect("serialize");
+            let back: Limits = serde_json::from_str(&json).expect("deserialize");
+            assert_eq!(back, limits, "round trip through {json}");
+        }
+        assert_eq!(
+            serde_json::to_string(&Limits::default()).expect("serialize"),
+            "{}"
+        );
+        let mixed = Limits {
+            max_results: LimitValue::Value(5),
+            max_errors: LimitValue::Unlimited,
+            ..Limits::default()
+        };
+        assert_eq!(
+            serde_json::to_string(&mixed).expect("serialize"),
+            r#"{"max_results":5,"max_errors":null}"#
+        );
+    }
+
+    #[test]
+    fn request_default_matches_serde_defaults() {
+        let from_json: SearchRequest = serde_json::from_str(r#"{"query":""}"#).expect("parse");
+        assert_eq!(SearchRequest::default(), from_json);
+        assert!(SearchRequest::default().snapshot_drift_detection);
+        assert!(SearchRequest::default().include_match_text);
+    }
+
+    #[test]
+    fn request_with_default_limits_round_trips() {
+        let request = SearchRequest {
+            limits: Some(Limits::default()),
+            ..SearchRequest::default()
+        };
+        let json = serde_json::to_string(&request).expect("serialize");
+        let back: SearchRequest = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(back, request);
+    }
 }

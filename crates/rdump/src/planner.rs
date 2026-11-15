@@ -423,16 +423,9 @@ pub fn resolve_effective_query_details(
     let mut preset_contributions = Vec::new();
 
     if !options.presets.is_empty() {
-        let mut preset_queries = Vec::new();
-        for preset_name in &options.presets {
-            let resolved = report
-                .resolved_presets
-                .get(preset_name)
-                .ok_or_else(|| anyhow!("Preset '{preset_name}' not found"))?;
-            preset_queries.push(format!("({})", resolved.query));
-            preset_contributions.extend(resolved.contributions.clone());
-        }
-        let all_presets = preset_queries.join(" & ");
+        let (all_presets, contributions) =
+            config::join_named_presets(&options.presets, &report.resolved_presets)?;
+        preset_contributions = contributions;
 
         if let Some(user_query) = final_query {
             final_query = Some(format!("({all_presets}) & ({user_query})"));
@@ -441,10 +434,13 @@ pub fn resolve_effective_query_details(
         }
     }
 
-    let effective_query = final_query
-        .ok_or_else(|| anyhow!("Empty query. Please provide a query or use a preset."))?;
+    let effective_query = final_query.ok_or_else(|| {
+        empty_query_error(anyhow!(
+            "Empty query. Please provide a query or use a preset."
+        ))
+    })?;
     if effective_query.trim().is_empty() {
-        return Err(anyhow!("Empty query."));
+        return Err(empty_query_error(anyhow!("Empty query.")));
     }
 
     Ok(EffectiveQuery {
@@ -452,6 +448,11 @@ pub fn resolve_effective_query_details(
         preset_contributions,
         config_diagnostics: report.diagnostics,
     })
+}
+
+/// An empty effective query is an invalid request, classified at its source.
+fn empty_query_error(err: anyhow::Error) -> anyhow::Error {
+    crate::request::classify_as(rdump_contracts::ErrorCode::QueryValidation, err)
 }
 
 /// Count candidate files by extension under `options.root` on the real filesystem.
@@ -1049,5 +1050,44 @@ mod tests {
         let serialized = serialize_query_ast("ext:rs | func:main").unwrap();
         assert!(serialized.contains("\"kind\": \"or\""));
         assert!(serialized.contains("\"key\": \"ext\""));
+    }
+
+    fn classified_code(query: &str, options: &SearchOptions) -> rdump_contracts::ErrorCode {
+        let err = resolve_effective_query_details(query, options)
+            .expect_err("effective query resolution must fail");
+        crate::request::classify_error(&err).code
+    }
+
+    /// Request errors are classified where they are raised, not by message heuristics
+    /// (which previously reported a missing preset as a search-execution failure).
+    #[test]
+    fn effective_query_errors_are_classified_at_their_source() {
+        use rdump_contracts::ErrorCode;
+        let temp = tempfile::tempdir().expect("tempdir");
+        let mut options = SearchOptions {
+            root: temp.path().to_path_buf(),
+            ..SearchOptions::default()
+        };
+
+        assert_eq!(classified_code("", &options), ErrorCode::QueryValidation);
+        assert_eq!(classified_code("   ", &options), ErrorCode::QueryValidation);
+
+        options.presets = vec!["definitely_missing_preset".to_string()];
+        assert_eq!(classified_code("ext:rs", &options), ErrorCode::Config);
+
+        std::fs::write(temp.path().join(".rdump.toml"), "presets = [not toml").expect("write");
+        options.presets.clear();
+        assert_eq!(classified_code("ext:rs", &options), ErrorCode::Config);
+
+        std::fs::write(
+            temp.path().join(".rdump.toml"),
+            "[presets]\nbroken = \"ext:rs & & (\"\n",
+        )
+        .expect("write");
+        assert_eq!(
+            classified_code("ext:rs", &options),
+            ErrorCode::Config,
+            "a preset's invalid query is a config error, not an invalid request"
+        );
     }
 }

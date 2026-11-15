@@ -1,36 +1,72 @@
 //! CLI integration tests for the `modified:` time predicate.
+//!
+//! Fixtures get explicit modification times far from every threshold (hours and days, not
+//! seconds), so the tests neither sleep nor depend on scheduler latency, local midnight, or
+//! the host timezone.
 
 #[path = "support/linked_deps.rs"]
 mod linked_deps;
 
+use chrono::{Local, NaiveDate, TimeZone};
+use filetime::FileTime;
 use predicates::prelude::*;
 use std::fs::File;
-use std::thread;
-use std::time::Duration;
+use std::path::Path;
+use std::time::{Duration, SystemTime};
 use tempfile::tempdir;
 
-fn setup_test_dir() -> std::io::Result<(tempfile::TempDir, std::path::PathBuf)> {
-    let dir = tempdir()?;
-    let root = dir.path().to_path_buf();
+const HOUR: Duration = Duration::from_secs(60 * 60);
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
-    // Create files with different modification times
-    thread::sleep(Duration::from_secs(2));
-    drop(File::create(root.join("old.txt"))?);
-    thread::sleep(Duration::from_secs(2));
-    drop(File::create(root.join("recent.txt"))?);
+#[expect(
+    clippy::expect_used,
+    reason = "test fixture helper; a setup failure should abort the test"
+)]
+fn touch(path: &Path, modified: SystemTime) {
+    drop(File::create(path).expect("create fixture"));
+    filetime::set_file_mtime(path, FileTime::from_system_time(modified)).expect("set mtime");
+}
 
-    Ok((dir, root))
+/// `old.txt` was modified ten days ago and `recent.txt` one hour ago.
+#[expect(
+    clippy::expect_used,
+    reason = "test fixture helper; a setup failure should abort the test"
+)]
+fn setup_relative_fixture() -> tempfile::TempDir {
+    let dir = tempdir().expect("create temp dir");
+    let now = SystemTime::now();
+    touch(&dir.path().join("old.txt"), now - 10 * DAY);
+    touch(&dir.path().join("recent.txt"), now - HOUR);
+    dir
+}
+
+/// Noon local time on `date`, far from any day boundary in every timezone offset.
+#[expect(
+    clippy::expect_used,
+    reason = "test fixture helper; a setup failure should abort the test"
+)]
+fn local_noon(year: i32, month: u32, day: u32) -> SystemTime {
+    let noon = NaiveDate::from_ymd_opt(year, month, day)
+        .and_then(|date| date.and_hms_opt(12, 0, 0))
+        .expect("valid date");
+    Local
+        .from_local_datetime(&noon)
+        .single()
+        .expect("unambiguous local noon")
+        .into()
+}
+
+fn search(root: &Path, query: &str) -> assert_cmd::assert::Assert {
+    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+        .current_dir(root)
+        .args(["search", "--format", "paths", query])
+        .assert()
 }
 
 #[test]
 fn test_modified_after() {
-    let (_dir, root) = setup_test_dir().expect("set up test fixture");
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    let _assert = cmd
-        .current_dir(&root)
-        .arg("search")
-        .arg("modified:>1s")
-        .assert()
+    let dir = setup_relative_fixture();
+    let _assert = search(dir.path(), "modified:>1d")
         .success()
         .stdout(predicate::str::contains("recent.txt"))
         .stdout(predicate::str::contains("old.txt").not());
@@ -38,13 +74,8 @@ fn test_modified_after() {
 
 #[test]
 fn test_modified_before() {
-    let (_dir, root) = setup_test_dir().expect("set up test fixture");
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    let _assert = cmd
-        .current_dir(&root)
-        .arg("search")
-        .arg("modified:<1s")
-        .assert()
+    let dir = setup_relative_fixture();
+    let _assert = search(dir.path(), "modified:<1d")
         .success()
         .stdout(predicate::str::contains("old.txt"))
         .stdout(predicate::str::contains("recent.txt").not());
@@ -52,28 +83,19 @@ fn test_modified_before() {
 
 #[test]
 fn test_modified_exact_date() {
-    let (_dir, root) = setup_test_dir().expect("set up test fixture");
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    let _cmd = cmd.current_dir(&root);
-    let now = chrono::Local::now().format("%Y-%m-%d").to_string();
-    let _assert = cmd
-        .arg("search")
-        .arg(format!("modified:{}", now))
-        .assert()
+    let dir = tempdir().expect("create temp dir");
+    touch(&dir.path().join("on_day.txt"), local_noon(2024, 3, 15));
+    touch(&dir.path().join("other_day.txt"), local_noon(2024, 3, 10));
+    let _assert = search(dir.path(), "modified:2024-03-15")
         .success()
-        .stdout(predicate::str::contains("recent.txt"))
-        .stdout(predicate::str::contains("old.txt"));
+        .stdout(predicate::str::contains("on_day.txt"))
+        .stdout(predicate::str::contains("other_day.txt").not());
 }
 
 #[test]
 fn test_invalid_date_format() {
-    let (_dir, root) = setup_test_dir().expect("set up test fixture");
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    let _assert = cmd
-        .current_dir(&root)
-        .arg("search")
-        .arg("modified:invalid-date")
-        .assert()
+    let dir = setup_relative_fixture();
+    let _assert = search(dir.path(), "modified:invalid-date")
         .failure()
         .stderr(predicate::str::contains("Invalid date format"));
 }

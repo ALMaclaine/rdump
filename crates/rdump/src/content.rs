@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::backend::{RealFsSearchBackend, SearchBackend};
-use crate::limits::{MAX_FILE_SIZE, is_probably_binary, maybe_contains_secret};
+use crate::limits::{BINARY_SNIFF_BYTES, MAX_FILE_SIZE, is_probably_binary, maybe_contains_secret};
 
 /// Severity of a [`SearchDiagnostic`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -345,7 +345,7 @@ pub fn load_search_content_with_backend(
     if u64::try_from(bytes.len()).map_or(true, |len| len > MAX_FILE_SIZE) {
         return Ok(too_large(display_path));
     }
-    let check_len = bytes.len().min(8192);
+    let check_len = bytes.len().min(BINARY_SNIFF_BYTES);
 
     if is_probably_binary(bytes.get(..check_len).unwrap_or(&bytes)) {
         return Ok(LoadedContent {
@@ -432,11 +432,12 @@ mod tests {
     use std::path::PathBuf;
     use tempfile::tempdir;
 
-    /// Backend whose metadata reports a small file but whose read returns `len` bytes,
-    /// modelling a file that grew between `stat` and `read_bytes`.
+    /// Backend whose metadata reports `stat_size` bytes but whose read returns `len` bytes,
+    /// modelling a file that grew (or shrank) between `stat` and `read_bytes`.
     #[derive(Debug)]
     struct GrowingFileBackend {
         len: usize,
+        stat_size: u64,
     }
 
     impl SearchBackend for GrowingFileBackend {
@@ -459,7 +460,7 @@ mod tests {
 
         fn stat(&self, _path: &Path) -> Result<BackendMetadata> {
             Ok(BackendMetadata {
-                size_bytes: 1,
+                size_bytes: self.stat_size,
                 modified_unix_millis: None,
                 readonly: false,
                 permissions_display: String::new(),
@@ -480,23 +481,70 @@ mod tests {
         let limit = usize::try_from(MAX_FILE_SIZE).expect("limit fits usize");
         let path = Path::new("grown.txt");
 
-        let at_limit =
-            load_search_content_with_backend(&GrowingFileBackend { len: limit }, path, path)
-                .expect("load at limit");
+        let at_limit = load_search_content_with_backend(
+            &GrowingFileBackend {
+                len: limit,
+                stat_size: 1,
+            },
+            path,
+            path,
+        )
+        .expect("load at limit");
         assert!(
             at_limit.state.is_loaded(),
             "a file exactly at the limit is loaded"
         );
 
-        let over =
-            load_search_content_with_backend(&GrowingFileBackend { len: limit + 1 }, path, path)
-                .expect("load over limit");
+        let over = load_search_content_with_backend(
+            &GrowingFileBackend {
+                len: limit + 1,
+                stat_size: 1,
+            },
+            path,
+            path,
+        )
+        .expect("load over limit");
         assert_eq!(
             over.state,
             ContentState::Skipped {
                 reason: ContentSkipReason::TooLarge
             },
             "one byte over the limit is skipped as too large"
+        );
+    }
+
+    #[test]
+    fn metadata_size_check_accepts_the_limit_and_rejects_one_more_byte() {
+        let path = Path::new("reported.txt");
+        let at_limit = load_search_content_with_backend(
+            &GrowingFileBackend {
+                len: 1,
+                stat_size: MAX_FILE_SIZE,
+            },
+            path,
+            path,
+        )
+        .expect("load at limit");
+        assert!(
+            at_limit.state.is_loaded(),
+            "metadata exactly at the limit is read"
+        );
+
+        let over = load_search_content_with_backend(
+            &GrowingFileBackend {
+                len: 1,
+                stat_size: MAX_FILE_SIZE + 1,
+            },
+            path,
+            path,
+        )
+        .expect("load over limit");
+        assert_eq!(
+            over.state,
+            ContentState::Skipped {
+                reason: ContentSkipReason::TooLarge
+            },
+            "metadata one byte over the limit is skipped before reading"
         );
     }
 

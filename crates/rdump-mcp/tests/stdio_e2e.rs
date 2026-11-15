@@ -430,8 +430,8 @@ async fn e2e_validate_query_tool() -> anyhow::Result<()> {
         (structured
             .get("schema_version")
             .and_then(|value| value.as_str()))
-            == (Some("rdump.v1")),
-        "assertion failed: structured .get(\"schema_version\") .and_then(|value| value.as_str()) == Some(\"rdump.v1\")"
+            == (Some("rdump.v2")),
+        "assertion failed: structured .get(\"schema_version\") .and_then(|value| value.as_str()) == Some(\"rdump.v2\")"
     );
 
     Ok(())
@@ -567,8 +567,8 @@ async fn e2e_search_repeated_requests_soak() -> anyhow::Result<()> {
             (structured
                 .get("schema_version")
                 .and_then(|value| value.as_str()))
-                == (Some("rdump.v1")),
-            "assertion failed: structured .get(\"schema_version\") .and_then(|value| value.as_str()) == Some(\"rdump.v1\")"
+                == (Some("rdump.v2")),
+            "assertion failed: structured .get(\"schema_version\") .and_then(|value| value.as_str()) == Some(\"rdump.v2\")"
         );
     }
 
@@ -1007,4 +1007,255 @@ async fn read_json_line(reader: &mut BufReader<ChildStdout>) -> anyhow::Result<J
         }
         return Ok(serde_json::from_str(trimmed)?);
     }
+}
+
+/// Writes `count` Rust files that make `func:` searches parse every file, so a
+/// search over the directory runs for several seconds in a debug build.
+fn write_slow_search_fixture(dir: &std::path::Path, count: usize) -> anyhow::Result<()> {
+    let body: String = (0..200)
+        .map(|index| format!("fn f{index}(a: u32) -> u32 {{ let x = a + {index}; x * 2 }}\n"))
+        .collect();
+    for index in 0..count {
+        fs::write(dir.join(format!("f{index}.rs")), &body)?;
+    }
+    Ok(())
+}
+
+/// A `tools/call` search request line.
+fn search_call(id: u64, query: &str, root: &std::path::Path) -> JsonValue {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": "tools/call",
+        "params": {
+            "name": "search",
+            "arguments": {
+                "query": query,
+                "root": root.to_string_lossy().to_string(),
+                "output": "summary"
+            }
+        }
+    })
+}
+
+/// Reads messages until the one answering `id`, failing if any message answers
+/// one of `forbidden_ids` or is a reply without an id (a reply to a notification).
+async fn read_until_id(
+    reader: &mut BufReader<ChildStdout>,
+    id: u64,
+    forbidden_ids: &[u64],
+) -> anyhow::Result<JsonValue> {
+    loop {
+        let message = read_json_line(reader).await?;
+        if message.get("method").is_some() {
+            continue; // server-to-client notification (progress)
+        }
+        let message_id = message.get("id").and_then(JsonValue::as_u64);
+        ensure!(
+            message.get("id").is_some(),
+            "server sent a reply without an id (answered a notification?): {message}"
+        );
+        ensure!(
+            !message_id.is_some_and(|got| forbidden_ids.contains(&got)),
+            "server answered a cancelled request: {message}"
+        );
+        if message_id == Some(id) {
+            return Ok(message);
+        }
+    }
+}
+
+/// Rust-OE ACTOR "caller cancellation": `notifications/cancelled` stops the
+/// named search (its search permit is released) and, per the MCP spec, the
+/// cancelled request gets no response and the notification gets no reply.
+#[tokio::test]
+async fn e2e_cancelled_search_stops_and_is_not_answered() -> anyhow::Result<()> {
+    let slow = tempdir()?;
+    write_slow_search_fixture(slow.path(), 1000)?;
+    let quick = tempdir()?;
+    fs::write(quick.path().join("hello.txt"), "hello world")?;
+
+    let one = std::ffi::OsStr::new("1");
+    let mut child = spawn_raw_server_with_env(&[("RDUMP_MCP_MAX_CONCURRENT_SEARCHES", one)])?;
+    let mut stdin = child.stdin.take().context("missing stdin pipe")?;
+    let stdout = child.stdout.take().context("missing stdout pipe")?;
+    let mut reader = BufReader::new(stdout);
+    initialize_raw(&mut stdin, &mut reader).await?;
+
+    write_json_line(&mut stdin, &search_call(20, "func:zzz_absent", slow.path())).await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    write_json_line(
+        &mut stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/cancelled",
+            "params": { "requestId": 20, "reason": "test" }
+        }),
+    )
+    .await?;
+    let cancelled_at = std::time::Instant::now();
+    // With one search permit, this search can only run once search 20 stopped.
+    write_json_line(&mut stdin, &search_call(21, "contains:hello", quick.path())).await?;
+    let answered = read_until_id(&mut reader, 21, &[20]).await?;
+    ensure!(
+        answered.get("result").is_some(),
+        "follow-up search should succeed: {answered}"
+    );
+    ensure!(
+        cancelled_at.elapsed() < Duration::from_secs(4),
+        "cancelled search kept its permit for {:?}",
+        cancelled_at.elapsed()
+    );
+
+    // A later round trip still sees no response for the cancelled request.
+    write_json_line(
+        &mut stdin,
+        &json!({ "jsonrpc": "2.0", "id": 22, "method": "tools/list" }),
+    )
+    .await?;
+    let _listed = read_until_id(&mut reader, 22, &[20]).await?;
+
+    drop(stdin);
+    shutdown_raw_server(child).await
+}
+
+/// JSON-RPC 2.0: errors for messages that cannot be tied to a request carry
+/// `"id": null`, and notifications are never answered.
+#[tokio::test]
+async fn e2e_unparseable_line_gets_null_id_error_and_notifications_get_no_reply()
+-> anyhow::Result<()> {
+    let mut child = spawn_raw_server()?;
+    let mut stdin = child.stdin.take().context("missing stdin pipe")?;
+    let stdout = child.stdout.take().context("missing stdout pipe")?;
+    let mut reader = BufReader::new(stdout);
+    initialize_raw(&mut stdin, &mut reader).await?;
+
+    stdin.write_all(b"this is not json\n").await?;
+    stdin.flush().await?;
+    let rejection = read_json_line(&mut reader).await?;
+    ensure!(
+        rejection.get("id") == Some(&JsonValue::Null),
+        "parse error must carry \"id\": null: {rejection}"
+    );
+    ensure!(
+        rejection.get("error").is_some(),
+        "expected an error: {rejection}"
+    );
+
+    write_json_line(
+        &mut stdin,
+        &json!({ "jsonrpc": "2.0", "method": "notifications/not_a_real_one" }),
+    )
+    .await?;
+    write_json_line(
+        &mut stdin,
+        &json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": 999 } }),
+    )
+    .await?;
+    write_json_line(
+        &mut stdin,
+        &json!({ "jsonrpc": "2.0", "id": 5, "method": "tools/list" }),
+    )
+    .await?;
+    let next = read_json_line(&mut reader).await?;
+    ensure!(
+        next.get("id") == Some(&json!(5)),
+        "notifications must not be answered; first message after them was {next}"
+    );
+
+    drop(stdin);
+    shutdown_raw_server(child).await
+}
+
+/// Rust-OE ACTOR shutdown: when the client closes both pipes while a search
+/// runs, the drain deadline cancels the search and the server exits promptly
+/// and cleanly (a broken stdout pipe is a client disconnect, not a failure).
+#[tokio::test]
+async fn e2e_server_exits_promptly_when_client_disconnects_mid_search() -> anyhow::Result<()> {
+    let slow = tempdir()?;
+    write_slow_search_fixture(slow.path(), 1000)?;
+
+    let drain = std::ffi::OsStr::new("200");
+    let mut child = spawn_raw_server_with_env(&[("RDUMP_MCP_SHUTDOWN_DRAIN_MS", drain)])?;
+    let mut stdin = child.stdin.take().context("missing stdin pipe")?;
+    let stdout = child.stdout.take().context("missing stdout pipe")?;
+    let mut reader = BufReader::new(stdout);
+    initialize_raw(&mut stdin, &mut reader).await?;
+
+    write_json_line(&mut stdin, &search_call(30, "func:zzz_absent", slow.path())).await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let closed_at = std::time::Instant::now();
+    drop(stdin);
+    drop(reader);
+
+    let status = timeout(Duration::from_secs(5), child.wait())
+        .await
+        .context("server kept running after the client disconnected")??;
+    ensure!(
+        status.success(),
+        "client disconnect should be a clean exit: {status}"
+    );
+    ensure!(
+        closed_at.elapsed() < Duration::from_secs(4),
+        "server took {:?} to exit",
+        closed_at.elapsed()
+    );
+    Ok(())
+}
+
+/// Rust-OE ACTOR backpressure: more requests than the 64 in-flight slots are
+/// pipelined behind one search permit; the transport stops reading stdin at
+/// capacity, and every request is still answered exactly once.
+#[tokio::test]
+async fn e2e_pipelined_requests_beyond_in_flight_limit_are_all_answered() -> anyhow::Result<()> {
+    const REQUESTS: u64 = 80;
+    let dir = tempdir()?;
+    for index in 0..20 {
+        fs::write(
+            dir.path().join(format!("file{index}.txt")),
+            format!("hello {index}"),
+        )?;
+    }
+
+    let one = std::ffi::OsStr::new("1");
+    let mut child = spawn_raw_server_with_env(&[("RDUMP_MCP_MAX_CONCURRENT_SEARCHES", one)])?;
+    let mut stdin = child.stdin.take().context("missing stdin pipe")?;
+    let stdout = child.stdout.take().context("missing stdout pipe")?;
+    let mut reader = BufReader::new(stdout);
+    initialize_raw(&mut stdin, &mut reader).await?;
+
+    let writer = tokio::spawn({
+        let root = dir.path().to_path_buf();
+        async move {
+            for id in 100..100 + REQUESTS {
+                write_json_line(&mut stdin, &search_call(id, "contains:hello", &root)).await?;
+            }
+            Ok::<_, anyhow::Error>(stdin)
+        }
+    });
+
+    let mut seen = std::collections::BTreeSet::new();
+    while seen.len() < usize::try_from(REQUESTS)? {
+        let message = read_json_line(&mut reader).await?;
+        if message.get("method").is_some() {
+            continue;
+        }
+        let id = message
+            .get("id")
+            .and_then(JsonValue::as_u64)
+            .with_context(|| format!("response without numeric id: {message}"))?;
+        ensure!(
+            message.get("result").is_some(),
+            "search {id} failed: {message}"
+        );
+        ensure!(seen.insert(id), "request {id} was answered twice");
+    }
+    ensure!(
+        seen.iter().copied().eq(100..100 + REQUESTS),
+        "unexpected response ids: {seen:?}"
+    );
+
+    let returned_stdin = writer.await??;
+    drop(returned_stdin);
+    shutdown_raw_server(child).await
 }

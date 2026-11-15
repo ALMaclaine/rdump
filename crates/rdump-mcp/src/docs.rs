@@ -598,7 +598,7 @@ pub fn format_schema_examples_text() -> String {
             max_snippet_bytes: LimitValue::Value(2_000),
             max_errors: LimitValue::Value(5),
         }),
-        error_mode: ErrorMode::SkipErrors,
+        error_mode: Some(ErrorMode::SkipErrors),
         ..Default::default()
     };
 

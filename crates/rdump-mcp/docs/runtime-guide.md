@@ -2,7 +2,7 @@
 
 ## Runtime controls
 
-- `execution_budget_ms` or `--execution-budget-ms` bounds total search time.
+- `execution_budget_ms` or `--execution-budget-ms` bounds total search time. The MCP server applies 60000 ms when a request sets no budget and no budget-carrying profile (`RDUMP_MCP_DEFAULT_EXECUTION_BUDGET_MS` overrides; `0` disables).
 - `semantic_budget_ms` or `--semantic-budget-ms` bounds semantic work per file.
 - `error_mode=skip_errors` continues past per-file materialization failures.
 - `error_mode=fail_fast` stops on the first per-file failure.

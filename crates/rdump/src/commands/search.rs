@@ -6,6 +6,8 @@ use std::io::{self, BufWriter, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use tree_sitter::Range;
 
+use crate::atomic_write::ObservedWriter;
+
 use crate::formatter::{self, report_stderr_note};
 
 /// A legacy `(display path, matched ranges)` pair returned by [`perform_search`].
@@ -14,9 +16,10 @@ type LegacyMatch = (PathBuf, Vec<Range>);
 /// The main entry point for the `search` command.
 ///
 /// Output goes to stdout, or to `--output PATH`. A regular-file destination is
-/// published atomically by name: results are written to `PATH.partial`, flushed,
-/// and renamed over `PATH` only after rendering succeeds, so a failed run leaves
-/// the incomplete `.partial` file and preserves any previous complete `PATH`
+/// published atomically by name: results are written to a new, uniquely named
+/// `PATH.<unique>.partial` file, flushed, and renamed over `PATH` only after rendering
+/// succeeds, so a failed run leaves the incomplete `.partial` file and preserves any
+/// previous complete `PATH`
 /// (Rust-OE CLI-4). Non-regular destinations (FIFOs, devices) are written directly.
 ///
 /// # Errors
@@ -55,8 +58,12 @@ pub fn run_search(mut args: SearchArgs) -> Result<()> {
             render_search(&args, use_color, writer)
         }),
         None => {
-            let mut stdout = io::stdout();
-            render_search(&args, use_color, &mut stdout)?;
+            let mut stdout = ObservedWriter::new(io::stdout());
+            let rendered = render_search(&args, use_color, &mut stdout);
+            if stdout.write_failed() {
+                return rendered.context("failed to write results to stdout");
+            }
+            rendered?;
             stdout.flush().context("failed to flush stdout")
         },
     }
@@ -144,12 +151,12 @@ fn render_search(args: &SearchArgs, use_color: bool, mut writer: &mut dyn Write)
 
 /// Publishes `render`'s output at `destination` (Rust-OE CLI-4).
 ///
-/// Regular-file (or absent) destinations are written to a sibling `.partial` file,
-/// flushed, and renamed into place only on success; on failure the `.partial` file
-/// is left as the unmistakably incomplete artifact and an existing `destination`
-/// is untouched. Same-filesystem rename is a naming step, not a durability
-/// guarantee. Existing non-regular destinations (FIFOs, character devices such as
-/// `/dev/stdout`) cannot be renamed over and are written directly.
+/// Regular-file (or absent) destinations go through [`crate::atomic_write::publish`]: a new,
+/// exclusively created, uniquely named `PATH.<unique>.partial` sibling that is renamed into
+/// place only on success. A pre-existing `PATH.partial` (or a symlink planted there) is never
+/// opened. On failure the partial file is left as the unmistakably incomplete artifact and an
+/// existing `destination` is untouched. Existing non-regular destinations (FIFOs, character
+/// devices such as `/dev/stdout`) cannot be renamed over and are written directly.
 fn write_to_file(
     destination: &Path,
     render: impl FnOnce(&mut dyn Write) -> Result<()>,
@@ -158,34 +165,18 @@ fn write_to_file(
     if direct {
         let file = File::create(destination)
             .with_context(|| format!("failed to open output {}", destination.display()))?;
-        let mut writer = BufWriter::new(file);
-        render(&mut writer)?;
+        let mut writer = ObservedWriter::new(BufWriter::new(file));
+        let rendered = render(&mut writer);
+        if writer.write_failed() {
+            return rendered
+                .with_context(|| format!("failed to write output {}", destination.display()));
+        }
+        rendered?;
         return writer
             .flush()
             .with_context(|| format!("failed to write output {}", destination.display()));
     }
-
-    let mut partial_name = destination.as_os_str().to_os_string();
-    partial_name.push(".partial");
-    let partial = PathBuf::from(partial_name);
-    let file = File::create(&partial)
-        .with_context(|| format!("failed to create partial output {}", partial.display()))?;
-    let mut writer = BufWriter::new(file);
-    // A render failure leaves the `.partial` file in place as the incomplete marker;
-    // the error is returned unchanged so `main` classifies it as before.
-    render(&mut writer)?;
-    let flushed_file = writer
-        .into_inner()
-        .map_err(io::IntoInnerError::into_error)
-        .with_context(|| format!("failed to write partial output {}", partial.display()))?;
-    drop(flushed_file);
-    fs::rename(&partial, destination).with_context(|| {
-        format!(
-            "failed to publish {} as {}",
-            partial.display(),
-            destination.display()
-        )
-    })
+    crate::atomic_write::publish(destination, false, render)
 }
 
 fn apply_cli_output_preferences(mut report: SearchReport, args: &SearchArgs) -> SearchReport {
@@ -328,10 +319,13 @@ pub fn search_request_from_args(args: &SearchArgs) -> SearchRequest {
         output,
         limits: Some(cli_unbounded_limits()),
         context_lines: args.context,
+        // Unset unless a flag was given, so `--execution-profile batch` can pick fail-fast.
         error_mode: if args.fail_fast {
-            ErrorMode::FailFast
+            Some(ErrorMode::FailFast)
+        } else if args.skip_errors {
+            Some(ErrorMode::SkipErrors)
         } else {
-            ErrorMode::SkipErrors
+            None
         },
         execution_budget_ms: args.execution_budget_ms,
         semantic_budget_ms: args.semantic_budget_ms,

@@ -268,7 +268,9 @@ fn check_query_bounds(query: &str) -> Result<()> {
         ));
     }
     let mut depth: usize = 0;
-    for byte in query.bytes() {
+    let bytes = query.as_bytes();
+    let mut i = 0;
+    while let Some(&byte) = bytes.get(i) {
         match byte {
             b'(' => {
                 depth = depth.saturating_add(1);
@@ -277,12 +279,71 @@ fn check_query_bounds(query: &str) -> Result<()> {
                         "Invalid query syntax: parentheses nest deeper than {MAX_QUERY_NESTING} levels."
                     ));
                 }
+                i += 1;
             },
-            b')' => depth = depth.saturating_sub(1),
-            _ => {},
+            b')' => {
+                depth = depth.saturating_sub(1);
+                i += 1;
+            },
+            byte if is_identifier_byte(byte) => i = skip_identifier_and_value(bytes, i),
+            _ => i += 1,
         }
     }
     Ok(())
+}
+
+/// Bytes allowed in an `identifier` (`rql.pest`).
+const fn is_identifier_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
+}
+
+/// Grammar whitespace (`WHITESPACE` in `rql.pest`).
+const fn is_rql_whitespace(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\n' | b'\r')
+}
+
+/// Skip an identifier and, when it is a predicate key, its value, mirroring the grammar:
+/// a value starting with a quote is a quoted span (backslash escapes the next byte) when
+/// it is terminated; otherwise the value is unquoted and ends at whitespace or a
+/// parenthesis. Parentheses inside a quoted span never reach the recursive `factor`
+/// rule, so they must not count toward nesting depth — and a `)` there must not lower it.
+fn skip_identifier_and_value(bytes: &[u8], start: usize) -> usize {
+    let mut i = start;
+    while bytes.get(i).copied().is_some_and(is_identifier_byte) {
+        i += 1;
+    }
+    let mut j = i;
+    while bytes.get(j).copied().is_some_and(is_rql_whitespace) {
+        j += 1;
+    }
+    if bytes.get(j) != Some(&b':') {
+        return i;
+    }
+    j += 1;
+    while bytes.get(j).copied().is_some_and(is_rql_whitespace) {
+        j += 1;
+    }
+    if let Some(&quote @ (b'"' | b'\'')) = bytes.get(j) {
+        let mut k = j + 1;
+        while let Some(&byte) = bytes.get(k) {
+            if byte == b'\\' {
+                k += 2;
+            } else if byte == quote {
+                return k + 1;
+            } else {
+                k += 1;
+            }
+        }
+        // Unterminated: the grammar falls back to an unquoted value.
+    }
+    while bytes
+        .get(j)
+        .copied()
+        .is_some_and(|byte| !is_rql_whitespace(byte) && byte != b'(' && byte != b')')
+    {
+        j += 1;
+    }
+    j
 }
 
 /// Parse an RQL query string into an [`AstNode`].
@@ -427,6 +488,7 @@ fn infix_operator(rule: Rule) -> Option<LogicalOperator> {
         | Rule::single_quoted
         | Rule::double_quoted
         | Rule::NOT
+        | Rule::KEYWORD_CHAR
         | Rule::WHITESPACE => None,
     }
 }
@@ -492,6 +554,7 @@ fn build_ast_from_term(pair: Pair<'_, Rule>) -> Result<AstNode> {
         | Rule::AND
         | Rule::OR
         | Rule::NOT
+        | Rule::KEYWORD_CHAR
         | Rule::WHITESPACE => Err(anyhow!("Unknown primary rule: {rule:?}")),
     }
 }
@@ -1089,5 +1152,96 @@ mod tests {
             "closing parentheses must reduce depth; {} sibling groups are depth 1",
             MAX_QUERY_NESTING + 1
         );
+    }
+
+    /// Run `parse_query` on a thread with a production-sized (2 MiB) worker stack, so
+    /// a recursion regression fails the test instead of passing on the larger main stack.
+    fn parse_on_worker_stack(query: String) -> Result<AstNode, String> {
+        std::thread::Builder::new()
+            .stack_size(2 << 20)
+            .spawn(move || parse_query(&query).map_err(|err| format!("{err:#}")))
+            .map_err(|err| format!("spawn parser thread: {err}"))?
+            .join()
+            .map_err(|panic| format!("parser thread panicked: {panic:?}"))?
+    }
+
+    fn quoted_paren_bypass() -> String {
+        let unit = format!("{}contains:\"{}\" & ", "(".repeat(60), ")".repeat(60));
+        unit.repeat(40)
+    }
+
+    /// Audit finding: `)` inside a quoted value used to lower the counted depth, so 40 x 60
+    /// real levels passed the 64-level bound and overflowed the stack.
+    #[test]
+    fn quoted_parentheses_do_not_bypass_the_nesting_bound() {
+        let err = parse_on_worker_stack(quoted_paren_bypass())
+            .expect_err("real depth 2400 must be rejected");
+        assert!(err.contains("nest deeper"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn parentheses_inside_quoted_values_do_not_count_toward_depth() {
+        let query = format!(
+            "contains:\"{}\" & ext:rs",
+            "(".repeat(MAX_QUERY_NESTING * 2)
+        );
+        assert!(check_query_bounds(&query).is_ok());
+        let escaped = format!(
+            r#"contains:"\"{}" & ext:rs"#,
+            "(".repeat(MAX_QUERY_NESTING * 2)
+        );
+        assert!(check_query_bounds(&escaped).is_ok());
+        let single = format!("name:'{}'", "(".repeat(MAX_QUERY_NESTING * 2));
+        assert!(check_query_bounds(&single).is_ok());
+    }
+
+    #[test]
+    fn unterminated_quote_falls_back_to_counting_like_the_grammar() {
+        // The grammar parses `contains:"x` as an unquoted value that stops at `(`, so the
+        // following parentheses are real groups.
+        let query = format!("contains:\"x {}ext:rs{}", "(".repeat(100), ")".repeat(100));
+        assert!(check_query_bounds(&query).is_err());
+    }
+
+    #[test]
+    fn inputs_at_every_bound_parse_on_a_worker_stack() {
+        assert!(parse_on_worker_stack(nested(MAX_QUERY_NESTING)).is_ok());
+        assert!(parse_on_worker_stack(chain(MAX_QUERY_PREDICATES)).is_ok());
+        let or_chain = vec!["ext:rs"; MAX_QUERY_PREDICATES].join(" | ");
+        assert!(parse_on_worker_stack(or_chain).is_ok());
+        let not_chain = format!("{}ext:rs", "!".repeat(MAX_QUERY_BYTES - 16));
+        // `term` allows one NOT, so a long `!` run is a syntax error, not deep recursion.
+        assert!(parse_on_worker_stack(not_chain).is_err());
+        let deep_groups = (0..16)
+            .map(|_| nested(MAX_QUERY_NESTING))
+            .collect::<Vec<_>>()
+            .join(" & ");
+        assert!(parse_on_worker_stack(deep_groups).is_ok());
+    }
+
+    /// Audit finding: `notes:foo` parsed as `NOT es:foo` because the `not` keyword had
+    /// no word boundary.
+    #[test]
+    fn keyword_operators_require_a_word_boundary() {
+        assert_eq!(
+            parse_query("notes:foo").unwrap(),
+            AstNode::Predicate(PredicateKey::Other("notes".to_string()), "foo".to_string()),
+            "`notes` is the whole key, not `not` + `es`"
+        );
+        assert_eq!(normalize_query("not ext:rs").unwrap(), "!ext:rs");
+        assert_eq!(normalize_query("NOT(ext:rs)").unwrap(), "!ext:rs");
+        assert_eq!(
+            normalize_query("ext:rs and ext:py").unwrap(),
+            "ext:rs & ext:py"
+        );
+        assert_eq!(
+            normalize_query("ext:rs OR(ext:py)").unwrap(),
+            "ext:rs | ext:py"
+        );
+        assert_eq!(
+            normalize_query("ext:rs & name:notes").unwrap(),
+            "ext:rs & name:notes"
+        );
+        assert!(parse_query("ext:rs andext:py").is_err());
     }
 }

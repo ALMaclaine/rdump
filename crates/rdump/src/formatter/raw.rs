@@ -14,7 +14,7 @@ use crate::formatter::shared::{
     print_content_with_style, print_markdown_fenced_content, print_plain_content,
     report_stderr_note,
 };
-use crate::limits::{MAX_FILE_SIZE, is_probably_binary, maybe_contains_secret};
+use crate::limits::{BINARY_SNIFF_BYTES, MAX_FILE_SIZE, is_probably_binary, maybe_contains_secret};
 use crate::{Format, TimeFormat};
 
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
@@ -112,25 +112,34 @@ pub fn print_output_with_backend(
     Ok(())
 }
 
+/// Reads `path` under the same content policy as [`crate::content`]: the size limit is
+/// checked against metadata and again against the bytes read (a backend may return more than
+/// it reported), and only the first [`BINARY_SNIFF_BYTES`] bytes decide whether it is binary.
 fn read_file_content(backend: &dyn SearchBackend, path: &Path) -> Result<Option<String>> {
     let metadata = backend
         .stat(path)
         .with_context(|| format!("Failed to read metadata for {}", path.display()))?;
 
-    if metadata.size_bytes > MAX_FILE_SIZE {
+    let too_large = || {
         report_stderr_note(format_args!(
             "Skipping {} (exceeds max file size of {} bytes)",
             path.display(),
             MAX_FILE_SIZE
         ));
-        return Ok(None);
+        Ok(None)
+    };
+    if metadata.size_bytes > MAX_FILE_SIZE {
+        return too_large();
     }
 
     let bytes = backend
         .read_bytes(path)
         .with_context(|| format!("Failed to read file {}", path.display()))?;
+    if u64::try_from(bytes.len()).map_or(true, |len| len > MAX_FILE_SIZE) {
+        return too_large();
+    }
 
-    if is_probably_binary(&bytes) {
+    if is_probably_binary(bytes.get(..BINARY_SNIFF_BYTES).unwrap_or(&bytes)) {
         report_stderr_note(format_args!("Skipping binary file {}", path.display()));
         return Ok(None);
     }

@@ -5,8 +5,10 @@ name: rdump-mcp
 #   rust-version (MSRV), so the required lane is the MSRV lane.
 # - Lockfile: Cargo.lock is committed; required lanes run with --locked.
 # - Required lanes: test (cargo xtask ci on Linux), platforms (macOS/Windows tests), smoke.
-# - Informational lanes: semver (PR API compatibility), vet (audit coverage), fresh-deps (scheduled latest
-#   dependency resolution on stable), perf-review (tags/manual), fuzz-smoke (manual).
+# - Informational lanes: semver (PR API compatibility), vet (audit coverage), stable (PR, current
+#   compiler on the locked graph), fresh-deps (scheduled latest dependency resolution on stable),
+#   perf-review (tags/manual), fuzz-smoke (manual).
+# - Release: release-build (no secrets) -> publish (single job, `release` environment).
 # - Response owner: rdump maintainer.
 # - Actions are pinned to commit SHAs (trusted build boundary, standards section 5).
 
@@ -31,9 +33,12 @@ jobs:
   test:
     name: test
     if: github.event_name != 'schedule'
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: "1.98.1"
@@ -51,12 +56,15 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest]
+    timeout-minutes: 45
     runs-on: ${{ matrix.os }}
     # Release binaries ship for macOS and Windows (CI-006). Windows starts
     # informational until a baseline run establishes its test contract.
     continue-on-error: ${{ matrix.os == 'windows-latest' }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: "1.98.1"
@@ -66,10 +74,13 @@ jobs:
   smoke:
     name: smoke
     if: github.event_name != 'schedule'
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     needs: test
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: "1.98.1"
@@ -80,16 +91,19 @@ jobs:
           ./target/release/rdump --help
           ./target/release/rdump search --help
           ./target/release/rdump-mcp --help
-      - name: Package dry run
-        run: cargo publish --dry-run --locked -p rdump-contracts
+      - name: Package dry run (every publishable crate)
+        run: cargo publish --dry-run --locked --workspace --exclude xtask
 
   semver:
     name: semver (informational)
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: "1.98.1"
@@ -102,10 +116,13 @@ jobs:
   vet:
     name: vet (informational)
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: "1.98.1"
@@ -118,6 +135,7 @@ jobs:
   fresh-deps:
     name: fresh-deps (informational)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     continue-on-error: true
     env:
@@ -126,6 +144,8 @@ jobs:
       CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: allow
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: stable
@@ -134,9 +154,33 @@ jobs:
       - name: Test with fresh resolution on current stable
         run: cargo test --workspace --all-targets --all-features
 
+  stable:
+    # Current stable compiler with the locked graph: separates new-compiler lint/behavior
+    # changes from dependency changes (fresh-deps changes both at once).
+    name: stable (informational)
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    timeout-minutes: 45
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    env:
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          components: clippy
+      - name: Clippy on stable
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - name: Test on stable
+        run: cargo test --workspace --all-targets --all-features --locked
+
   perf-review:
     name: perf-review
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     env:
       RDUMP_PERF_METADATA_MAX_MS: "1500"
@@ -146,31 +190,37 @@ jobs:
       RDUMP_PERF_HIGHLIGHT_WARM_MAX_MS: "500"
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: "1.98.1"
       - name: Run ignored performance harnesses
         run: |
-          cargo test --locked -p rdump --test perf_smoke -- --ignored
-          cargo test --locked -p rdump --test highlight_perf -- --ignored
+          # Optimized build, one harness at a time so workloads do not contend for CPU.
+          cargo test --locked --release -p rdump --test perf_smoke -- --ignored --test-threads=1
+          cargo test --locked --release -p rdump --test highlight_perf -- --ignored --test-threads=1
 
   fuzz-smoke:
     name: fuzz-smoke (manual)
     if: github.event_name == 'workflow_dispatch'
+    timeout-minutes: 20
     runs-on: ubuntu-latest
     continue-on-error: true
     env:
       RUSTUP_TOOLCHAIN: nightly-2026-10-19
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: nightly-2026-10-19
       - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
         with:
           tool: cargo-fuzz@0.13.2
-      - name: Bounded RQL parser fuzz run
-        run: cargo fuzz run rql_parse fuzz/corpus/rql_parse -- -max_total_time=60 -timeout=5
+      - name: Bounded RQL parser fuzz run (lockfile drift checked by the wrapper)
+        run: cargo xtask fuzz rql_parse fuzz/corpus/rql_parse
       - name: Retain crash artifacts
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -179,14 +229,15 @@ jobs:
           path: fuzz/artifacts
           retention-days: 7
 
-  publish:
-    name: publish
+  release-build:
+    # Builds and packages release binaries with no secrets and a read-only token:
+    # dependency build scripts and proc macros run here, never next to the registry token.
+    name: release-build (${{ matrix.target }})
     needs: [test, platforms, smoke]
-    permissions:
-      contents: write
     if: startsWith(github.ref, 'refs/tags/v')
+    timeout-minutes: 45
     strategy:
-      fail-fast: false
+      fail-fast: true
       matrix:
         include:
           - os: ubuntu-latest
@@ -206,12 +257,22 @@ jobs:
             archive_ext: zip
             bin_ext: ".exe"
     runs-on: ${{ matrix.os }}
+    env:
+      TAG: ${{ github.ref_name }}
+      TARGET: ${{ matrix.target }}
+      BIN_EXT: ${{ matrix.bin_ext }}
+      ARCHIVE_EXT: ${{ matrix.archive_ext }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: "1.98.1"
           targets: ${{ matrix.target }}
+      - name: Check tag matches every published crate version
+        shell: bash
+        run: ./scripts/check-release-tag.sh "$TAG"
       - name: Regenerate generated docs
         if: matrix.os == 'ubuntu-latest'
         run: ./scripts/regenerate-generated-docs.sh
@@ -219,76 +280,78 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: git diff --exit-code -- docs/generated
       - name: Build release binaries
-        run: |
-          cargo build --release --locked --target ${{ matrix.target }} -p rdump -p rdump-mcp
-      - name: Package release (unix)
-        if: matrix.archive_ext == 'tar.gz'
         shell: bash
-        run: |
-          mkdir -p dist
-          cp target/${{ matrix.target }}/release/rdump${{ matrix.bin_ext }} dist/rdump${{ matrix.bin_ext }}
-          cp target/${{ matrix.target }}/release/rdump-mcp${{ matrix.bin_ext }} dist/rdump-mcp${{ matrix.bin_ext }}
-          tar -czf dist/rdump-${{ github.ref_name }}-${{ matrix.target }}.${{ matrix.archive_ext }} -C dist rdump${{ matrix.bin_ext }}
-          tar -czf dist/rdump-mcp-${{ github.ref_name }}-${{ matrix.target }}.${{ matrix.archive_ext }} -C dist rdump-mcp${{ matrix.bin_ext }}
-      - name: Package release (windows)
-        if: matrix.archive_ext == 'zip'
-        shell: bash
-        run: |
-          mkdir -p dist
-          cp target/${{ matrix.target }}/release/rdump${{ matrix.bin_ext }} dist/rdump${{ matrix.bin_ext }}
-          cp target/${{ matrix.target }}/release/rdump-mcp${{ matrix.bin_ext }} dist/rdump-mcp${{ matrix.bin_ext }}
-          7z a dist/rdump-${{ github.ref_name }}-${{ matrix.target }}.${{ matrix.archive_ext }} ./dist/rdump${{ matrix.bin_ext }}
-          7z a dist/rdump-mcp-${{ github.ref_name }}-${{ matrix.target }}.${{ matrix.archive_ext }} ./dist/rdump-mcp${{ matrix.bin_ext }}
-      - name: Publish to crates.io
-        if: matrix.os == 'ubuntu-latest'
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: cargo build --release --locked --target "$TARGET" -p rdump -p rdump-mcp
+      - name: Package release
         shell: bash
         run: |
           set -euo pipefail
-
-          crate_version() {
-            local manifest="$1"
-            grep '^version = ' "$manifest" | head -n1 | sed -E 's/version = "([^"]+)"/\1/'
-          }
-
-          crate_published() {
-            local crate="$1"
-            local version="$2"
-            curl -fsS "https://crates.io/api/v1/crates/${crate}/${version}" >/dev/null 2>&1
-          }
-
-          publish_with_retry() {
-            local crate="$1"
-            local version="$2"
-            local attempts=10
-
-            if crate_published "$crate" "$version"; then
-              echo "${crate} ${version} is already published; skipping."
-              return 0
+          mkdir -p dist
+          for bin in rdump rdump-mcp; do
+            cp "target/$TARGET/release/$bin$BIN_EXT" "dist/$bin$BIN_EXT"
+            archive="dist/$bin-$TAG-$TARGET.$ARCHIVE_EXT"
+            if [ "$ARCHIVE_EXT" = zip ]; then
+              7z a "$archive" "./dist/$bin$BIN_EXT"
+            else
+              tar -czf "$archive" -C dist "$bin$BIN_EXT"
             fi
-
-            for attempt in $(seq 1 "$attempts"); do
-              if cargo publish -p "$crate" --locked; then
-                echo "Published ${crate} ${version}."
-                return 0
-              fi
-              echo "${crate} publish attempt ${attempt}/${attempts} failed; retrying in 20s..."
-              sleep 20
-            done
-
-            echo "Failed to publish ${crate} ${version} after ${attempts} attempts."
-            return 1
-          }
-
-          RDUMP_CONTRACTS_VERSION=$(crate_version crates/rdump-contracts/Cargo.toml)
-          RDUMP_VERSION=$(crate_version crates/rdump/Cargo.toml)
-          RDUMP_MCP_VERSION=$(crate_version crates/rdump-mcp/Cargo.toml)
-
-          publish_with_retry rdump-contracts "$RDUMP_CONTRACTS_VERSION"
-          publish_with_retry rdump "$RDUMP_VERSION"
-          publish_with_retry rdump-mcp "$RDUMP_MCP_VERSION"
-      - name: Upload release assets
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          files: dist/*
+          name: release-${{ matrix.target }}
+          path: dist/*.${{ matrix.archive_ext }}
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    # Single gated publication step: runs only after every release target built.
+    # Configure the `release` environment with required reviewers (docs/rust-oe-decisions.md).
+    name: publish
+    needs: [release-build]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: release
+    concurrency:
+      group: publish
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: "1.98.1"
+      - name: Check tag matches every published crate version
+        run: ./scripts/check-release-tag.sh "$TAG"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+      - name: Publish to crates.io
+        # --no-verify: packaging was verified by the smoke lane's workspace dry run, and
+        # verification would run dependency build scripts with the registry token present.
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: ./scripts/publish-crates.sh
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --verify-tag --generate-notes --title "$TAG"
+          fi

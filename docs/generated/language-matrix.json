@@ -1,5 +1,5 @@
 {
-  "schema_version": "rdump.v1",
+  "schema_version": "rdump.v2",
   "capture_convention": "Language-profile queries that emit hunks must expose tree-sitter captures named @match.",
   "languages": [
     {

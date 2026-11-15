@@ -1,6 +1,6 @@
 //! Shared parsing helpers for size and time predicate values.
 
-use anyhow::{Result, anyhow};
+use anyhow::{Context as _, Result, anyhow};
 use chrono::{Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -98,7 +98,9 @@ pub(crate) fn parse_size_predicate(query: &str) -> Result<ParsedSizePredicate> {
             .unwrap_or(size_str.len()),
     );
 
-    let numeric_value = num_str.parse::<f64>()?;
+    let numeric_value = num_str.parse::<f64>().with_context(|| {
+        format!("Invalid size value '{query}': expected a number such as >10kb")
+    })?;
     let unit = unit.trim().to_string();
     let multiplier = match unit.as_str() {
         "b" | "" => 1.0,

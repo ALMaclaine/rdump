@@ -12,6 +12,9 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 rdump = { path = "../crates/rdump", default-features = false }
 
+[lints.rust]
+unsafe_code = "forbid"
+
 # Not a member of the main workspace: built only by `cargo fuzz` on nightly.
 [workspace]
 members = ["."]

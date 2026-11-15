@@ -19,6 +19,28 @@ pub(crate) static SYNTAX_SET: LazyLock<SyntaxSet> =
     LazyLock::new(SyntaxSet::load_defaults_newlines);
 pub(crate) static THEME_SET: LazyLock<ThemeSet> = LazyLock::new(ThemeSet::load_defaults);
 
+/// Longest line (in bytes) that is syntax-highlighted.
+///
+/// syntect's regex-driven highlighter is superlinear in line length on untrusted input (a
+/// single 20 KB string literal took about 6 s), so content containing a longer line is
+/// rendered without color. Real source lines are far shorter; minified bundles are not.
+pub(crate) const HIGHLIGHT_MAX_LINE_BYTES: usize = 4 * 1024;
+
+/// Largest content (in bytes) that is syntax-highlighted in one call.
+///
+/// Highlighting runs at roughly a few MB/s on ordinary source, so 1 MiB keeps one file's
+/// color pass well under a second while covering all but generated files, which are
+/// rendered without color.
+pub(crate) const HIGHLIGHT_MAX_CONTENT_BYTES: usize = 1024 * 1024;
+
+/// Whether `content` is small and regular enough to syntax-highlight within budget.
+pub(crate) fn highlighting_is_bounded(content: &str) -> bool {
+    content.len() <= HIGHLIGHT_MAX_CONTENT_BYTES
+        && content
+            .split('\n')
+            .all(|line| line.len() <= HIGHLIGHT_MAX_LINE_BYTES)
+}
+
 /// How file content is decorated when rendered.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ContentStyle {
@@ -37,7 +59,7 @@ pub(crate) fn print_content_with_style(
     style: ContentStyle,
     start_line_number: usize,
 ) -> Result<()> {
-    if style.use_color {
+    if style.use_color && highlighting_is_bounded(content) {
         print_highlighted_content(
             writer,
             content,
@@ -112,7 +134,7 @@ pub(crate) fn get_contextual_line_ranges(
         let end_line = hunk.end_point.row;
 
         let context_start = start_line.saturating_sub(context_lines);
-        let context_end = (end_line + context_lines).min(lines.len() - 1);
+        let context_end = end_line.saturating_add(context_lines).min(lines.len() - 1);
 
         if context_end >= context_start {
             line_ranges.push(context_start..context_end + 1);
@@ -137,7 +159,7 @@ pub(crate) fn get_contextual_line_ranges_from_matches(
         let end_line = matched.end_line.saturating_sub(1);
 
         let context_start = start_line.saturating_sub(context_lines);
-        let context_end = (end_line + context_lines).min(lines.len() - 1);
+        let context_end = end_line.saturating_add(context_lines).min(lines.len() - 1);
 
         if context_end >= context_start {
             line_ranges.push(context_start..context_end + 1);
@@ -156,7 +178,9 @@ pub(crate) fn snippet_range_for_match(
     let end_line = matched.end_line.saturating_sub(1);
 
     let context_start = start_line.saturating_sub(context_lines);
-    let context_end = (end_line + context_lines).min(total_lines.saturating_sub(1));
+    let context_end = end_line
+        .saturating_add(context_lines)
+        .min(total_lines.saturating_sub(1));
 
     context_start..context_end + 1
 }
@@ -168,6 +192,9 @@ pub(crate) fn print_highlighted_content(
     with_line_numbers: bool,
     start_line_number: usize,
 ) -> Result<()> {
+    if !highlighting_is_bounded(content) {
+        return print_plain_content(writer, content, with_line_numbers, start_line_number);
+    }
     let syntax = SYNTAX_SET
         .find_syntax_by_extension(extension)
         .unwrap_or_else(|| SYNTAX_SET.find_syntax_plain_text());
@@ -305,4 +332,61 @@ fn merge_line_ranges(mut line_ranges: Vec<StdRange<usize>>) -> Vec<StdRange<usiz
     }
 
     merged_ranges
+}
+
+#[cfg(test)]
+mod bounds_tests {
+    use super::{
+        HIGHLIGHT_MAX_LINE_BYTES, get_contextual_line_ranges_from_matches, highlighting_is_bounded,
+        print_highlighted_content, snippet_range_for_match,
+    };
+    use std::time::{Duration, Instant};
+
+    fn matched(line: usize) -> crate::Match {
+        crate::Match {
+            start_line: line,
+            end_line: line,
+            start_column: 0,
+            end_column: 1,
+            byte_range: 0..1,
+            text: String::from("x"),
+        }
+    }
+
+    #[test]
+    fn huge_context_clamps_to_the_file_instead_of_overflowing() {
+        let lines = ["a", "b", "c", "d"];
+        assert_eq!(
+            get_contextual_line_ranges_from_matches(&[matched(2)], &lines, usize::MAX),
+            vec![0..4]
+        );
+        assert_eq!(snippet_range_for_match(&matched(2), 4, usize::MAX), 0..4);
+        assert_eq!(snippet_range_for_match(&matched(2), 4, 1), 0..3);
+    }
+
+    #[test]
+    fn highlight_bound_rejects_long_lines_only() {
+        let at_limit = "a".repeat(HIGHLIGHT_MAX_LINE_BYTES);
+        assert!(highlighting_is_bounded(&format!("{at_limit}\nshort\n")));
+        let over = "a".repeat(HIGHLIGHT_MAX_LINE_BYTES + 1);
+        assert!(!highlighting_is_bounded(&format!("short\n{over}\n")));
+    }
+
+    #[test]
+    fn long_single_line_renders_promptly_and_uncolored() {
+        let content = format!("const s = \"{}\";\n", "x".repeat(200 * 1024));
+        let mut out = Vec::new();
+        let started = Instant::now();
+        print_highlighted_content(&mut out, &content, "js", false, 0).unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "took {:?}",
+            started.elapsed()
+        );
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            content,
+            "rendered without escapes"
+        );
+    }
 }

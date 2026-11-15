@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::ffi::OsString;
 use std::fs;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// Configuration schema version written by this release and assumed for files that omit it.
@@ -24,6 +24,15 @@ pub const CONFIG_SCHEMA_VERSION: u32 = 1;
 /// Larger files are rejected with an error before any TOML parsing, so a hostile or
 /// accidental huge file cannot force unbounded allocation.
 pub const MAX_CONFIG_FILE_BYTES: u64 = 1024 * 1024;
+
+/// Most presets a merged configuration may define.
+///
+/// Every preset is resolved whenever configuration loads (including for searches that
+/// name no preset), so this bounds the work a repository-supplied `.rdump.toml` can cause.
+pub const MAX_PRESETS: usize = 256;
+
+/// Deepest chain of preset `includes` that resolution follows.
+pub const MAX_PRESET_INCLUDE_DEPTH: usize = 32;
 
 /// Environment variable that relocates the global configuration directory (used by tests
 /// and isolated environments). The file is `$RDUMP_TEST_CONFIG_DIR/rdump/config.toml`.
@@ -308,6 +317,14 @@ pub fn load_config_for_dir(start_dir: &Path) -> Result<Config> {
 /// reference cycle, or neither a query nor includes.
 pub fn load_config_report_for_dir(start_dir: &Path) -> Result<ConfigReport> {
     load_config_report_with_global(start_dir, global_config_path().as_deref())
+        .map_err(classify_config_error)
+}
+
+/// Classify a configuration-loading failure as [`ErrorCode::Config`] at its source.
+///
+/// [`ErrorCode::Config`]: rdump_contracts::ErrorCode::Config
+fn classify_config_error(err: anyhow::Error) -> anyhow::Error {
+    crate::request::classify_as(rdump_contracts::ErrorCode::Config, err)
 }
 
 /// [`load_config_report_for_dir`] with an explicit global configuration path.
@@ -403,14 +420,40 @@ pub fn resolve_named_presets_for_dir(
     start_dir: &Path,
 ) -> Result<NamedPresetQuery> {
     let report = load_config_report_for_dir(start_dir)?;
+    join_named_presets(names, &report.resolved_presets)
+}
+
+/// Join the resolved queries of `names` as `(q1) & (q2) & ...` with their contributions.
+///
+/// The joined query is bounded by [`MAX_QUERY_BYTES`](crate::parser::MAX_QUERY_BYTES)
+/// and [`MAX_QUERY_PREDICATES`](crate::parser::MAX_QUERY_PREDICATES) clauses while it is
+/// built, so a long or repeated name list cannot multiply a large preset in memory.
+///
+/// # Errors
+/// Fails if a name is not a resolved preset or the joined query exceeds the bounds.
+pub(crate) fn join_named_presets(
+    names: &[String],
+    resolved_presets: &BTreeMap<String, ResolvedPreset>,
+) -> Result<NamedPresetQuery> {
     let mut clauses = Vec::new();
     let mut contributions = Vec::new();
+    let mut expansion = ExpansionBudget::default();
 
     for name in names {
-        let resolved = report
-            .resolved_presets
+        let resolved = resolved_presets
             .get(name)
-            .ok_or_else(|| anyhow!("Preset '{name}' not found"))?;
+            .ok_or_else(|| classify_config_error(anyhow!("Preset '{name}' not found")))?;
+        expansion
+            .add(&resolved.query, resolved.contributions.len())
+            .map_err(|limit| {
+                crate::request::classify_as(
+                    rdump_contracts::ErrorCode::QueryValidation,
+                    anyhow!(
+                        "Invalid query: the requested presets expand to more than {}",
+                        limit.describe()
+                    ),
+                )
+            })?;
         clauses.push(format!("({})", resolved.query));
         contributions.extend(resolved.contributions.clone());
     }
@@ -431,9 +474,10 @@ pub fn save_config(config: &Config) -> Result<()> {
 
 /// Writes `config` to [`global_config_path`] and returns the path written.
 ///
-/// Output integrity (Rust-OE CLI-4): the TOML is written to a `config.toml.partial`
-/// sibling, flushed, and renamed over the destination, so a failed write leaves the
-/// previous complete file in place (and the partial file visible).
+/// Output integrity (Rust-OE CLI-4): the TOML is written to a new, exclusively created,
+/// uniquely named `config.toml.<unique>.partial` sibling (a planted `config.toml.partial`
+/// symlink is never followed), synced, and renamed over the destination, so a failed write
+/// leaves the previous complete file in place (and the partial file visible).
 ///
 /// # Errors
 /// Fails if the path cannot be determined, the directory cannot be created, serialization
@@ -455,20 +499,11 @@ fn save_config_to(config: &Config, path: &Path) -> Result<()> {
     config.schema_version = CONFIG_SCHEMA_VERSION;
 
     let toml_string = toml::to_string_pretty(&config)?;
-    let mut partial_name = path.as_os_str().to_owned();
-    partial_name.push(".partial");
-    let partial = PathBuf::from(partial_name);
-    {
-        let mut file = fs::File::create(&partial)
-            .with_context(|| format!("Failed to create partial config at {partial:?}"))?;
-        file.write_all(toml_string.as_bytes())
-            .with_context(|| format!("Failed to write partial config at {partial:?}"))?;
-        file.sync_all()
-            .with_context(|| format!("Failed to flush partial config at {partial:?}"))?;
-    }
-    fs::rename(&partial, path)
-        .with_context(|| format!("Failed to write global config to {path:?}"))?;
-    Ok(())
+    crate::atomic_write::publish(path, true, |writer| {
+        writer.write_all(toml_string.as_bytes())?;
+        Ok(())
+    })
+    .with_context(|| format!("Failed to write global config to {path:?}"))
 }
 
 /// Reads and parses one configuration file through the [`MAX_CONFIG_FILE_BYTES`] budget.
@@ -540,6 +575,12 @@ fn read_bounded_config(path: &Path) -> Result<String> {
 fn resolve_all_presets(
     presets: &BTreeMap<String, LayeredPresetDefinition>,
 ) -> Result<BTreeMap<String, ResolvedPreset>> {
+    if presets.len() > MAX_PRESETS {
+        return Err(config_bound_error(format!(
+            "Configuration defines {} presets; the maximum is {MAX_PRESETS}",
+            presets.len()
+        )));
+    }
     let mut resolved = BTreeMap::new();
     let mut visiting = BTreeSet::new();
 
@@ -564,6 +605,12 @@ fn resolve_preset(
         return Err(anyhow!("Preset '{name}' not found"));
     };
 
+    if visiting.len() > MAX_PRESET_INCLUDE_DEPTH && !visiting.contains(name) {
+        return Err(config_bound_error(format!(
+            "Preset includes nest deeper than {MAX_PRESET_INCLUDE_DEPTH} levels at '{name}'"
+        )));
+    }
+
     if !visiting.insert(name.to_string()) {
         let cycle = visiting.iter().cloned().collect::<Vec<_>>().join(" -> ");
         return Err(anyhow!(
@@ -580,11 +627,13 @@ fn resolve_preset(
 
     let mut clauses = Vec::new();
     let mut contributions = Vec::new();
+    let mut expansion = ExpansionBudget::default();
 
     for include in &spec.includes {
         let child = resolve_preset(include, presets, visiting, resolved).with_context(|| {
             format!("Preset '{name}' references unknown or invalid preset '{include}'")
         })?;
+        expansion.add_to_preset(name, &child.query, child.contributions.len())?;
         clauses.push(format!("({})", child.query));
         contributions.extend(child.contributions.clone());
     }
@@ -594,8 +643,12 @@ fn resolve_preset(
         .as_deref()
         .filter(|query| !query.trim().is_empty())
     {
-        let _validated = crate::parser::parse_query(query)
-            .with_context(|| format!("Preset '{name}' has an invalid query"))?;
+        // A preset's invalid query is a configuration error, not an invalid request, so
+        // replace the parser's `QueryValidation` class rather than inherit it.
+        let _validated = crate::parser::parse_query(query).map_err(|err| {
+            classify_config_error(anyhow!("Preset '{name}' has an invalid query: {err:#}"))
+        })?;
+        expansion.add_to_preset(name, query, 1)?;
         clauses.push(format!("({query})"));
         contributions.push(PresetContribution {
             preset: name.to_string(),
@@ -621,6 +674,66 @@ fn resolve_preset(
     let _was_visiting = visiting.remove(name);
     let _previous = resolved.insert(name.to_string(), resolved_preset.clone());
     Ok(resolved_preset)
+}
+
+/// A configuration error explicitly classified as [`ErrorCode::Config`](rdump_contracts::ErrorCode::Config).
+fn config_bound_error(message: String) -> anyhow::Error {
+    crate::request::classify_as(rdump_contracts::ErrorCode::Config, anyhow!(message))
+}
+
+/// Running size of one preset's expanded query, checked before each clause is built so
+/// expansion fails before materializing more than the query bounds allow.
+#[derive(Default)]
+struct ExpansionBudget {
+    bytes: usize,
+    contributions: usize,
+}
+
+/// Which expansion bound a preset query would exceed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExpansionLimit {
+    Bytes,
+    Clauses,
+}
+
+impl ExpansionLimit {
+    fn describe(self) -> String {
+        match self {
+            Self::Bytes => format!("{} bytes", crate::parser::MAX_QUERY_BYTES),
+            Self::Clauses => format!("{} clauses", crate::parser::MAX_QUERY_PREDICATES),
+        }
+    }
+}
+
+impl ExpansionBudget {
+    /// Account for a clause rendered as `(clause)` joined with ` & `.
+    fn add(&mut self, clause: &str, contributions: usize) -> Result<(), ExpansionLimit> {
+        let separator = if self.bytes == 0 { 0 } else { " & ".len() };
+        let bytes = clause
+            .len()
+            .checked_add(2 + separator)
+            .and_then(|clause_bytes| self.bytes.checked_add(clause_bytes))
+            .filter(|&total| total <= crate::parser::MAX_QUERY_BYTES)
+            .ok_or(ExpansionLimit::Bytes)?;
+        let total_contributions = self
+            .contributions
+            .checked_add(contributions)
+            .filter(|&total| total <= crate::parser::MAX_QUERY_PREDICATES)
+            .ok_or(ExpansionLimit::Clauses)?;
+        self.bytes = bytes;
+        self.contributions = total_contributions;
+        Ok(())
+    }
+
+    /// [`Self::add`] for a clause of preset `preset`, as a classified config error.
+    fn add_to_preset(&mut self, preset: &str, clause: &str, contributions: usize) -> Result<()> {
+        self.add(clause, contributions).map_err(|limit| {
+            config_bound_error(format!(
+                "Preset '{preset}' expands to more than {}",
+                limit.describe()
+            ))
+        })
+    }
 }
 
 #[cfg(test)]
@@ -866,5 +979,146 @@ rust = "ext:rs"
             .map(|diag| diag.code.as_str())
             .collect();
         assert_eq!(codes, ["schema_version_mismatch"], "one drift diagnostic");
+    }
+
+    /// Run `f` on a thread with a production-sized (2 MiB) worker stack.
+    fn on_worker_stack<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+        std::thread::Builder::new()
+            .stack_size(2 << 20)
+            .spawn(f)
+            .expect("spawn worker")
+            .join()
+            .expect("worker must not panic or overflow")
+    }
+
+    fn write_config(dir: &Path, body: &str) {
+        fs::write(
+            dir.join(".rdump.toml"),
+            format!("schema_version = 1\n{body}"),
+        )
+        .unwrap();
+    }
+
+    fn assert_config_bound_error(err: &anyhow::Error) {
+        assert_eq!(
+            crate::request::classify_error(err).code,
+            rdump_contracts::ErrorCode::Config,
+            "bound violations are classified as config errors: {err:#}"
+        );
+    }
+
+    /// Audit finding: a 2 KB config whose presets include each other twice per level
+    /// expanded to gigabytes before any bound applied.
+    #[test]
+    fn exponential_preset_expansion_is_rejected_by_the_byte_bound() {
+        let temp = tempdir().unwrap();
+        let mut body: String = (0..30)
+            .map(|k| {
+                format!(
+                    "[presets.p{k}]\nincludes = [\"p{n}\", \"r{n}\"]\nquery = \"ext:rs\"\n[presets.r{k}]\nincludes = [\"p{n}\"]\nquery = \"ext:rs\"\n",
+                    n = k + 1
+                )
+            })
+            .collect();
+        body.push_str("[presets.p30]\nquery = \"ext:rs\"\n[presets.r30]\nquery = \"ext:rs\"\n");
+        write_config(temp.path(), &body);
+        let root = temp.path().to_path_buf();
+        let started = std::time::Instant::now();
+        let err = on_worker_stack(move || load_config_report_with_global(&root, None))
+            .expect_err("exponential expansion must be rejected");
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+        assert!(
+            format!("{err:#}").contains("expands to more than"),
+            "unexpected error: {err:#}"
+        );
+        assert_config_bound_error(&err);
+    }
+
+    /// Audit finding: a 20,000-preset include chain (under the 1 MiB file bound)
+    /// overflowed the stack.
+    #[test]
+    fn long_preset_include_chain_is_rejected_without_stack_overflow() {
+        let temp = tempdir().unwrap();
+        let mut body: String = (0..20_000)
+            .map(|k| format!("[presets.c{k}]\nincludes = [\"c{}\"]\n", k + 1))
+            .collect();
+        body.push_str("[presets.c20000]\nquery = \"ext:rs\"\n");
+        write_config(temp.path(), &body);
+        let root = temp.path().to_path_buf();
+        let err = on_worker_stack(move || load_config_report_with_global(&root, None))
+            .expect_err("a 20,000-preset chain must be rejected");
+        assert_config_bound_error(&err);
+    }
+
+    #[test]
+    fn include_depth_bound_accepts_limit_and_rejects_next() {
+        let chain = |depth: usize| {
+            (0..depth)
+                .map(|k| format!("[presets.c{k}]\nincludes = [\"c{}\"]\n", k + 1))
+                .chain(std::iter::once(format!(
+                    "[presets.c{depth}]\nquery = \"ext:rs\"\n"
+                )))
+                .collect::<String>()
+        };
+        let temp = tempdir().unwrap();
+        write_config(temp.path(), &chain(MAX_PRESET_INCLUDE_DEPTH));
+        let report = load_config_report_with_global(temp.path(), None)
+            .expect("include depth at the limit is accepted");
+        assert_eq!(
+            report
+                .resolved_presets
+                .get("c0")
+                .map(|preset| preset.contributions.len()),
+            Some(1)
+        );
+
+        write_config(temp.path(), &chain(MAX_PRESET_INCLUDE_DEPTH + 1));
+        let err = load_config_report_with_global(temp.path(), None)
+            .expect_err("include depth beyond the limit is rejected");
+        assert!(
+            format!("{err:#}").contains("deeper"),
+            "unexpected error: {err:#}"
+        );
+        assert_config_bound_error(&err);
+    }
+
+    #[test]
+    fn preset_count_bound_accepts_limit_and_rejects_next() {
+        let presets = |count: usize| {
+            (0..count)
+                .map(|k| format!("[presets.p{k}]\nquery = \"ext:rs\"\n"))
+                .collect::<String>()
+        };
+        let temp = tempdir().unwrap();
+        write_config(temp.path(), &presets(MAX_PRESETS));
+        assert!(load_config_report_with_global(temp.path(), None).is_ok());
+        write_config(temp.path(), &presets(MAX_PRESETS + 1));
+        let err = load_config_report_with_global(temp.path(), None)
+            .expect_err("more presets than the limit are rejected");
+        assert_config_bound_error(&err);
+    }
+
+    /// Audit finding: repeating one large preset name multiplied it in memory before any
+    /// query bound applied (reachable from MCP `explain_query.presets`).
+    #[test]
+    fn repeated_preset_names_are_bounded_while_joining() {
+        let temp = tempdir().unwrap();
+        let big = format!("contains:\"{}\"", "a".repeat(4096));
+        write_config(temp.path(), &format!("[presets.big]\nquery = '{big}'\n"));
+        let report = load_config_report_with_global(temp.path(), None).unwrap();
+
+        let few = vec!["big".to_string(); 4];
+        let (query, contributions) = join_named_presets(&few, &report.resolved_presets).unwrap();
+        assert_eq!(contributions.len(), 4);
+        assert!(query.len() < crate::parser::MAX_QUERY_BYTES);
+
+        let many = vec!["big".to_string(); 100_000];
+        let err = join_named_presets(&many, &report.resolved_presets)
+            .expect_err("joining past the query bound is rejected");
+        assert_eq!(
+            crate::request::classify_error(&err).code,
+            rdump_contracts::ErrorCode::QueryValidation,
+            "{err:#}"
+        );
     }
 }

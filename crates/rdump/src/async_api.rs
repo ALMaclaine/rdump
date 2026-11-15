@@ -14,6 +14,14 @@
 //!   blocking task observes it before the next candidate file (or on its next failed
 //!   send) and stops; a started blocking task cannot be aborted mid-file, and it keeps
 //!   its concurrency permit until it returns.
+//! - **Stalled consumers:** the permit is process-wide and is held while the producer
+//!   waits on a full channel. A stream that is kept alive but never polled therefore
+//!   holds a permit indefinitely, and enough of them block every other search in the
+//!   process. Poll streams to completion or drop them; wrap consumption in a timeout if
+//!   the consumer can stall.
+//! - **Progress:** `discover` is reported once discovery finishes; `prefilter` and
+//!   `evaluate` are reported with their final counts when the search ends, because
+//!   evaluation is lazy and has not run when the stream is returned.
 //!
 //! [`SearchExecutionPolicy::max_concurrent_searches`]: crate::SearchExecutionPolicy::max_concurrent_searches
 //! [`SearchExecutionPolicy::async_channel_capacity`]: crate::SearchExecutionPolicy::async_channel_capacity
@@ -76,10 +84,9 @@ impl Stream for SearchAsyncStream {
 /// A stream of `Result<SearchResult>` items.
 ///
 /// # Errors
-/// - Invalid query syntax
-/// - Unknown preset name
-/// - Root directory missing or inaccessible
-/// - Failure to spawn the blocking task
+/// Returns `Err` only if the process-wide search limiter has been closed. Invalid
+/// query syntax, an unknown preset, or a missing or inaccessible root are delivered
+/// as the stream's first (and only) item, as are per-file errors in later items.
 ///
 /// # Examples
 /// ```rust
@@ -92,7 +99,7 @@ impl Stream for SearchAsyncStream {
 /// #   let dir = tempdir()?;
 /// #   std::fs::write(dir.path().join("main.rs"), "fn main() {}")?;
 /// #   let options = SearchOptions { root: dir.path().to_path_buf(), ..Default::default() };
-/// let mut stream = search_async("func:main", SearchOptions::default()).await?;
+/// let mut stream = search_async("func:main", options).await?;
 /// while let Some(result) = stream.next().await {
 ///     let result = result?;
 ///     println!("{}", result.path.display());
@@ -136,7 +143,7 @@ where
 /// [`search_async`] with both a caller-supplied runtime and a progress callback.
 ///
 /// Query/preset/root errors are delivered as the first stream item rather than as the
-/// returned `Err`.
+/// returned `Err`; see the module docs for progress-event timing.
 ///
 /// # Errors
 /// Returns an error only if the process-wide search limiter has been closed.
@@ -187,24 +194,12 @@ where
                     return;
                 },
             };
-        let stats = iter.stats().clone();
+        let candidate_files = iter.stats().candidate_files;
         progress(rdump_contracts::ProgressEvent::Phase {
             session_id: session_id.clone(),
             name: "discover".to_string(),
-            completed_items: stats.candidate_files,
-            total_items: Some(stats.candidate_files),
-        });
-        progress(rdump_contracts::ProgressEvent::Phase {
-            session_id: session_id.clone(),
-            name: "prefilter".to_string(),
-            completed_items: stats.prefiltered_files,
-            total_items: Some(stats.candidate_files),
-        });
-        progress(rdump_contracts::ProgressEvent::Phase {
-            session_id: session_id.clone(),
-            name: "evaluate".to_string(),
-            completed_items: stats.evaluated_files,
-            total_items: Some(stats.prefiltered_files.max(stats.evaluated_files)),
+            completed_items: candidate_files,
+            total_items: Some(candidate_files),
         });
         progress(rdump_contracts::ProgressEvent::Phase {
             session_id: session_id.clone(),
@@ -231,6 +226,20 @@ where
                 total_items: None,
             });
         }
+        // Evaluation is lazy, so its counts are only meaningful once iteration ends.
+        let stats = iter.stats().clone();
+        progress(rdump_contracts::ProgressEvent::Phase {
+            session_id: session_id.clone(),
+            name: "prefilter".to_string(),
+            completed_items: stats.prefiltered_files,
+            total_items: Some(stats.candidate_files),
+        });
+        progress(rdump_contracts::ProgressEvent::Phase {
+            session_id: session_id.clone(),
+            name: "evaluate".to_string(),
+            completed_items: stats.evaluated_files,
+            total_items: Some(stats.prefiltered_files.max(stats.evaluated_files)),
+        });
         progress(rdump_contracts::ProgressEvent::Finished {
             session_id,
             returned_files,

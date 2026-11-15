@@ -42,4 +42,5 @@
 
 - The server is stdio-based and stateless across requests.
 - Search concurrency is bounded; tune with `RDUMP_MCP_MAX_CONCURRENT_SEARCHES`.
+- Searches without a budget get a 60 s default (`RDUMP_MCP_DEFAULT_EXECUTION_BUDGET_MS`); `notifications/cancelled` stops a search. See `docs/mcp-stdio-guide.md`.
 - Hosts should respect typed diagnostics, truncation flags, and typed errors instead of scraping plain text.
