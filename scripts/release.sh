@@ -4,8 +4,14 @@
 #
 #   scripts/release.sh prepare X.Y.Z
 #     From an up-to-date clean `main`: bump every publishable crate (and the exact internal
-#     requirements) to X.Y.Z in lockstep, run `cargo xtask ci`, commit on branch
-#     `release/vX.Y.Z`, and push that branch. Open a pull request and merge it.
+#     requirements) to X.Y.Z in lockstep, update Cargo.lock and fuzz/Cargo.lock offline, check
+#     the result with `cargo metadata` and check-release-tag.sh, commit on branch
+#     `release/vX.Y.Z`, and push that branch. Open a pull request and merge it: the pull
+#     request's CI (`cargo xtask ci` and the other required lanes) is the release gate.
+#
+#     `prepare` deliberately runs no build, test, build script, or proc macro: those would
+#     execute the whole dependency graph on the maintainer's machine next to cargo registry
+#     credentials and git push access (Rust-OE DEPS / standards section 8).
 #
 #   scripts/release.sh tag X.Y.Z
 #     After the pull request is merged: check that `origin/main` carries version X.Y.Z, then
@@ -54,8 +60,11 @@ bump_manifests() {
     manifest="crates/$crate/Cargo.toml"
     # Package version: the first `version =` line (in [package]).
     VERSION="$VERSION" perl -0pi -e 's/^version = "[^"]+"/version = "$ENV{VERSION}"/m' "$manifest"
-    # Exact internal requirements, e.g. rdump = { version = "=X.Y.Z", path = "../rdump" }.
-    VERSION="$VERSION" perl -pi -e 's/^((?:rdump|rdump-contracts|rdump-mcp) = \{ version = ")=?[^"]+(", path = )/$1=$ENV{VERSION}$2/' "$manifest"
+    # Exact internal requirements in inline tables, in any key order, e.g.
+    # rdump = { path = "../rdump", version = "=X.Y.Z" }. Another spelling (a dotted
+    # [dependencies.rdump] table, a missing `version`) is not rewritten; check-release-tag.sh
+    # below reads `cargo metadata` and fails the release on it.
+    VERSION="$VERSION" perl -pi -e 's/^((?:rdump|rdump-contracts|rdump-mcp) = \{[^}]*?\bversion = ")[^"]*(")/$1=$ENV{VERSION}$2/' "$manifest"
   done
 }
 
@@ -70,16 +79,21 @@ case "$STEP" in
 
     echo "Prepare $TAG will:"
     echo "  - set ${CRATES[*]} (and their exact internal requirements) to $VERSION"
-    echo "  - run cargo xtask ci, commit 'chore(release): $TAG' on $BRANCH, and push $BRANCH"
+    echo "  - update Cargo.lock and fuzz/Cargo.lock offline and check them (no build runs)"
+    echo "  - commit 'chore(release): $TAG' on $BRANCH and push $BRANCH (its PR CI is the gate)"
     confirm
 
     git switch -c "$BRANCH"
     bump_manifests
     cargo update --workspace --offline
+    # The fuzz harness depends on rdump by path; its lock records the version too, and the
+    # weekly fuzz-smoke lane rejects a stale one.
+    cargo update --manifest-path fuzz/Cargo.toml -p rdump -p rdump-contracts --offline
+    cargo metadata --locked --offline --format-version 1 >/dev/null
+    cargo metadata --manifest-path fuzz/Cargo.toml --locked --offline --format-version 1 >/dev/null
     ./scripts/check-release-tag.sh "$TAG"
-    cargo xtask ci
 
-    git add Cargo.lock crates/*/Cargo.toml
+    git add Cargo.lock fuzz/Cargo.lock crates/*/Cargo.toml
     git commit -m "chore(release): $TAG"
     git push origin "$BRANCH"
     echo "Pushed $BRANCH. Open a pull request into main; after it merges run:"

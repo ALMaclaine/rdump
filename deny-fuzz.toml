@@ -1,0 +1,143 @@
+# Fuzz-graph policy (`cargo xtask deny` runs it on fuzz/Cargo.toml, for bans/sources/advisories).
+# The fuzz harness is not a workspace member, so deny.toml and deny-dev.toml never see its lock
+# file, yet `cargo fuzz build` runs every build script and proc macro in it (Rust-OE DEPS).
+# fuzz/Cargo.lock is kept on the root lock's versions, so this differs from deny-dev.toml only
+# by the fuzz-only entries marked below. Keep the two in sync.
+
+# cargo-deny configuration, adapted from Rust-OE rust-template.
+# https://embarkstudios.github.io/cargo-deny/
+#
+# Run with: cargo xtask deny
+# Owner: rdump maintainer. Revalidate on every dependency or cargo-deny update
+# (see docs/rust-oe-decisions.md, DEPS/CI rows).
+
+[graph]
+# Targets rdump publishes release binaries for (.github/workflows/rdump-mcp.yml).
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+]
+
+# Dev-dependencies do not ship with published crates or release binaries.
+exclude-dev = false
+
+[advisories]
+version = 2
+db-path = "~/.cargo/advisory-db"
+db-urls = ["https://github.com/rustsec/advisory-db"]
+yanked = "deny"
+ignore = [
+    # bincode 1.x is unmaintained with no successor release usable by syntect 5.3.
+    # rdump only decodes syntect's compile-time embedded syntax/theme dumps (trusted,
+    # crate-provided bytes); no external bincode input is accepted.
+    # Revalidate when syntect publishes a release without bincode 1.x.
+    { id = "RUSTSEC-2025-0141", reason = "syntect embedded dumps only; no untrusted bincode input" },
+]
+
+[licenses]
+version = 2
+confidence-threshold = 0.93
+# Licenses present in the resolved shipped graph; anything else is denied.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+    "MPL-2.0",
+]
+exceptions = []
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# The harness depends on rdump by path only (unpublished package).
+allow-wildcard-paths = true
+highlight = "all"
+deny = []
+skip = []
+skip-tree = []
+
+[bans.build]
+# Build-script execution permissions for the locked graph. Proc macros also run at build time
+# but are not covered here: `cargo xtask proc-macros` gates them (supply-chain/proc-macros.toml).
+# Exact versions: this is permission to build, not a completed source audit.
+# Re-review this list on every Cargo.lock change (cargo xtask deny fails otherwise).
+allow-build-scripts = [
+    # Fuzz-only (cargo-fuzz runtime; compiles libFuzzer's C++ sources with cc).
+    { name = "libfuzzer-sys", version = "=0.4.13" },
+    # Dev-only (turbomcp-client stdio test client -> reqwest -> rustls; assert_cmd; tempfile).
+    { name = "assert_cmd", version = "=2.2.0" },
+    { name = "aws-lc-rs", version = "=1.19.0" },
+    { name = "aws-lc-sys", version = "=0.47.0" },
+    { name = "httparse", version = "=1.10.1" },
+    { name = "rustix", version = "=1.1.4" },
+    { name = "rustls", version = "=0.23.46" },
+    { name = "ahash", version = "=0.8.12" },
+    { name = "anyhow", version = "=1.0.104" },
+    { name = "crc32fast", version = "=1.5.0" },
+    { name = "crossbeam-epoch", version = "=0.9.21" },
+    { name = "crossbeam-utils", version = "=0.8.21" },
+    { name = "generic-array", version = "=0.14.7" },
+    { name = "getrandom", version = "=0.3.4" },
+    { name = "getrandom", version = "=0.4.2" },
+    { name = "icu_normalizer_data", version = "=2.1.1" },
+    { name = "icu_properties_data", version = "=2.1.2" },
+    { name = "libc", version = "=0.2.183" },
+    { name = "num-traits", version = "=0.2.19" },
+    { name = "onig_sys", version = "=69.9.1" },
+    { name = "parking_lot_core", version = "=0.9.12" },
+    { name = "proc-macro2", version = "=1.0.106" },
+    { name = "quote", version = "=1.0.45" },
+    { name = "rayon-core", version = "=1.13.0" },
+    { name = "ref-cast", version = "=1.0.25" },
+    { name = "rustversion", version = "=1.0.22" },
+    { name = "serde_core", version = "=1.0.228" },
+    { name = "serde_json", version = "=1.0.149" },
+    { name = "serde", version = "=1.0.228" },
+    { name = "thiserror", version = "=2.0.18" },
+    { name = "tree-sitter-bash", version = "=0.25.1" },
+    { name = "tree-sitter-c-sharp", version = "=0.23.1" },
+    { name = "tree-sitter-c", version = "=0.24.1" },
+    { name = "tree-sitter-cpp", version = "=0.23.4" },
+    { name = "tree-sitter-css", version = "=0.25.0" },
+    { name = "tree-sitter-elixir", version = "=0.3.5" },
+    { name = "tree-sitter-go", version = "=0.25.0" },
+    { name = "tree-sitter-haskell", version = "=0.23.1" },
+    { name = "tree-sitter-html", version = "=0.23.2" },
+    { name = "tree-sitter-java", version = "=0.23.5" },
+    { name = "tree-sitter-javascript", version = "=0.25.0" },
+    { name = "tree-sitter-language", version = "=0.1.7" },
+    { name = "tree-sitter-lua", version = "=0.5.0" },
+    { name = "tree-sitter-ocaml", version = "=0.24.2" },
+    { name = "tree-sitter-php", version = "=0.24.2" },
+    { name = "tree-sitter-python", version = "=0.25.0" },
+    { name = "tree-sitter-ruby", version = "=0.23.1" },
+    { name = "tree-sitter-rust", version = "=0.24.0" },
+    { name = "tree-sitter-scala", version = "=0.24.1" },
+    { name = "tree-sitter-sequel", version = "=0.3.11" },
+    { name = "tree-sitter-swift", version = "=0.7.1" },
+    { name = "tree-sitter-typescript", version = "=0.23.2" },
+    { name = "tree-sitter-zig", version = "=1.1.2" },
+    { name = "tree-sitter", version = "=0.26.6" },
+    { name = "typenum", version = "=1.19.0" },
+    { name = "windows_x86_64_gnu", version = "=0.52.6" },
+    { name = "windows_x86_64_gnu", version = "=0.53.1" },
+    { name = "windows_x86_64_msvc", version = "=0.52.6" },
+    { name = "windows_x86_64_msvc", version = "=0.53.1" },
+    { name = "zerocopy", version = "=0.8.42" },
+    { name = "zmij", version = "=1.0.21" },
+]
+include-workspace = true
+include-dependencies = false
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-git = []
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

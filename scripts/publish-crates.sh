@@ -78,13 +78,20 @@ publish() {
 
 if [[ "${1:-}" == "--check-index" ]]; then
   # Diagnostic: report the index state of each crate's current version without publishing.
+  # Exits 2 if any crate's state could not be determined (an "unpublished" answer is only
+  # trustworthy when the index actually answered).
+  overall=0
   for crate in rdump-contracts rdump rdump-mcp; do
     version=$(crate_version "$crate")
     state=0
     crate_published "$crate" "$version" || state=$?
-    echo "${crate} ${version}: $([[ $state -eq 0 ]] && echo published || { [[ $state -eq 1 ]] && echo unpublished || echo error; })"
+    case "$state" in
+      0) echo "${crate} ${version}: published" ;;
+      1) echo "${crate} ${version}: unpublished" ;;
+      *) echo "${crate} ${version}: error"; overall=2 ;;
+    esac
   done
-  exit 0
+  exit "$overall"
 fi
 
 publish rdump-contracts

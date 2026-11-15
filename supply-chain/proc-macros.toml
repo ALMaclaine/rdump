@@ -1,0 +1,39 @@
+# Registry proc-macro crates allowed to run at compile time (Rust-OE DEPS: build-time execution).
+#
+# cargo-deny's `[bans.build]` allow-list covers build scripts only; a proc macro also runs
+# arbitrary code on every build, so `cargo xtask proc-macros` (part of `cargo xtask ci`) fails
+# unless every registry proc-macro crate in the locked workspace and fuzz graphs appears here at
+# its exact version, and every entry here is still in a graph (no stale permissions).
+#
+# This is permission to build, not a completed source audit. Re-review on every Cargo.lock
+# change that adds a proc macro or changes one's version; give each entry a reason.
+# Format: one `"name@version" = "reason"` line per crate (a TOML table, read line by line).
+
+[allow]
+"async-trait@0.1.89" = "turbomcp async handler traits (rdump-mcp)"
+"bytecheck_derive@0.8.2" = "rkyv validation derives, via turbomcp"
+"clap_derive@4.5.55" = "rdump CLI argument definitions"
+"displaydoc@0.2.5" = "ICU/url error Display derives, via idna"
+"futures-macro@0.3.32" = "futures select!/join! macros (rdump async API, tests)"
+"munge_macro@0.4.7" = "rkyv field destructuring, via turbomcp"
+"pest_derive@2.8.6" = "RQL grammar parser generation (rdump parser.rs)"
+"ptr_meta_derive@0.3.1" = "rkyv pointer metadata derives, via turbomcp"
+"ref-cast-impl@1.0.25" = "schemars reference casting"
+"rkyv_derive@0.8.15" = "zero-copy serialization derives, via turbomcp"
+"rustversion@1.0.22" = "compiler-version cfg attributes, via several dependencies"
+"schemars_derive@1.2.1" = "JSON Schema derives for rdump-contracts"
+"serde_derive@1.0.228" = "serde derives for every contract and config type"
+"thiserror-impl@1.0.69" = "error derives, older major via a dependency"
+"thiserror-impl@2.0.18" = "error derives (turbomcp and other dependencies)"
+"tokio-macros@2.7.2" = "#[tokio::main]/#[tokio::test] (rdump-mcp, tests)"
+"tracing-attributes@0.1.31" = "#[instrument] in turbomcp/tracing users"
+"turbomcp-macros@3.0.1" = "MCP server/tool declarations (rdump-mcp)"
+"wasm-bindgen-macro@0.2.114" = "wasm32-only dependency of js-sys/chrono; not built for release targets"
+"windows-implement@0.60.2" = "Windows COM interface implementations, via windows-core (Windows builds)"
+"windows-interface@0.59.3" = "Windows COM interface declarations, via windows-core (Windows builds)"
+"wit-bindgen-rust-macro@0.51.0" = "WASI bindings for wasip2 getrandom; not built for release targets"
+"xshell-macros@0.2.7" = "cmd! macro in xtask (development automation only)"
+"yoke-derive@0.8.1" = "ICU zero-copy data derives, via idna"
+"zerocopy-derive@0.8.42" = "zerocopy derives, via ahash/ppv-lite86"
+"zerofrom-derive@0.1.6" = "ICU zero-copy data derives, via idna"
+"zerovec-derive@0.11.2" = "ICU zero-copy vector derives, via idna"
