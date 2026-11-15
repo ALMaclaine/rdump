@@ -10,6 +10,23 @@ repository.workspace = true
 readme = "README.md"
 keywords = ["search", "cli", "file", "tool", "code-aware"]
 categories = ["command-line-utilities", "filesystem"]
+# Kept out of the published crate (`cargo xtask package-contents`): local agent settings, and
+# tests that read workspace files the package does not contain (docs/, the root README,
+# docs/generated snapshots, the fuzz corpus, the CI workflow, insane_test_bed). They run in the
+# workspace's CI.
+exclude = [
+    ".claude/",
+    "tests/advanced_logic.rs",
+    "tests/doc_drift.rs",
+    "tests/doc_queries_search.rs",
+    "tests/fuzz_seed_replay.rs",
+    "tests/generated_docs.rs",
+    "tests/help_drift.rs",
+    "tests/perf_budget_wiring.rs",
+    "tests/react_comprehensive_search.rs",
+    "tests/schema_snapshots.rs",
+    "tests/semantic_wildcard.rs",
+]
 
 [features]
 default = ["cli"]

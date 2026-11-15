@@ -7,6 +7,9 @@ rust-version.workspace = true
 description = "MCP server for rdump SDK"
 license.workspace = true
 repository.workspace = true
+# Reads docs/generated outside the package (`cargo xtask package-contents`); runs in the
+# workspace's CI.
+exclude = ["tests/schema_snapshots.rs"]
 
 [dependencies]
 rdump = { version = "=0.1.11", path = "../rdump", default-features = false }
