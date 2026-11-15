@@ -158,7 +158,11 @@ mod tests {
         assert_eq!(parse_positive_value(Some(" 3")), Some(3), "leading space");
         assert_eq!(parse_positive_value(Some("7 ")), Some(7), "trailing space");
         assert_eq!(parse_positive_value(Some("0")), None, "zero means unset");
-        assert_eq!(parse_positive_value(Some("8x")), None, "invalid means unset");
+        assert_eq!(
+            parse_positive_value(Some("8x")),
+            None,
+            "invalid means unset"
+        );
         assert_eq!(
             parse_positive_value(Some("99999999999")),
             Some(MAX_EXECUTION_POLICY_VALUE),
