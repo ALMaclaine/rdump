@@ -44,7 +44,9 @@ pub(crate) fn isolation_env() -> [(&'static str, PathBuf); 4] {
 }
 
 /// `assert_cmd` command for the `rdump` binary with an isolated configuration.
-#[cfg(feature = "cli")]
+///
+/// Not gated on `cli`: like the tests that call it, it must compile under
+/// `--no-default-features` (the binary is then simply not built).
 pub(crate) fn rdump() -> assert_cmd::Command {
     let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
     for (key, value) in isolation_env() {
