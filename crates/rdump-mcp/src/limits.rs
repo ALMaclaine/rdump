@@ -12,8 +12,10 @@ pub const SERVER_MAX_RESULTS: usize = 10_000;
 pub const SERVER_MAX_MATCHES_PER_FILE: usize = 10_000;
 /// Server-side ceiling on content bytes per file (rdump never loads files over 10 MiB).
 pub const SERVER_MAX_BYTES_PER_FILE: usize = 10 * 1024 * 1024;
-/// Server-side ceiling on content bytes per response. Kept below the 10 MiB stdio
-/// message limit so a single response stays deliverable to typical clients.
+/// Server-side ceiling on raw content bytes per response. It counts content before
+/// JSON escaping and the text rendering, so a response can still serialize larger
+/// than the 10 MiB stdio message limit (control characters escape to six bytes);
+/// the stdio transport replaces any such response with an error naming the limit.
 pub const SERVER_MAX_TOTAL_BYTES: usize = 8 * 1024 * 1024;
 /// Server-side ceiling on text bytes per match.
 pub const SERVER_MAX_MATCH_BYTES: usize = 64 * 1024;

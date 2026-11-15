@@ -106,8 +106,13 @@ fn effective_execution_budget_ms(
 
 /// The ceiling on client-requested budgets.
 fn server_max_execution_budget_ms() -> u64 {
-    std::env::var(MAX_EXECUTION_BUDGET_ENV)
-        .ok()
+    max_execution_budget_from(std::env::var(MAX_EXECUTION_BUDGET_ENV).ok().as_deref())
+}
+
+/// The budget ceiling for a [`MAX_EXECUTION_BUDGET_ENV`] value: a positive
+/// integer, or [`SERVER_MAX_EXECUTION_BUDGET_MS`] when unset, zero, or invalid.
+fn max_execution_budget_from(value: Option<&str>) -> u64 {
+    value
         .and_then(|value| value.trim().parse::<u64>().ok())
         .filter(|value| *value > 0)
         .unwrap_or(SERVER_MAX_EXECUTION_BUDGET_MS)
@@ -364,6 +369,21 @@ fn parse_continuation_offset(token: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The `RDUMP_MCP_MAX_EXECUTION_BUDGET_MS` override replaces the ceiling;
+    /// unset, zero, and invalid values keep the built-in ceiling.
+    #[test]
+    fn the_budget_ceiling_override_is_parsed_and_validated() {
+        assert_eq!(max_execution_budget_from(Some("1500")), 1500);
+        assert_eq!(max_execution_budget_from(Some(" 42 ")), 42);
+        for ignored in [None, Some(""), Some("0"), Some("-5"), Some("ten")] {
+            assert_eq!(
+                max_execution_budget_from(ignored),
+                SERVER_MAX_EXECUTION_BUDGET_MS,
+                "{ignored:?} keeps the default ceiling"
+            );
+        }
+    }
 
     #[test]
     fn search_field_bounds_accept_the_limit_and_reject_one_more() {

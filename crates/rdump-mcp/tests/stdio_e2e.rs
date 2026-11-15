@@ -1259,3 +1259,125 @@ async fn e2e_pipelined_requests_beyond_in_flight_limit_are_all_answered() -> any
     drop(returned_stdin);
     shutdown_raw_server(child).await
 }
+
+/// A search request with an explicit (long) execution budget.
+fn long_search_call(id: u64, root: &std::path::Path) -> JsonValue {
+    let mut call = search_call(id, "func:zzz_absent", root);
+    if let Some(arguments) = call.pointer_mut("/params/arguments")
+        && let Some(arguments) = arguments.as_object_mut()
+    {
+        drop(arguments.insert("execution_budget_ms".to_owned(), json!(600_000)));
+    }
+    call
+}
+
+/// Audit (a5) repro: with all 64 in-flight slots held by searches, stdin EOF
+/// was never read, so the server outlived the shutdown drain (it stayed up
+/// until the searches finished: up to 600 s each).
+#[tokio::test]
+async fn e2e_shutdown_is_bounded_with_every_in_flight_slot_busy() -> anyhow::Result<()> {
+    let slow = tempdir()?;
+    write_slow_search_fixture(slow.path(), 1000)?;
+    let two = std::ffi::OsStr::new("2");
+    let drain = std::ffi::OsStr::new("200");
+    let mut child = spawn_raw_server_with_env(&[
+        ("RDUMP_MCP_MAX_CONCURRENT_SEARCHES", two),
+        ("RDUMP_MCP_SHUTDOWN_DRAIN_MS", drain),
+    ])?;
+    let mut stdin = child.stdin.take().context("missing stdin pipe")?;
+    let stdout = child.stdout.take().context("missing stdout pipe")?;
+    let mut reader = BufReader::new(stdout);
+    initialize_raw(&mut stdin, &mut reader).await?;
+
+    for id in 100..170 {
+        write_json_line(&mut stdin, &long_search_call(id, slow.path())).await?;
+    }
+    let closed_at = std::time::Instant::now();
+    drop(stdin);
+    // Keep reading so stdout never blocks the server.
+    let drained = tokio::spawn(async move {
+        let mut line = String::new();
+        while reader.read_line(&mut line).await.unwrap_or(0) > 0 {
+            line.clear();
+        }
+    });
+    let status = timeout(Duration::from_secs(20), child.wait())
+        .await
+        .context("server outlived the shutdown bound with every slot busy")??;
+    ensure!(status.success(), "clean exit expected: {status}");
+    ensure!(
+        closed_at.elapsed() < Duration::from_secs(6),
+        "server took {:?} to exit",
+        closed_at.elapsed()
+    );
+    drop(drained.await);
+    Ok(())
+}
+
+/// Audit (a5) repro: at capacity, cancels and new requests were not read
+/// until a search finished, so a `tools/list` waited ~24 s and cancelled
+/// searches were still answered.
+#[tokio::test]
+async fn e2e_cancellation_and_requests_are_served_at_capacity() -> anyhow::Result<()> {
+    let slow = tempdir()?;
+    write_slow_search_fixture(slow.path(), 300)?;
+    let one = std::ffi::OsStr::new("1");
+    let mut child = spawn_raw_server_with_env(&[("RDUMP_MCP_MAX_CONCURRENT_SEARCHES", one)])?;
+    let mut stdin = child.stdin.take().context("missing stdin pipe")?;
+    let stdout = child.stdout.take().context("missing stdout pipe")?;
+    let mut reader = BufReader::new(stdout);
+    initialize_raw(&mut stdin, &mut reader).await?;
+
+    let ids: Vec<u64> = (100..164).collect();
+    for &id in &ids {
+        write_json_line(&mut stdin, &long_search_call(id, slow.path())).await?;
+    }
+    for &id in &ids {
+        write_json_line(
+            &mut stdin,
+            &json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": id } }),
+        )
+        .await?;
+    }
+    let sent_at = std::time::Instant::now();
+    write_json_line(
+        &mut stdin,
+        &json!({ "jsonrpc": "2.0", "id": 999, "method": "tools/list" }),
+    )
+    .await?;
+    let listed = timeout(
+        Duration::from_secs(10),
+        read_until_id(&mut reader, 999, &ids),
+    )
+    .await
+    .context("tools/list was not answered at capacity")??;
+    ensure!(listed.get("result").is_some(), "{listed}");
+    ensure!(
+        sent_at.elapsed() < Duration::from_secs(5),
+        "tools/list waited {:?}",
+        sent_at.elapsed()
+    );
+
+    drop(stdin);
+    shutdown_raw_server(child).await
+}
+
+/// A numeric setting that does not parse fails startup and names the
+/// variable (it used to fall back silently: `60s` gave 600 s).
+#[tokio::test]
+async fn e2e_invalid_numeric_setting_fails_startup() -> anyhow::Result<()> {
+    let bad = std::ffi::OsStr::new("60s");
+    let mut child = spawn_raw_server_with_env(&[("RDUMP_MCP_MAX_EXECUTION_BUDGET_MS", bad)])?;
+    let mut stderr = BufReader::new(child.stderr.take().context("missing stderr pipe")?);
+    let status = timeout(Duration::from_secs(10), child.wait())
+        .await
+        .context("server did not exit on an invalid setting")??;
+    ensure!(!status.success(), "an invalid setting must fail startup");
+    let mut message = String::new();
+    let _read = stderr.read_line(&mut message).await?;
+    ensure!(
+        message.contains("RDUMP_MCP_MAX_EXECUTION_BUDGET_MS") && message.contains("60s"),
+        "stderr names the variable and value: {message}"
+    );
+    Ok(())
+}

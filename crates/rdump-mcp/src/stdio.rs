@@ -5,20 +5,31 @@
 //!   [`MAX_MESSAGE_SIZE`] bytes (including its newline). Longer lines are
 //!   discarded without being buffered and answered with an `invalid_request`
 //!   error whose `id` is `null`; the connection stays usable. Lines that are
-//!   not UTF-8 or not JSON-RPC get the same treatment.
-//! - **Backpressure:** at most `MAX_IN_FLIGHT_REQUESTS` requests execute
-//!   concurrently. At capacity the transport stops reading stdin until a request
-//!   finishes, so a fast client is slowed by its own pipe instead of growing
-//!   server memory.
+//!   not UTF-8 or not JSON get the same treatment (`parse_error`).
+//! - **JSON-RPC shape:** a message must be one JSON object with `"jsonrpc":
+//!   "2.0"` and a string `method`; batches, a `null` id, and ids that are not a
+//!   string or a 64-bit integer are rejected with `invalid_request` (id `null`);
+//!   non-object `params` get `invalid_params`. Requests other than `initialize`
+//!   and `ping` are rejected until `initialize` has been received.
+//! - **stdin is always read.** Reading never waits for capacity, so stdin EOF
+//!   and `notifications/cancelled` are seen at once even when every request
+//!   slot is busy. At most `MAX_IN_FLIGHT_REQUESTS` requests execute
+//!   concurrently; further requests wait in a bounded queue
+//!   (`MAX_QUEUED_REQUESTS` requests, `MAX_QUEUED_BYTES` bytes) and beyond that
+//!   are answered at once with `server_overloaded`. `ping` is answered by the
+//!   transport itself, without a slot.
 //! - **Request ids** are compared by their JSON value (`1` and `"1"` differ). A
-//!   request whose id is already in flight is rejected with `invalid_request`
-//!   and not executed.
-//! - **Notifications** (messages without an `id`) never get a reply.
-//!   `notifications/cancelled` cancels the named in-flight request, including
-//!   one still waiting for a search slot: its search stops at the next
-//!   cancellation check and, as the MCP specification asks, no response is sent
-//!   for it. Other notifications are dispatched to the handler and their result
-//!   is discarded.
+//!   request whose id is queued or executing is rejected with
+//!   `invalid_request` and not executed. A cancelled id may be reused at once.
+//! - **Notifications** (messages without an `id`) never get a reply and never
+//!   execute work: `notifications/cancelled` cancels the named request (queued
+//!   or executing, including one waiting for a search slot), and, as the MCP
+//!   specification asks, no response is sent for it; other notifications are
+//!   ignored. A request method sent without an id (for example a `tools/call`)
+//!   is not executed.
+//! - **Egress bound:** no line larger than [`MAX_MESSAGE_SIZE`] is written. An
+//!   oversized response is replaced by an error (`isError` tool result for
+//!   `tools/call`) that names the limit.
 //! - **Progress notifications** go through a bounded queue of
 //!   `NOTIFICATION_QUEUE_CAPACITY`; when it is full, new progress updates are
 //!   dropped (progress is advisory) and counted in the session-cache resource.
@@ -27,20 +38,21 @@
 //! - **Output** is written by a separate writer, so a client that stops reading
 //!   stdout does not stop the transport from reading stdin or enforcing the
 //!   shutdown bound. Output waiting for the writer is bounded: responses wait in
-//!   their request tasks (which keep their in-flight slots), and errors for
-//!   malformed input beyond `MAX_UNANSWERED_ERROR_BACKLOG` are dropped. If the
-//!   client keeps `MAX_IN_FLIGHT_REQUESTS` requests waiting on an unread stdout,
-//!   stdin is no longer read (backpressure) until stdout drains or closes.
-//! - **Shutdown:** on stdin EOF the transport stops reading and lets in-flight
-//!   requests finish and write their responses, for at most the drain timeout
-//!   (`RDUMP_MCP_SHUTDOWN_DRAIN_MS`, default 10 s). Then every in-flight search
-//!   is cancelled, and after a further grace period (5 s) the transport returns,
-//!   abandoning output the client has not read, even if a write is blocked.
-//!   A stdout write failure cancels every in-flight search and ends the
-//!   session; a broken pipe (client gone) is a clean shutdown.
-//! - **Panics** in a request handler are answered with an internal error.
+//!   their request tasks (which keep their in-flight slots), and errors
+//!   produced by the transport itself beyond `MAX_UNANSWERED_ERROR_BACKLOG` are
+//!   dropped.
+//! - **Shutdown:** on stdin EOF the transport stops reading and lets queued and
+//!   in-flight requests finish and write their responses, for at most the drain
+//!   timeout (`RDUMP_MCP_SHUTDOWN_DRAIN_MS`, default 10 s). Then every queued
+//!   request is answered with an error, every in-flight search is cancelled, and
+//!   after a further grace period (5 s) the transport returns, abandoning output
+//!   the client has not read, even if a write is blocked. A stdout write
+//!   failure cancels every in-flight search and ends the session; a broken pipe
+//!   (client gone) is a clean shutdown.
+//! - **Panics** in a request handler are answered with a generic internal
+//!   error (the panic payload is not sent to the client).
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -50,7 +62,7 @@ use tokio::time::Instant;
 use turbomcp::JsonRpcNotification;
 use turbomcp::prelude::{McpError, McpHandler, McpResult, RequestContext};
 use turbomcp_server::transport::MAX_MESSAGE_SIZE;
-use turbomcp_server::{JsonRpcIncoming, JsonRpcOutgoing, parse_request, route_request};
+use turbomcp_server::{JsonRpcIncoming, JsonRpcOutgoing, route_request};
 
 use crate::RdumpServer;
 
@@ -62,10 +74,19 @@ use crate::RdumpServer;
 /// input (up to [`MAX_MESSAGE_SIZE`], 10 MiB) and, once finished, a response
 /// whose structured content and text rendering can each approach the 8 MiB
 /// total-bytes ceiling, plus up to `RESPONSE_QUEUE_CAPACITY` finished
-/// responses waiting for stdout. The worst case for one session is therefore
-/// on the order of 1–1.5 GiB; typical clients pipeline a handful of calls.
-/// At capacity, stdin is not read until a request completes.
+/// responses waiting for stdout, plus [`MAX_QUEUED_BYTES`] of queued request
+/// text. The worst case for one session is therefore on the order of
+/// 1–1.5 GiB; typical clients pipeline a handful of calls.
+/// At capacity, further requests wait in a bounded queue (see
+/// [`MAX_QUEUED_REQUESTS`]); stdin is still read.
 pub(crate) const MAX_IN_FLIGHT_REQUESTS: usize = 64;
+
+/// Requests that may wait for an in-flight slot. Beyond this (or
+/// [`MAX_QUEUED_BYTES`]) a request is answered with `server_overloaded`.
+const MAX_QUEUED_REQUESTS: usize = 256;
+
+/// Bound on the summed line size of queued requests.
+const MAX_QUEUED_BYTES: usize = 32 * 1024 * 1024;
 
 /// Capacity of the progress-notification queue between request tasks and the
 /// stdout writer. When full, further progress notifications are dropped.
@@ -318,37 +339,279 @@ where
     Ok(())
 }
 
+/// A request waiting for an in-flight slot.
+struct Queued {
+    request: JsonRpcIncoming,
+    generation: u64,
+    bytes: usize,
+}
+
 /// State of the transport loop.
 struct Transport {
     /// Serialized output lines waiting for room in the writer queue.
     pending: VecDeque<String>,
-    /// Ids of requests currently executing (canonical JSON of the id).
-    running: HashSet<String>,
-    /// Ids cancelled by the client, whose responses are suppressed.
-    suppressed: HashSet<String>,
+    /// Requests that are queued or executing: canonical JSON of the client's
+    /// id → the transport's generation number for that request.
+    running: HashMap<String, u64>,
+    /// Generations cancelled by the client, whose responses are suppressed.
+    suppressed: HashSet<u64>,
+    /// Requests waiting for an in-flight slot, in arrival order.
+    queued: VecDeque<Queued>,
+    queued_bytes: usize,
+    next_generation: u64,
+    /// Whether `initialize` has been received.
+    initialized: bool,
     shutdown: Shutdown,
 }
 
 impl Transport {
-    /// Queues an error that answers no running request (a malformed line or a
-    /// rejected id). These are only produced in response to client input, so a
-    /// client flooding bad lines while not reading stdout could grow the
-    /// queue; past [`MAX_UNANSWERED_ERROR_BACKLOG`] they are dropped.
+    fn new() -> Self {
+        Self {
+            pending: VecDeque::new(),
+            running: HashMap::new(),
+            suppressed: HashSet::new(),
+            queued: VecDeque::new(),
+            queued_bytes: 0,
+            next_generation: 1,
+            initialized: false,
+            shutdown: Shutdown::Running,
+        }
+    }
+
+    /// Queues an error produced by the transport itself (a malformed line, a
+    /// rejected id, an overload) or a `ping` reply. These are only produced in
+    /// response to client input, so a client flooding requests while not
+    /// reading stdout could grow the queue; past
+    /// [`MAX_UNANSWERED_ERROR_BACKLOG`] they are dropped.
     fn push_error(&mut self, line: String) {
         if self.pending.len() < MAX_UNANSWERED_ERROR_BACKLOG {
             self.pending.push_back(line);
         }
     }
 
+    /// Answers request `id` with `error`.
+    fn reject(&mut self, id: serde_json::Value, error: McpError) -> McpResult<()> {
+        let line = encode_line(&JsonRpcOutgoing::error(Some(id), error))?;
+        self.push_error(line);
+        Ok(())
+    }
+
+    /// Answers a message that cannot be tied to a request.
+    fn reject_unidentified(&mut self, error: McpError) -> McpResult<()> {
+        let line = null_id_error_line(error)?;
+        self.push_error(line);
+        Ok(())
+    }
+
     /// The flush deadline once every request has answered.
-    fn flush_deadline(&self, timings: ShutdownTimings) -> Instant {
+    fn flush_deadline(&self, timings: ShutdownTimings, now: Instant) -> Instant {
         match self.shutdown {
-            Shutdown::Running => Instant::now() + timings.grace,
+            Shutdown::Running => now + timings.grace,
             Shutdown::Draining { cancel_at } => cancel_at + timings.grace,
             Shutdown::Cancelled { abandon_at } => abandon_at,
         }
     }
+
+    /// Handles one complete, UTF-8, non-empty input line.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one linear validation of the JSON-RPC message shape"
+    )]
+    fn handle_message(&mut self, handler: &RdumpServer, text: &str) -> McpResult<()> {
+        let value = match serde_json::from_str::<serde_json::Value>(text) {
+            Ok(value) => value,
+            Err(err) => return self.reject_unidentified(McpError::parse_error(err.to_string())),
+        };
+        let mut object = match value {
+            serde_json::Value::Object(object) => object,
+            serde_json::Value::Array(_) => {
+                return self.reject_unidentified(McpError::invalid_request(
+                    "Batch requests are not supported; send one JSON-RPC object per line",
+                ));
+            },
+            serde_json::Value::Null
+            | serde_json::Value::Bool(_)
+            | serde_json::Value::Number(_)
+            | serde_json::Value::String(_) => {
+                return self.reject_unidentified(McpError::invalid_request(
+                    "A JSON-RPC message must be an object",
+                ));
+            },
+        };
+        let id = match object.remove("id") {
+            None => None,
+            Some(id) if is_valid_id(&id) => Some(id),
+            Some(_) => {
+                return self.reject_unidentified(McpError::invalid_request(
+                    "Request id must be a string or an integer that fits in 64 bits (not null)",
+                ));
+            },
+        };
+        if object.get("jsonrpc").and_then(serde_json::Value::as_str) != Some("2.0") {
+            let error = McpError::invalid_request("`jsonrpc` must be \"2.0\"");
+            return match id {
+                Some(id) => self.reject(id, error),
+                None => self.reject_unidentified(error),
+            };
+        }
+        let Some(serde_json::Value::String(method)) = object.remove("method") else {
+            let error = McpError::invalid_request("`method` must be a string");
+            return match id {
+                Some(id) => self.reject(id, error),
+                None => self.reject_unidentified(error),
+            };
+        };
+        let params = object.remove("params");
+        if params.as_ref().is_some_and(|params| !params.is_object()) {
+            return match id {
+                Some(id) => self.reject(id, McpError::invalid_params("`params` must be an object")),
+                // Notifications are never answered.
+                None => Ok(()),
+            };
+        }
+        let request = JsonRpcIncoming {
+            jsonrpc: "2.0".to_owned(),
+            id,
+            method,
+            params,
+        };
+
+        let Some(request_id) = request.id.clone() else {
+            // A notification: never answered and never executed.
+            if request.method == "notifications/cancelled"
+                && let Some(key) = cancelled_request_id(&request)
+            {
+                self.cancel(handler, &key);
+            }
+            return Ok(());
+        };
+
+        if request.method == "ping" {
+            // Answered here, without an in-flight slot, so a client can tell a
+            // busy server from a dead one.
+            let line = encode_line(&JsonRpcOutgoing::success(
+                Some(request_id),
+                serde_json::json!({}),
+            ))?;
+            self.push_error(line);
+            return Ok(());
+        }
+        if request.method == "initialize" {
+            self.initialized = true;
+        } else if !self.initialized {
+            return self.reject(
+                request_id,
+                McpError::invalid_request("Server not initialized: send `initialize` first"),
+            );
+        }
+
+        let key = request_id_key(&request_id);
+        if self.running.contains_key(&key) {
+            // Two live requests with one id could not be told apart by
+            // cancellation or by the client.
+            return self.reject(
+                request_id,
+                McpError::invalid_request(format!("Request id {key} is already in flight")),
+            );
+        }
+        let bytes = text.len();
+        if self.queued.len() >= MAX_QUEUED_REQUESTS
+            || self.queued_bytes.saturating_add(bytes) > MAX_QUEUED_BYTES
+        {
+            return self.reject(request_id, McpError::server_overloaded());
+        }
+        let generation = self.next_generation;
+        self.next_generation = self.next_generation.wrapping_add(1);
+        handler.begin_request(handler_key(generation));
+        let _previous = self.running.insert(key, generation);
+        self.queued_bytes = self.queued_bytes.saturating_add(bytes);
+        self.queued.push_back(Queued {
+            request,
+            generation,
+            bytes,
+        });
+        Ok(())
+    }
+
+    /// Handles `notifications/cancelled` for the request whose id key is `key`.
+    fn cancel(&mut self, handler: &RdumpServer, key: &str) {
+        let Some(&generation) = self.running.get(key) else {
+            return;
+        };
+        if let Some(position) = self
+            .queued
+            .iter()
+            .position(|queued| queued.generation == generation)
+        {
+            // Never started: forget it; it is not answered.
+            if let Some(queued) = self.queued.remove(position) {
+                self.queued_bytes = self.queued_bytes.saturating_sub(queued.bytes);
+            }
+            handler.end_request(&handler_key(generation));
+            let _removed = self.running.remove(key);
+            return;
+        }
+        if handler.cancel_request(&handler_key(generation)) {
+            // Its reply is suppressed by generation, so the client may reuse
+            // the id right away.
+            let _newly_suppressed = self.suppressed.insert(generation);
+            let _removed = self.running.remove(key);
+        }
+        // Otherwise the request already finished and its reply is on the way.
+    }
+
+    /// Records a finished request's reply; returns the line to send, if any.
+    fn finish(&mut self, reply: &Reply) -> McpResult<Option<String>> {
+        if self.running.get(&reply.id_key) == Some(&reply.generation) {
+            let _removed = self.running.remove(&reply.id_key);
+        }
+        if self.suppressed.remove(&reply.generation) {
+            return Ok(None);
+        }
+        if !reply.response.should_send() {
+            return Ok(None);
+        }
+        encode_reply(reply).map(Some)
+    }
+
+    /// Answers every queued request with a shutdown error (drain expired).
+    fn abandon_queued(&mut self, handler: &RdumpServer) -> McpResult<()> {
+        while let Some(queued) = self.queued.pop_front() {
+            handler.end_request(&handler_key(queued.generation));
+            if let Some(id) = queued.request.id {
+                let _removed = self.running.remove(&request_id_key(&id));
+                self.reject(
+                    id,
+                    McpError::cancelled("The server shut down before the request started"),
+                )?;
+            }
+        }
+        self.queued_bytes = 0;
+        Ok(())
+    }
 }
+
+/// JSON-RPC 2.0 ids: a string or a number; MCP excludes `null`. Numbers must
+/// be integers that round-trip exactly (larger values would come back changed).
+fn is_valid_id(id: &serde_json::Value) -> bool {
+    match id {
+        serde_json::Value::String(_) => true,
+        serde_json::Value::Number(number) => number.is_i64() || number.is_u64(),
+        serde_json::Value::Null
+        | serde_json::Value::Bool(_)
+        | serde_json::Value::Array(_)
+        | serde_json::Value::Object(_) => false,
+    }
+}
+
+/// The key the handler tracks a request under. It is unique per request, so a
+/// client reusing an id never touches the earlier request's state.
+fn handler_key(generation: u64) -> String {
+    format!("req-{generation}")
+}
+
+/// The senders a request task needs: replies and progress notifications.
+type Senders = (mpsc::Sender<Reply>, mpsc::Sender<JsonRpcNotification>);
 
 /// Reads requests, dispatches them, and queues their output for the writer.
 ///
@@ -370,30 +633,42 @@ where
     let (response_tx, mut response_rx) = mpsc::channel::<Reply>(RESPONSE_QUEUE_CAPACITY);
     let (notification_tx, mut notification_rx) =
         mpsc::channel::<JsonRpcNotification>(NOTIFICATION_QUEUE_CAPACITY);
-    // The loop's own senders; dropped at EOF so the channels close once every
-    // in-flight request task has finished.
-    let mut senders = Some((response_tx, notification_tx));
+    // The loop's own senders; dropped once stdin is closed and the queue is
+    // empty, so the channels close once every request task has finished.
+    let mut senders: Option<Senders> = Some((response_tx, notification_tx));
     let in_flight = Arc::new(Semaphore::new(MAX_IN_FLIGHT_REQUESTS));
     let mut line_reader = BoundedLineReader::default();
-    let mut state = Transport {
-        pending: VecDeque::new(),
-        running: HashSet::new(),
-        suppressed: HashSet::new(),
-        shutdown: Shutdown::Running,
-    };
+    let mut state = Transport::new();
+    let mut eof = false;
     let mut replies_done = false;
 
     loop {
-        if replies_done && state.pending.is_empty() {
-            return Ok(Some(state.flush_deadline(timings)));
+        // Start queued requests while slots are free.
+        while !state.queued.is_empty() {
+            let Some(current) = senders.as_ref() else {
+                break;
+            };
+            let Ok(permit) = Arc::clone(&in_flight).try_acquire_owned() else {
+                break;
+            };
+            if let Some(queued) = state.queued.pop_front() {
+                state.queued_bytes = state.queued_bytes.saturating_sub(queued.bytes);
+                spawn_request(handler, queued, current, permit);
+            }
         }
-        let reading = senders.is_some();
+        if eof && state.queued.is_empty() {
+            drop(senders.take());
+        }
+        if replies_done && state.pending.is_empty() {
+            return Ok(Some(state.flush_deadline(timings, Instant::now())));
+        }
         let room = state.pending.len() < MAX_PENDING_LINES;
         let deadline = match state.shutdown {
             Shutdown::Running => None,
             Shutdown::Draining { cancel_at } => Some(cancel_at),
             Shutdown::Cancelled { abandon_at } => Some(abandon_at),
         };
+        let waiting = !state.queued.is_empty() && senders.is_some();
         tokio::select! {
             biased;
 
@@ -415,20 +690,15 @@ where
                     replies_done = true;
                     continue;
                 };
-                if let Some(id) = reply.request_id.as_deref() {
-                    let _was_running = state.running.remove(id);
-                    if state.suppressed.remove(id) {
-                        continue;
-                    }
-                }
-                if reply.response.should_send() {
-                    state.pending.push_back(encode_line(&reply.response)?);
+                if let Some(line) = state.finish(&reply)? {
+                    state.pending.push_back(line);
                 }
             }
 
             () = sleep_until_or_forever(deadline), if deadline.is_some() => {
                 match state.shutdown {
                     Shutdown::Draining { .. } => {
+                        state.abandon_queued(handler)?;
                         handler.cancel_all_requests();
                         state.shutdown = Shutdown::Cancelled {
                             abandon_at: Instant::now() + timings.grace,
@@ -438,98 +708,39 @@ where
                 }
             }
 
-            read = async {
-                let permit = Arc::clone(&in_flight)
-                    .acquire_owned()
-                    .await
-                    .map_err(|err| McpError::internal(format!("Request limiter closed: {err}")))?;
-                let read = line_reader
-                    .read(reader)
-                    .await
-                    .map_err(|err| McpError::internal(format!("Failed to read stdio line: {err}")))?;
-                Ok::<_, McpError>((permit, read))
-            }, if reading => {
-                let (permit, read) = read?;
+            // Wakes the loop when a slot frees up for a queued request; the
+            // permit is returned and taken again at the top of the loop.
+            permit = Arc::clone(&in_flight).acquire_owned(), if waiting => {
+                drop(permit.map_err(|err| {
+                    McpError::internal(format!("Request limiter closed: {err}"))
+                })?);
+            }
+
+            read = line_reader.read(reader), if !eof => {
+                let read = read.map_err(|err| {
+                    McpError::internal(format!("Failed to read stdio line: {err}"))
+                })?;
                 match read {
                     LineRead::Eof => {
-                        // Stop reading; keep writing until in-flight requests drain.
-                        drop(senders.take());
+                        // Stop reading; keep writing until requests drain.
+                        eof = true;
                         state.shutdown = Shutdown::Draining {
                             cancel_at: Instant::now() + timings.drain,
                         };
                     },
                     LineRead::Oversized => {
-                        drop(permit);
-                        state.push_error(null_id_error_line(McpError::invalid_request(format!(
+                        state.reject_unidentified(McpError::invalid_request(format!(
                             "Message exceeds maximum size of {MAX_MESSAGE_SIZE} bytes"
-                        )))?);
+                        )))?;
                     },
                     LineRead::Line => {
                         let bytes = line_reader.take_line();
-                        let Ok(text) = std::str::from_utf8(&bytes) else {
-                            drop(permit);
-                            state.push_error(null_id_error_line(McpError::invalid_request(
+                        match std::str::from_utf8(&bytes) {
+                            Ok(text) if text.trim().is_empty() => {},
+                            Ok(text) => state.handle_message(handler, text.trim())?,
+                            Err(_) => state.reject_unidentified(McpError::invalid_request(
                                 "Message is not valid UTF-8",
-                            ))?);
-                            continue;
-                        };
-                        let trimmed = text.trim();
-                        if trimmed.is_empty() {
-                            drop(permit);
-                            continue;
-                        }
-                        match parse_request(trimmed) {
-                            Ok(request) if request.is_notification() => {
-                                if request.method == "notifications/cancelled" {
-                                    drop(permit);
-                                    if let Some(id) = cancelled_request_id(&request)
-                                        && state.running.contains(&id)
-                                        && handler.cancel_request(&id)
-                                    {
-                                        let _newly_suppressed = state.suppressed.insert(id);
-                                    }
-                                } else if let Some((responses, notifications)) = senders.as_ref() {
-                                    spawn_request(
-                                        handler,
-                                        request,
-                                        responses.clone(),
-                                        notifications.clone(),
-                                        permit,
-                                    );
-                                }
-                            },
-                            Ok(request) => {
-                                if let Some((responses, notifications)) = senders.as_ref() {
-                                    if let Some(id_value) = request.id.as_ref() {
-                                        let id = request_id_key(id_value);
-                                        if state.running.contains(&id) {
-                                            // Two live requests with one id could not be
-                                            // told apart by cancellation or by the client.
-                                            drop(permit);
-                                            state.push_error(encode_line(&JsonRpcOutgoing::error(
-                                                Some(id_value.clone()),
-                                                McpError::invalid_request(format!(
-                                                    "Request id {id} is already in flight"
-                                                )),
-                                            ))?);
-                                            continue;
-                                        }
-                                        handler.begin_request(id.clone());
-                                        let _inserted = state.running.insert(id);
-                                    }
-                                    spawn_request(
-                                        handler,
-                                        request,
-                                        responses.clone(),
-                                        notifications.clone(),
-                                        permit,
-                                    );
-                                }
-                            },
-                            Err(err) => {
-                                drop(permit);
-                                state.push_error(null_id_error_line(err)?);
-                            },
+                            ))?,
                         }
                     },
                 }
@@ -547,13 +758,46 @@ async fn sleep_until_or_forever(deadline: Option<Instant>) {
     }
 }
 
-/// A finished request task's output: the response and the request id it answers.
+/// A finished request task's output.
 struct Reply {
-    request_id: Option<String>,
+    /// Canonical JSON of the client's id.
+    id_key: String,
+    /// The transport's number for this request.
+    generation: u64,
+    /// Whether the request was a `tools/call` (an oversized reply becomes a
+    /// tool error).
+    tool_call: bool,
     response: JsonRpcOutgoing,
 }
 
-/// The `requestId` named by a `notifications/cancelled` message.
+/// Serializes a reply, replacing it with an error when the line would exceed
+/// [`MAX_MESSAGE_SIZE`] (clients that enforce the limit would drop it).
+fn encode_reply(reply: &Reply) -> McpResult<String> {
+    let line = encode_line(&reply.response)?;
+    // The newline written after the line counts toward the limit.
+    if line.len() < MAX_MESSAGE_SIZE {
+        return Ok(line);
+    }
+    let message = format!(
+        "The response ({} bytes) exceeds the {MAX_MESSAGE_SIZE}-byte stdio message limit and was not sent. Lower `limits.max_total_bytes` or `limits.max_bytes_per_file`, use `output: \"summary\"` or `\"paths\"`, or page with a smaller `limits.max_results`.",
+        line.len()
+    );
+    let id = reply.response.id.clone();
+    let replacement = if reply.tool_call {
+        JsonRpcOutgoing::success(
+            id,
+            serde_json::json!({
+                "content": [{"type": "text", "text": message}],
+                "isError": true,
+            }),
+        )
+    } else {
+        JsonRpcOutgoing::error(id, McpError::internal(message))
+    };
+    encode_line(&replacement)
+}
+
+/// The id key named by a `notifications/cancelled` message.
 fn cancelled_request_id(request: &JsonRpcIncoming) -> Option<String> {
     request
         .params
@@ -564,54 +808,54 @@ fn cancelled_request_id(request: &JsonRpcIncoming) -> Option<String> {
 
 fn spawn_request(
     handler: &RdumpServer,
-    request: JsonRpcIncoming,
-    response_tx: mpsc::Sender<Reply>,
-    notification_tx: mpsc::Sender<JsonRpcNotification>,
+    queued: Queued,
+    senders: &Senders,
     permit: tokio::sync::OwnedSemaphorePermit,
 ) {
     let handler = handler.clone();
-    let is_notification = request.is_notification();
-    let request_id = request.id.as_ref().map(request_id_key);
+    let (response_tx, notification_tx) = senders.clone();
+    let Queued {
+        request,
+        generation,
+        ..
+    } = queued;
+    let Some(id) = request.id.clone() else {
+        // Only requests with an id are queued.
+        return;
+    };
+    let id_key = request_id_key(&id);
+    let key = handler_key(generation);
+    let tool_call = request.method == "tools/call";
     let progress_token = progress_token(&request);
-    let ctx = request_context(&request);
+    let mut ctx = RequestContext::stdio();
+    ctx.request_id.clone_from(&key);
 
     // Detached on purpose: completion is observed through `response_tx`, whose
     // closure (after EOF) tells the transport that every request has finished.
     drop(tokio::spawn(async move {
         let _permit = permit;
-        if let (Some(request_id), Some(progress_token)) =
-            (request_id.as_ref(), progress_token.as_ref())
-        {
-            handler.register_progress_sink(
-                request_id.clone(),
-                progress_token.clone(),
-                notification_tx,
-            );
+        if let Some(progress_token) = progress_token {
+            handler.register_progress_sink(key.clone(), progress_token, notification_tx);
         }
 
-        let id = request.id.clone();
         let routing_handler = handler.clone();
         let response = route_isolated(
             async move { route_request(&routing_handler, request, &ctx).await },
-            id,
+            Some(id),
         )
         .await;
 
-        if let Some(request_id) = request_id.as_deref() {
-            handler.remove_progress_sink(request_id);
-            handler.end_request(request_id);
-        }
-        if is_notification {
-            // JSON-RPC: a notification is never answered.
-            return;
-        }
+        handler.remove_progress_sink(&key);
+        handler.end_request(&key);
 
         // A send error means the writer stopped after a stdout failure; the
         // session is already ending, so the response has nowhere to go.
         drop(
             response_tx
                 .send(Reply {
-                    request_id,
+                    id_key,
+                    generation,
+                    tool_call,
                     response,
                 })
                 .await,
@@ -621,16 +865,14 @@ fn spawn_request(
 
 /// Runs request routing in its own task so a panic in a handler still yields
 /// an internal-error response (and the caller's cleanup still runs) instead of
-/// leaving the client waiting forever.
+/// leaving the client waiting forever. The panic payload is not sent: it can
+/// carry internal details.
 async fn route_isolated<F>(routing: F, id: Option<serde_json::Value>) -> JsonRpcOutgoing
 where
     F: Future<Output = JsonRpcOutgoing> + Send + 'static,
 {
-    tokio::spawn(routing).await.unwrap_or_else(|err| {
-        JsonRpcOutgoing::error(
-            id,
-            McpError::internal(format!("Request handler failed: {err}")),
-        )
+    tokio::spawn(routing).await.unwrap_or_else(|_join_error| {
+        JsonRpcOutgoing::error(id, McpError::internal("Request handler failed"))
     })
 }
 
@@ -645,23 +887,15 @@ fn null_id_error_line(error: McpError) -> McpResult<String> {
     encode_line(&value)
 }
 
-fn request_context(request: &JsonRpcIncoming) -> RequestContext {
-    let mut ctx = RequestContext::stdio();
-    ctx.request_id = request
-        .id
-        .as_ref()
-        .map_or_else(|| "notification".to_owned(), request_id_key);
-    ctx
-}
-
 /// The key identifying a request id: its canonical JSON text, so the number
 /// `1` and the string `"1"` are different requests.
 fn request_id_key(id: &serde_json::Value) -> String {
     id.to_string()
 }
 
-/// The progress token of a `search` tool call, read without copying the params.
-fn progress_token(request: &JsonRpcIncoming) -> Option<String> {
+/// The progress token of a `search` tool call, as the client sent it (a string
+/// or an integer; MCP requires it to be echoed unchanged).
+fn progress_token(request: &JsonRpcIncoming) -> Option<serde_json::Value> {
     if request.method != "tools/call" {
         return None;
     }
@@ -672,8 +906,9 @@ fn progress_token(request: &JsonRpcIncoming) -> Option<String> {
     }
 
     match params.get("_meta")?.get("progressToken")? {
-        serde_json::Value::String(value) => Some(value.clone()),
-        serde_json::Value::Number(value) => Some(value.to_string()),
+        token @ (serde_json::Value::String(_) | serde_json::Value::Number(_)) => {
+            Some(token.clone())
+        },
         serde_json::Value::Null
         | serde_json::Value::Bool(_)
         | serde_json::Value::Array(_)
@@ -693,17 +928,36 @@ where
 #[cfg(test)]
 mod tests {
     use super::{
-        BoundedLineReader, JsonRpcOutgoing, LineRead, MAX_MESSAGE_SIZE, ShutdownTimings,
-        route_isolated, serve,
+        BoundedLineReader, JsonRpcOutgoing, LineRead, MAX_IN_FLIGHT_REQUESTS, MAX_MESSAGE_SIZE,
+        Reply, Shutdown, ShutdownTimings, Transport, encode_reply, route_isolated, serve,
     };
     use crate::RdumpServer;
     use std::sync::Arc;
     use std::time::Duration;
     use tokio::sync::Semaphore;
 
-    /// Runs `serve` over `input` and returns the parsed output lines, failing if
-    /// the session does not end within `within`.
+    /// The `initialize` request every session starts with (id `"init"`).
+    const INIT: &str = r#"{"jsonrpc":"2.0","id":"init","method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"t","version":"1"},"capabilities":{}}}"#;
+
+    /// Runs `serve` over `initialize` plus `input` and returns the parsed
+    /// output lines (without the `initialize` reply), failing if the session
+    /// does not end within `within`.
     async fn serve_lines(
+        server: &RdumpServer,
+        input: &str,
+        timings: ShutdownTimings,
+        within: Duration,
+    ) -> Vec<serde_json::Value> {
+        let input = format!("{INIT}\n{input}");
+        serve_raw(server, &input, timings, within)
+            .await
+            .into_iter()
+            .filter(|line| line.get("id") != Some(&serde_json::json!("init")))
+            .collect()
+    }
+
+    /// Runs `serve` over exactly `input`.
+    async fn serve_raw(
         server: &RdumpServer,
         input: &str,
         timings: ShutdownTimings,
@@ -730,6 +984,17 @@ mod tests {
             "params": {"name": "search", "arguments": {"query": "ext:rs", "root": root}},
         })
         .to_string()
+    }
+
+    fn cancel_line(id: &str) -> String {
+        format!(
+            r#"{{"jsonrpc":"2.0","method":"notifications/cancelled","params":{{"requestId":{id}}}}}"#
+        )
+    }
+
+    fn error_code(line: &serde_json::Value) -> Option<i64> {
+        line.pointer("/error/code")
+            .and_then(serde_json::Value::as_i64)
     }
 
     /// A server whose searches can never get a search slot.
@@ -807,14 +1072,14 @@ mod tests {
         // One response (every request answered, output left unflushed) and
         // enough responses to fill every output queue (requests still waiting
         // to deliver when the grace period ends).
-        for requests in [1_usize, 48] {
+        for requests in [1_usize, 48, 300] {
             let server = RdumpServer::default();
-            let input = (1..=requests)
-                .map(|id| {
+            let input = std::iter::once(INIT.to_owned())
+                .chain((1..=requests).map(|id| {
                     format!(
                         r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"rql_reference","arguments":{{}}}}}}"#
                     )
-                })
+                }))
                 .collect::<Vec<_>>()
                 .join("\n");
             let mut reader = tokio::io::BufReader::new(input.as_bytes());
@@ -845,9 +1110,293 @@ mod tests {
         let response = route_isolated(async { buggy_handler() }, Some(serde_json::json!(3))).await;
         let value = serde_json::to_value(&response).expect("encode");
         assert_eq!(value.get("id"), Some(&serde_json::json!(3)));
+        let message = value
+            .pointer("/error/message")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        assert_eq!(
+            message, "Request handler failed",
+            "a panic is answered with a generic error, not its payload: {value}"
+        );
+    }
+
+    /// Audit (a5): with every in-flight slot held, stdin EOF was never read,
+    /// so shutdown had no bound.
+    #[tokio::test]
+    async fn shutdown_is_bounded_with_every_slot_busy() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let server = server_without_search_slots();
+        let input = (1..=MAX_IN_FLIGHT_REQUESTS + 6)
+            .map(|id| search_line(&id.to_string(), root.path()))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let timings = ShutdownTimings {
+            drain: Duration::from_millis(100),
+            grace: Duration::from_millis(100),
+        };
+        let lines = serve_lines(&server, &input, timings, Duration::from_secs(10)).await;
+        assert_eq!(
+            lines.len(),
+            MAX_IN_FLIGHT_REQUESTS + 6,
+            "every request is answered (cancelled) once the drain expires: {lines:?}"
+        );
+    }
+
+    /// Audit (a5): at capacity, `notifications/cancelled`, `ping` and new
+    /// requests were not read until a search finished.
+    #[tokio::test]
+    async fn cancellation_ping_and_requests_are_handled_at_capacity() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let server = server_without_search_slots();
+        let searches = MAX_IN_FLIGHT_REQUESTS + 4;
+        let mut input: Vec<String> = (1..=searches)
+            .map(|id| search_line(&id.to_string(), root.path()))
+            .collect();
+        input.push(r#"{"jsonrpc":"2.0","id":"p","method":"ping"}"#.to_owned());
+        input.extend((1..=searches).map(|id| cancel_line(&id.to_string())));
+        input.push(r#"{"jsonrpc":"2.0","id":999,"method":"tools/list"}"#.to_owned());
+        // With 60 s of drain, ending quickly means every search was cancelled.
+        let lines = serve_lines(&server, &input.join("\n"), LONG, Duration::from_secs(20)).await;
+        let ids: Vec<_> = lines.iter().filter_map(|line| line.get("id")).collect();
+        assert_eq!(
+            ids,
+            vec![&serde_json::json!("p"), &serde_json::json!(999)],
+            "cancelled searches are not answered; ping and tools/list are: {lines:?}"
+        );
         assert!(
-            value.pointer("/error/message").is_some(),
-            "a panic is answered with an error: {value}"
+            lines.iter().all(|line| line.get("result").is_some()),
+            "{lines:?}"
+        );
+    }
+
+    /// Audit (a5): a cancelled id was "already in flight" until its suppressed
+    /// reply arrived, so a client could not reuse it.
+    #[tokio::test]
+    async fn a_cancelled_id_can_be_reused_at_once() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let server = server_without_search_slots();
+        let input = [
+            search_line("5", root.path()),
+            cancel_line("5"),
+            r#"{"jsonrpc":"2.0","id":5,"method":"tools/list"}"#.to_owned(),
+        ]
+        .join("\n");
+        let lines = serve_lines(&server, &input, LONG, Duration::from_secs(20)).await;
+        assert_eq!(lines.len(), 1, "only the reused id is answered: {lines:?}");
+        let reply = lines.first().expect("one reply");
+        assert_eq!(reply.get("id"), Some(&serde_json::json!(5)));
+        assert!(
+            reply.pointer("/result/tools").is_some(),
+            "the new request runs and the old reply stays suppressed: {reply}"
+        );
+    }
+
+    /// Audit (a5): request methods sent without an id were executed (creating
+    /// sessions no one could use or cancel).
+    #[tokio::test]
+    async fn request_methods_without_an_id_are_not_executed() {
+        let root = tempfile::tempdir().expect("tempdir");
+        for index in 0..3 {
+            std::fs::write(root.path().join(format!("f{index}.rs")), "fn f() {}\n")
+                .expect("fixture");
+        }
+        let server = RdumpServer::default();
+        let input = serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": "tools/call",
+            "params": {"name": "search", "arguments": {
+                "query": "ext:rs", "root": root.path(), "limits": {"max_results": 1}
+            }},
+        })
+        .to_string();
+        let lines = serve_lines(&server, &input, LONG, Duration::from_secs(20)).await;
+        assert!(
+            lines.is_empty(),
+            "notifications are not answered: {lines:?}"
+        );
+        assert_eq!(
+            server
+                .session_metrics
+                .created
+                .load(std::sync::atomic::Ordering::Relaxed),
+            0,
+            "the search did not run"
+        );
+    }
+
+    /// JSON-RPC 2.0 / MCP message-shape rules (audit a5).
+    #[tokio::test]
+    async fn malformed_json_rpc_messages_get_the_standard_errors() {
+        let server = RdumpServer::default();
+        let cases: [(&str, i64); 10] = [
+            (
+                r#"{"jsonrpc":"2.0","id":null,"method":"tools/list"}"#,
+                -32600,
+            ),
+            (
+                r#"[{"jsonrpc":"2.0","id":1,"method":"tools/list"}]"#,
+                -32600,
+            ),
+            ("[]", -32600),
+            (r#"{"id":2,"method":"tools/list"}"#, -32600),
+            (r#"{"jsonrpc":"1.0","id":3,"method":"tools/list"}"#, -32600),
+            (
+                r#"{"jsonrpc":"2.0","id":1.5,"method":"tools/list"}"#,
+                -32600,
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":18446744073709551616,"method":"tools/list"}"#,
+                -32600,
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":{"a":1},"method":"tools/list"}"#,
+                -32600,
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":true,"method":"tools/list"}"#,
+                -32600,
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":"str"}"#,
+                -32602,
+            ),
+        ];
+        for (line, code) in cases {
+            let lines = serve_lines(&server, line, LONG, Duration::from_secs(20)).await;
+            assert_eq!(lines.len(), 1, "{line}: {lines:?}");
+            let reply = lines.first().expect("one reply");
+            assert_eq!(error_code(reply), Some(code), "{line}: {reply}");
+        }
+        // Ids that cannot be echoed exactly are answered with `"id": null`.
+        let unexact = serve_lines(
+            &server,
+            r#"{"jsonrpc":"2.0","id":18446744073709551616,"method":"tools/list"}"#,
+            LONG,
+            Duration::from_secs(20),
+        )
+        .await;
+        assert_eq!(
+            unexact.first().and_then(|line| line.get("id")),
+            Some(&serde_json::Value::Null)
+        );
+        // The largest u64 is a valid id and comes back unchanged.
+        let largest = serve_lines(
+            &server,
+            r#"{"jsonrpc":"2.0","id":18446744073709551615,"method":"tools/list"}"#,
+            LONG,
+            Duration::from_secs(20),
+        )
+        .await;
+        assert_eq!(
+            largest.first().and_then(|line| line.get("id")),
+            Some(&serde_json::json!(18_446_744_073_709_551_615_u64))
+        );
+    }
+
+    /// MCP lifecycle: only `initialize` and `ping` are served before
+    /// `initialize`.
+    #[tokio::test]
+    async fn requests_before_initialize_are_rejected() {
+        let server = RdumpServer::default();
+        let input = [
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+            r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#,
+            INIT,
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#,
+        ]
+        .join("\n");
+        let lines = serve_raw(&server, &input, LONG, Duration::from_secs(20)).await;
+        let find = |id: serde_json::Value| {
+            lines
+                .iter()
+                .find(|line| line.get("id") == Some(&id))
+                .cloned()
+                .unwrap_or_default()
+        };
+        assert_eq!(
+            error_code(&find(serde_json::json!(1))),
+            Some(-32600),
+            "{lines:?}"
+        );
+        assert!(
+            find(serde_json::json!(2)).get("result").is_some(),
+            "{lines:?}"
+        );
+        assert!(
+            find(serde_json::json!(3)).get("result").is_some(),
+            "{lines:?}"
+        );
+    }
+
+    /// Audit (a5): JSON escaping let one response line reach 2.4x the 10 MiB
+    /// message limit; such replies are replaced by an error naming the limit.
+    #[test]
+    fn oversized_replies_are_replaced_by_an_error() {
+        let big = "x".repeat(MAX_MESSAGE_SIZE);
+        let reply = |tool_call| Reply {
+            id_key: "7".to_owned(),
+            generation: 1,
+            tool_call,
+            response: JsonRpcOutgoing::success(
+                Some(serde_json::json!(7)),
+                serde_json::json!({ "content": [{"type": "text", "text": big}] }),
+            ),
+        };
+        let tool = encode_reply(&reply(true)).expect("encode");
+        assert!(tool.len() < MAX_MESSAGE_SIZE, "replacement fits");
+        let tool: serde_json::Value = serde_json::from_str(&tool).expect("json");
+        assert_eq!(tool.get("id"), Some(&serde_json::json!(7)));
+        assert_eq!(
+            tool.pointer("/result/isError"),
+            Some(&serde_json::json!(true))
+        );
+        let other: serde_json::Value =
+            serde_json::from_str(&encode_reply(&reply(false)).expect("encode")).expect("json");
+        assert!(
+            other.get("error").is_some(),
+            "non-tool replies become errors: {other}"
+        );
+
+        let small = Reply {
+            id_key: "8".to_owned(),
+            generation: 2,
+            tool_call: true,
+            response: JsonRpcOutgoing::success(Some(serde_json::json!(8)), serde_json::json!({})),
+        };
+        let line = encode_reply(&small).expect("encode");
+        assert!(
+            line.contains(r#""result":{}"#),
+            "small replies are unchanged: {line}"
+        );
+    }
+
+    /// The output flush deadline: `grace` after now while running, after the
+    /// cancel deadline while draining, and the abandon deadline once cancelled.
+    #[test]
+    fn flush_deadline_adds_the_grace_period() {
+        let timings = ShutdownTimings {
+            drain: Duration::from_secs(10),
+            grace: Duration::from_secs(3),
+        };
+        let now = tokio::time::Instant::now();
+        let mut transport = Transport::new();
+        assert_eq!(
+            transport.flush_deadline(timings, now),
+            now + Duration::from_secs(3)
+        );
+        transport.shutdown = Shutdown::Draining {
+            cancel_at: now + Duration::from_secs(10),
+        };
+        assert_eq!(
+            transport.flush_deadline(timings, now),
+            now + Duration::from_secs(13)
+        );
+        transport.shutdown = Shutdown::Cancelled {
+            abandon_at: now + Duration::from_secs(1),
+        };
+        assert_eq!(
+            transport.flush_deadline(timings, now),
+            now + Duration::from_secs(1)
         );
     }
 
