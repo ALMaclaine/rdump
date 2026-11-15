@@ -135,10 +135,16 @@ pub(crate) fn open_regular_file(
     }
     let file = open_nonblocking(path)?;
     let opened = file.metadata()?;
-    if !opened.is_file() || !same_file(&checked, &opened) {
+    if !still_the_checked_regular_file(&checked, &opened) {
         return Ok(RegularRead::NotRegular);
     }
     Ok(RegularRead::Regular((file, opened)))
+}
+
+/// Whether the opened file is a regular file and the same file that was checked before the
+/// open (the post-open half of [`open_regular_file`]'s swap protection).
+fn still_the_checked_regular_file(checked: &Metadata, opened: &Metadata) -> bool {
+    opened.is_file() && same_file(checked, opened)
 }
 
 /// Reads at most `limit` bytes of a regular file through [`open_regular_file`].
@@ -500,6 +506,35 @@ mod tests {
             read_regular_bounded(&link, true, 10).expect("read"),
             RegularRead::Regular(_)
         ));
+    }
+
+    /// Sixth-pass audit: the post-open identity check had no test that could fail; making it
+    /// always succeed (or comparing the device or the inode instead of both) kept every test
+    /// green.
+    /// A swap between the check and the open cannot be staged deterministically, so the check
+    /// itself is tested with the metadata such a swap would produce.
+    #[cfg(unix)]
+    #[test]
+    fn the_post_open_check_rejects_a_different_or_non_regular_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let first = dir.path().join("first");
+        let second = dir.path().join("second");
+        fs::write(&first, b"1").expect("write");
+        fs::write(&second, b"2").expect("write");
+        let checked = fs::symlink_metadata(&first).expect("stat");
+        let reopened = File::open(&first)
+            .and_then(|file| file.metadata())
+            .expect("open");
+        let swapped = File::open(&second)
+            .and_then(|file| file.metadata())
+            .expect("open");
+        let directory = fs::metadata(dir.path()).expect("stat dir");
+        assert!(still_the_checked_regular_file(&checked, &reopened));
+        assert!(
+            !still_the_checked_regular_file(&checked, &swapped),
+            "another file on the same device (only the inode differs)"
+        );
+        assert!(!still_the_checked_regular_file(&checked, &directory));
     }
 
     /// A FIFO with no writer is rejected without blocking; the open runs on a helper thread so
