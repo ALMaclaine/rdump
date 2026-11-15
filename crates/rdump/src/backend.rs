@@ -480,6 +480,12 @@ impl SearchBackend for RealFsSearchBackend {
         };
         let _walker_filter = walker_builder.filter_entry(move |entry| filter.keep(entry));
 
+        // The root the boundary checks compare against: `safe_canonicalize` canonicalizes
+        // `request.root` itself, so a root that is not already canonical (a symlinked
+        // directory, macOS `/var` → `/private/var`) still bounds files by their real paths.
+        let boundary_root =
+            dunce::canonicalize(&request.root).unwrap_or_else(|_| request.root.clone());
+
         for result in walker_builder.build() {
             interrupt.check()?;
             let entry = match result {
@@ -520,7 +526,7 @@ impl SearchBackend for RealFsSearchBackend {
             // `normalize_path` resolves the path again: a file swapped for a symlink since the
             // boundary check above resolves outside the root (Rust-OE INPUT-5), so its identity
             // is checked too.
-            if identity.root_relative_path.is_none() {
+            if !identity.resolved_path.starts_with(&boundary_root) {
                 diagnostics.push(SearchDiagnostic::root_boundary(
                     original_path,
                     format!(
@@ -1191,6 +1197,38 @@ mod tests {
             "read through the swapped-in symlink: {:?}",
             swapped.map(String::from_utf8)
         );
+    }
+
+    /// Seventh-pass audit: the sixth-pass re-check after `normalize_path` dropped every file
+    /// when `DiscoveryRequest::root` was not already canonical (a symlinked directory, or a
+    /// macOS temp dir under `/var` → `/private/var`), reporting files inside the root as
+    /// "outside root". The boundary check before it canonicalizes the root, so the re-check
+    /// must compare against the same canonical root.
+    #[cfg(unix)]
+    #[test]
+    fn discovery_through_a_symlinked_root_keeps_files_inside_it() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let real = dir.path().join("real");
+        std::fs::create_dir(&real).expect("mkdir");
+        std::fs::write(real.join("a.txt"), "inside\n").expect("write");
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).expect("symlink");
+        let report = RealFsSearchBackend
+            .discover(&DiscoveryRequest {
+                root: link.clone(),
+                display_root: link,
+                no_ignore: true,
+                hidden: false,
+                max_depth: None,
+                ignore_debug: false,
+            })
+            .expect("discover");
+        let names: Vec<_> = report
+            .candidates
+            .iter()
+            .filter_map(|candidate| candidate.resolved_path.file_name())
+            .collect();
+        assert_eq!(names, ["a.txt"], "diagnostics: {:?}", report.diagnostics);
     }
 
     #[test]
