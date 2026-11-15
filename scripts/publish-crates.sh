@@ -10,14 +10,36 @@ crate_version() {
 }
 
 # Query the sparse index (crates.io rejects API requests without an identifying User-Agent).
+# Returns 0 when VERSION is published, 1 when it is not (including a crate that has never been
+# published: the index answers 404), and 2 when the index cannot be queried.
 crate_published() {
-  local crate="$1" version="$2" index_path body
+  local crate="$1" version="$2" index_path body code
   index_path="${crate:0:2}/${crate:2:2}/${crate}"
-  if ! body=$(curl -fsS -A "$user_agent" "https://index.crates.io/${index_path}"); then
+  body=$(mktemp)
+  if ! code=$(curl -sS -A "$user_agent" -o "$body" -w '%{http_code}' "https://index.crates.io/${index_path}"); then
+    rm -f "$body"
     echo "error: could not query the crates.io index for ${crate}" >&2
     return 2
   fi
-  grep -q "\"vers\":\"${version}\"" <<<"$body"
+  case "$code" in
+    200)
+      if grep -q "\"vers\":\"${version}\"" "$body"; then
+        rm -f "$body"
+        return 0
+      fi
+      rm -f "$body"
+      return 1
+      ;;
+    404)
+      rm -f "$body"
+      return 1
+      ;;
+    *)
+      rm -f "$body"
+      echo "error: crates.io index returned HTTP ${code} for ${crate}" >&2
+      return 2
+      ;;
+  esac
 }
 
 publish() {
@@ -43,7 +65,7 @@ publish() {
       return 0
     fi
     # Retry only failures that look transient (network, rate limit, index propagation).
-    if ! grep -Eqi "timed out|timeout|connection|429|too many requests|5[0-9][0-9]|failed to select a version" <<<"$output"; then
+    if ! grep -Eqi "timed out|timeout|connection (refused|reset|closed)|status 429|too many requests|status 5[0-9]{2}|failed to select a version" <<<"$output"; then
       echo "error: ${crate} publish failed with a non-transient error" >&2
       return 1
     fi
@@ -53,6 +75,17 @@ publish() {
   echo "error: failed to publish ${crate} ${version}" >&2
   return 1
 }
+
+if [[ "${1:-}" == "--check-index" ]]; then
+  # Diagnostic: report the index state of each crate's current version without publishing.
+  for crate in rdump-contracts rdump rdump-mcp; do
+    version=$(crate_version "$crate")
+    state=0
+    crate_published "$crate" "$version" || state=$?
+    echo "${crate} ${version}: $([[ $state -eq 0 ]] && echo published || { [[ $state -eq 1 ]] && echo unpublished || echo error; })"
+  done
+  exit 0
+fi
 
 publish rdump-contracts
 publish rdump

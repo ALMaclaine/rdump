@@ -17,6 +17,7 @@
 //! - `generated-docs` - Regenerate `docs/generated` and reject uncommitted drift
 //! - `guidance` - Verify adopted Rust-OE guidance with `rust-oe check`
 //! - `guidance-lock` - Offline check of managed guidance against `rust-oe.lock.json`
+//! - `toolchain-pins` - Check every Rust version pin agrees with `rust-toolchain.toml`
 //! - `install-tools` - Install required cargo tools
 
 use std::env;
@@ -24,7 +25,11 @@ use std::process::ExitCode;
 use xshell::{Shell, cmd};
 
 mod guidance_lock;
+mod toolchain_pins;
 mod tooling;
+
+/// A shell rooted at the workspace, with that root.
+type WorkspaceShell = (Shell, std::path::PathBuf);
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -35,12 +40,8 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    let sh = match Shell::new() {
-        Ok(sh) => sh,
-        Err(err) => {
-            eprintln!("Failed to create shell: {err}");
-            return ExitCode::FAILURE;
-        },
+    let Ok((sh, root)) = workspace_shell() else {
+        return ExitCode::FAILURE;
     };
 
     let result = match task {
@@ -55,7 +56,8 @@ fn main() -> ExitCode {
         Some("features") => features(&sh),
         Some("generated-docs") => generated_docs(&sh),
         Some("guidance") => guidance(&sh),
-        Some("guidance-lock") => guidance_lock::check(&workspace_root()),
+        Some("guidance-lock") => guidance_lock::check(&root),
+        Some("toolchain-pins") => toolchain_pins::check(&root),
         Some("install-tools") => tooling::install(&sh, extra),
         Some(
             name @ ("tools" | "vet" | "vet-init" | "mutants" | "miri" | "coverage" | "crap"
@@ -78,6 +80,22 @@ fn main() -> ExitCode {
     }
 }
 
+/// A shell (and process working directory) at the workspace root.
+///
+/// Every task uses workspace-relative paths (`scripts/`, `fuzz/`, `supply-chain/`, `docs/`),
+/// so tasks behave the same from any invoking directory.
+///
+/// # Errors
+/// Returns an error if the shell cannot be created or the root cannot be entered.
+fn workspace_shell() -> Result<WorkspaceShell, ()> {
+    let sh = Shell::new().map_err(|err| eprintln!("Failed to create shell: {err}"))?;
+    let root = workspace_root();
+    sh.change_dir(&root);
+    env::set_current_dir(&root)
+        .map_err(|err| eprintln!("Failed to enter workspace root {}: {err}", root.display()))?;
+    Ok((sh, root))
+}
+
 fn baseline_rejects_extra(task: Option<&str>, extra: &[String]) -> bool {
     if !extra.is_empty()
         && matches!(
@@ -89,6 +107,7 @@ fn baseline_rejects_extra(task: Option<&str>, extra: &[String]) -> bool {
                     | "generated-docs"
                     | "guidance"
                     | "guidance-lock"
+                    | "toolchain-pins"
                     | "clippy"
                     | "test"
                     | "doctest"
@@ -117,7 +136,8 @@ USAGE:
     cargo xtask <COMMAND>
 
 COMMANDS:
-    ci             Run fmt, check, features, clippy, test, doctest, deny, doc, generated-docs
+    ci             Run fmt, toolchain-pins, check, features, clippy, test, doctest, deny, doc,
+                   generated-docs, guidance-lock
     fmt            Check formatting in every workspace member
     check          Check workspace members and target kinds (locked)
     clippy         Lint workspace members and target kinds (locked)
@@ -129,6 +149,7 @@ COMMANDS:
     generated-docs Regenerate docs/generated and reject uncommitted drift
     guidance       Verify adopted Rust-OE guidance (requires rust-oe on PATH)
     guidance-lock  Offline check of managed guidance against rust-oe.lock.json
+    toolchain-pins Check every Rust version pin agrees with rust-toolchain.toml
     install-tools [TOOL ...]  Install selected pinned tools (default: deny)
     tools          List pins for optional tools and nightly
     vet/vet-init   Check or explicitly initialize a project audit policy
@@ -155,6 +176,7 @@ fn ci(sh: &Shell) -> Result<(), ()> {
     eprintln!("\n=== Running full CI pipeline ===\n");
 
     fmt(sh)?;
+    toolchain_pins::check(&workspace_root())?;
     check(sh)?;
     features(sh)?;
     clippy(sh)?;
@@ -195,12 +217,15 @@ fn check(sh: &Shell) -> Result<(), ()> {
 
 /// Run clippy on every workspace member and Cargo target kind.
 ///
+/// `-D warnings` makes every rustc and clippy warning fail the lane; plain `cargo build`
+/// and `cargo check` keep warnings non-fatal for local iteration.
+///
 /// # Errors
 /// Returns an error if a required command is unavailable or fails.
 fn clippy(sh: &Shell) -> Result<(), ()> {
     cmd!(
         sh,
-        "cargo clippy --workspace --all-targets --all-features --locked"
+        "cargo clippy --workspace --all-targets --all-features --locked -- -D warnings"
     )
     .run()
     .map_err(|err| eprintln!("clippy failed: {err}"))
@@ -302,6 +327,7 @@ fn doc(sh: &Shell) -> Result<(), ()> {
         sh,
         "cargo doc --workspace --no-deps --all-features --locked"
     )
+    .env("RUSTDOCFLAGS", "-D warnings")
     .run()
     .map_err(|err| eprintln!("doc failed: {err}"))
 }
@@ -345,7 +371,20 @@ fn generated_docs(sh: &Shell) -> Result<(), ()> {
         .map_err(|err| eprintln!("generated docs failed: {err}"))?;
     cmd!(sh, "git diff --exit-code -- docs/generated")
         .run()
-        .map_err(|err| eprintln!("generated docs drifted; commit docs/generated: {err}"))
+        .map_err(|err| eprintln!("generated docs drifted; commit docs/generated: {err}"))?;
+    // `git diff` ignores untracked files; a newly generated file must be committed too.
+    let untracked = cmd!(
+        sh,
+        "git ls-files --others --exclude-standard -- docs/generated"
+    )
+    .read()
+    .map_err(|err| eprintln!("generated docs: git ls-files failed: {err}"))?;
+    if untracked.trim().is_empty() {
+        Ok(())
+    } else {
+        eprintln!("generated docs produced untracked files; commit them:\n{untracked}");
+        Err(())
+    }
 }
 
 /// Verify the adopted Rust-OE guidance inventory using only local project data.

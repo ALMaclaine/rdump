@@ -9,8 +9,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-rdump = { version = "0.1.11", path = "../rdump" }
-rdump-contracts = { version = "0.1.1", path = "../rdump-contracts" }
+rdump = { version = "=0.1.11", path = "../rdump" }
+rdump-contracts = { version = "=0.1.1", path = "../rdump-contracts" }
 turbomcp = { version = "3.0.1", default-features = false, features = ["minimal"] }
 turbomcp-server = { version = "3.0.1", default-features = false, features = ["stdio"] }
 tokio = { version = "1.50", features = ["rt-multi-thread", "macros", "sync", "io-util", "process", "time"] }

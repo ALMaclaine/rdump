@@ -189,7 +189,6 @@ allowed-dotfiles = [".gitignore", ".gitattributes", ".editorconfig", ".cargo"]
 # MISC
 # ============================================================================
 
-msrv = "1.98.1"
 avoid-breaking-exported-api = false
 enable-raw-pointer-heuristic-for-send = true
 enforce-iter-loop-reborrow = true
