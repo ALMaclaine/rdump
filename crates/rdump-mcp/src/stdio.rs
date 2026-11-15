@@ -38,9 +38,13 @@
 //! - **Output** is written by a separate writer, so a client that stops reading
 //!   stdout does not stop the transport from reading stdin or enforcing the
 //!   shutdown bound. Output waiting for the writer is bounded: responses wait in
-//!   their request tasks (which keep their in-flight slots), and errors
-//!   produced by the transport itself beyond `MAX_UNANSWERED_ERROR_BACKLOG` are
-//!   dropped.
+//!   their request tasks (which keep their in-flight slots). Errors and
+//!   `ping` replies produced by the transport itself wait in a backlog; when
+//!   it reaches `MAX_UNANSWERED_ERROR_BACKLOG` lines, stdin is not read until
+//!   the writer takes one, so a burst of requests past the queue is answered
+//!   in full. Only when the writer has taken nothing for `OUTPUT_STALL_LIMIT`
+//!   (5 s; the client is not reading stdout) does reading resume, and such
+//!   errors are then dropped.
 //! - **Shutdown:** on stdin EOF the transport stops reading and lets queued and
 //!   in-flight requests finish and write their responses, for at most the drain
 //!   timeout (`RDUMP_MCP_SHUTDOWN_DRAIN_MS`, default 10 s). Then every queued
@@ -103,9 +107,15 @@ const OUTPUT_QUEUE_CAPACITY: usize = 16;
 /// At this bound, it stops taking responses and progress from request tasks.
 const MAX_PENDING_LINES: usize = 16;
 
-/// Bound on held lines past which errors for malformed input are dropped
-/// rather than queued (see the module docs).
+/// Held lines at which the transport stops reading stdin until the writer
+/// takes some (see the module docs).
 const MAX_UNANSWERED_ERROR_BACKLOG: usize = 64;
+
+/// How long reading stays paused at [`MAX_UNANSWERED_ERROR_BACKLOG`] while the
+/// writer takes no line. Past it the client is taken not to be reading
+/// stdout: reading resumes (so stdin EOF still bounds shutdown) and further
+/// transport-produced errors are dropped.
+const OUTPUT_STALL_LIMIT: Duration = Duration::from_secs(5);
 
 /// Environment variable overriding [`DEFAULT_SHUTDOWN_DRAIN`], in milliseconds.
 pub const SHUTDOWN_DRAIN_ENV: &str = "RDUMP_MCP_SHUTDOWN_DRAIN_MS";
@@ -362,6 +372,9 @@ struct Transport {
     /// Whether `initialize` has been received.
     initialized: bool,
     shutdown: Shutdown,
+    /// Replies dropped by [`Self::push_error`] not yet added to the handler's
+    /// `replies_dropped` metric.
+    replies_dropped: u64,
 }
 
 impl Transport {
@@ -375,6 +388,7 @@ impl Transport {
             next_generation: 1,
             initialized: false,
             shutdown: Shutdown::Running,
+            replies_dropped: 0,
         }
     }
 
@@ -386,6 +400,8 @@ impl Transport {
     fn push_error(&mut self, line: String) {
         if self.pending.len() < MAX_UNANSWERED_ERROR_BACKLOG {
             self.pending.push_back(line);
+        } else {
+            self.replies_dropped = self.replies_dropped.saturating_add(1);
         }
     }
 
@@ -575,15 +591,16 @@ impl Transport {
     }
 
     /// Answers every queued request with a shutdown error (drain expired).
+    /// These replies bypass the error backlog bound: there are at most
+    /// `MAX_QUEUED_REQUESTS` of them, and each is its request's only answer.
     fn abandon_queued(&mut self, handler: &RdumpServer) -> McpResult<()> {
         while let Some(queued) = self.queued.pop_front() {
             handler.end_request(&handler_key(queued.generation));
             if let Some(id) = queued.request.id {
                 let _removed = self.running.remove(&request_id_key(&id));
-                self.reject(
-                    id,
-                    McpError::cancelled("The server shut down before the request started"),
-                )?;
+                let error = McpError::cancelled("The server shut down before the request started");
+                self.pending
+                    .push_back(encode_line(&JsonRpcOutgoing::error(Some(id), error))?);
             }
         }
         self.queued_bytes = 0;
@@ -641,8 +658,13 @@ where
     let mut state = Transport::new();
     let mut eof = false;
     let mut replies_done = false;
+    // When the error backlog filled up without the writer taking a line since.
+    let mut stalled_since: Option<Instant> = None;
 
     loop {
+        if state.replies_dropped > 0 {
+            handler.record_replies_dropped(std::mem::take(&mut state.replies_dropped));
+        }
         // Start queued requests while slots are free.
         while !state.queued.is_empty() {
             let Some(current) = senders.as_ref() else {
@@ -663,6 +685,14 @@ where
             return Ok(Some(state.flush_deadline(timings, Instant::now())));
         }
         let room = state.pending.len() < MAX_PENDING_LINES;
+        let stall_limit_at = if state.pending.len() >= MAX_UNANSWERED_ERROR_BACKLOG {
+            Some(*stalled_since.get_or_insert_with(Instant::now) + OUTPUT_STALL_LIMIT)
+        } else {
+            stalled_since = None;
+            None
+        };
+        // Reading pauses while the backlog is full, unless the writer stalled.
+        let read_paused = stall_limit_at.is_some_and(|at| Instant::now() < at);
         let deadline = match state.shutdown {
             Shutdown::Running => None,
             Shutdown::Draining { cancel_at } => Some(cancel_at),
@@ -678,6 +708,7 @@ where
                 if let Some(line) = state.pending.pop_front() {
                     permit.send(line);
                 }
+                stalled_since = None;
             }
 
             Some(notification) = notification_rx.recv(), if room => {
@@ -716,7 +747,10 @@ where
                 })?);
             }
 
-            read = line_reader.read(reader), if !eof => {
+            // Wakes the loop when the stall limit passes, so reading resumes.
+            () = sleep_until_or_forever(stall_limit_at), if read_paused => {}
+
+            read = line_reader.read(reader), if !eof && !read_paused => {
                 let read = read.map_err(|err| {
                     McpError::internal(format!("Failed to read stdio line: {err}"))
                 })?;
@@ -1071,8 +1105,9 @@ mod tests {
     async fn a_client_that_stops_reading_stdout_cannot_hold_shutdown_open() {
         // One response (every request answered, output left unflushed) and
         // enough responses to fill every output queue (requests still waiting
-        // to deliver when the grace period ends).
-        for requests in [1_usize, 48, 300] {
+        // to deliver when the grace period ends), and a burst past the queue
+        // (reading pauses on the error backlog until the output stall limit).
+        for requests in [1_usize, 48, 300, 1_000] {
             let server = RdumpServer::default();
             let input = std::iter::once(INIT.to_owned())
                 .chain((1..=requests).map(|id| {
@@ -1099,6 +1134,17 @@ mod tests {
                 served.is_ok(),
                 "abandoning unread output is a clean end ({requests} requests)"
             );
+            // Rejections past the queue that could not be delivered are counted.
+            let cache = server.session_cache_text();
+            let dropped = cache
+                .lines()
+                .find_map(|line| line.strip_prefix("replies_dropped="))
+                .and_then(|count| count.parse::<u64>().ok());
+            if requests > 300 {
+                assert!(dropped.is_some_and(|count| count > 0), "{cache}");
+            } else {
+                assert_eq!(dropped, Some(0), "{cache}");
+            }
         }
     }
 
@@ -1140,6 +1186,75 @@ mod tests {
             MAX_IN_FLIGHT_REQUESTS + 6,
             "every request is answered (cancelled) once the drain expires: {lines:?}"
         );
+    }
+
+    /// Audit (a6): abandoning a full queue at shutdown queued one error per
+    /// request in one go, and every error past the 64-line backlog was dropped,
+    /// so those requests never got a reply.
+    #[tokio::test]
+    async fn shutdown_answers_every_queued_request() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let server = server_without_search_slots();
+        let requests = MAX_IN_FLIGHT_REQUESTS + 200;
+        let input = (1..=requests)
+            .map(|id| search_line(&id.to_string(), root.path()))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let timings = ShutdownTimings {
+            drain: Duration::from_millis(100),
+            grace: Duration::from_secs(5),
+        };
+        let lines = serve_lines(&server, &input, timings, Duration::from_secs(20)).await;
+        assert_eq!(
+            lines.len(),
+            requests,
+            "every queued and in-flight request is answered at shutdown"
+        );
+    }
+
+    /// Audit (a6): a burst of requests past the queue was answered with
+    /// `server_overloaded` errors that were silently dropped once 64 of them
+    /// waited for stdout, so most of the burst never got any reply.
+    #[tokio::test]
+    async fn a_burst_past_the_queue_gets_a_reply_for_every_request() {
+        let server = RdumpServer::default();
+        let requests = 1_000_usize;
+        let input = (1..=requests)
+            .map(|id| format!(r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/list"}}"#))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let input = format!("{INIT}\n{input}\n");
+        let mut reader = tokio::io::BufReader::new(input.as_bytes());
+        // A small pipe drained by a reader that starts late, like a client that
+        // writes its whole burst before reading.
+        let (mut client, mut writer) = tokio::io::duplex(4 * 1024);
+        let collect = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let mut output = Vec::new();
+            let _read = tokio::io::AsyncReadExt::read_to_end(&mut client, &mut output)
+                .await
+                .expect("read output");
+            output
+        });
+        let served = tokio::time::timeout(
+            Duration::from_secs(30),
+            serve(&server, &mut reader, &mut writer, LONG),
+        )
+        .await
+        .expect("the session ends");
+        served.expect("serve succeeds");
+        drop(writer);
+        let output = collect.await.expect("collector");
+        let answered: std::collections::HashSet<String> = String::from_utf8(output)
+            .expect("utf-8")
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .filter_map(|line| line.get("id").map(ToString::to_string))
+            .collect();
+        let missing = (1..=requests)
+            .filter(|id| !answered.contains(&id.to_string()))
+            .count();
+        assert_eq!(missing, 0, "every request in the burst is answered");
     }
 
     /// Audit (a5): at capacity, `notifications/cancelled`, `ping` and new

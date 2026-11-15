@@ -82,6 +82,9 @@ struct SessionCacheMetrics {
     not_cached_oversize: AtomicU64,
     /// Progress notifications dropped because the bounded queue was full.
     progress_dropped: AtomicU64,
+    /// Transport-produced replies (rejections, `ping`) dropped because the
+    /// client stopped reading stdout (see the `stdio` module docs).
+    replies_dropped: AtomicU64,
 }
 
 /// Cancellation state of one in-flight JSON-RPC request.
@@ -645,7 +648,7 @@ impl RdumpServer {
         drop(guard);
 
         format!(
-            "rdump MCP session cache\nactive_sessions={active_sessions}\nretained_bytes={retained_bytes}\noldest_session_age_seconds={oldest_session_age_seconds}\nsession_ttl_seconds={}\nmax_cached_sessions={}\nmax_cached_session_bytes={}\nsessions_created={}\nevicted_ttl={}\nevicted_capacity={}\nnot_cached_oversize={}\ninvalid_tokens={}\nprogress_dropped={}",
+            "rdump MCP session cache\nactive_sessions={active_sessions}\nretained_bytes={retained_bytes}\noldest_session_age_seconds={oldest_session_age_seconds}\nsession_ttl_seconds={}\nmax_cached_sessions={}\nmax_cached_session_bytes={}\nsessions_created={}\nevicted_ttl={}\nevicted_capacity={}\nnot_cached_oversize={}\ninvalid_tokens={}\nprogress_dropped={}\nreplies_dropped={}",
             self.session_ttl.as_secs(),
             self.max_cached_sessions,
             self.max_cached_session_bytes,
@@ -661,7 +664,16 @@ impl RdumpServer {
             self.session_metrics
                 .progress_dropped
                 .load(Ordering::Relaxed),
+            self.session_metrics.replies_dropped.load(Ordering::Relaxed),
         )
+    }
+
+    /// Counts transport-produced replies dropped for a client not reading stdout.
+    pub(crate) fn record_replies_dropped(&self, count: u64) {
+        let _previous = self
+            .session_metrics
+            .replies_dropped
+            .fetch_add(count, Ordering::Relaxed);
     }
 
     fn list_languages_tool(&self) -> McpResult<ToolResult> {
@@ -1484,29 +1496,28 @@ fn search_cancelled_result() -> McpResult<ToolResult> {
     tool_error_result(&error, format!("Search cancelled: {}", error.message))
 }
 
-fn default_max_concurrent_searches() -> usize {
-    std::env::var("RDUMP_MCP_MAX_CONCURRENT_SEARCHES")
+/// A positive numeric `RDUMP_MCP_*` setting, parsed as [`check_environment`]
+/// validates it (surrounding whitespace is ignored); `None` when unset, zero,
+/// or invalid.
+fn positive_env_setting<T: std::str::FromStr + PartialOrd + Default>(name: &str) -> Option<T> {
+    std::env::var(name)
         .ok()
-        .and_then(|value| value.parse::<usize>().ok())
-        .filter(|value| *value > 0)
+        .and_then(|value| value.trim().parse::<T>().ok())
+        .filter(|value| *value > T::default())
+}
+
+fn default_max_concurrent_searches() -> usize {
+    positive_env_setting("RDUMP_MCP_MAX_CONCURRENT_SEARCHES")
         .unwrap_or_else(rdump::default_max_concurrent_searches)
 }
 
 fn default_session_ttl() -> Duration {
-    std::env::var("RDUMP_MCP_SESSION_TTL_SECONDS")
-        .ok()
-        .and_then(|value| value.parse::<u64>().ok())
-        .filter(|value| *value > 0)
-        .map(Duration::from_secs)
-        .unwrap_or_else(|| Duration::from_secs(15 * 60))
+    positive_env_setting("RDUMP_MCP_SESSION_TTL_SECONDS")
+        .map_or_else(|| Duration::from_secs(15 * 60), Duration::from_secs)
 }
 
 fn default_max_cached_sessions() -> usize {
-    std::env::var("RDUMP_MCP_MAX_CACHED_SESSIONS")
-        .ok()
-        .and_then(|value| value.parse::<usize>().ok())
-        .filter(|value| *value > 0)
-        .unwrap_or(16)
+    positive_env_setting("RDUMP_MCP_MAX_CACHED_SESSIONS").unwrap_or(16)
 }
 
 /// Environment variable bounding the estimated pager state of all cached
@@ -1538,11 +1549,7 @@ fn cached_bytes(sessions: &SessionMap) -> usize {
 }
 
 fn queue_overload_threshold_millis() -> u64 {
-    std::env::var("RDUMP_MCP_QUEUE_OVERLOAD_MILLIS")
-        .ok()
-        .and_then(|value| value.parse::<u64>().ok())
-        .filter(|value| *value > 0)
-        .unwrap_or(200)
+    positive_env_setting("RDUMP_MCP_QUEUE_OVERLOAD_MILLIS").unwrap_or(200)
 }
 
 fn tool_schema<T: schemars::JsonSchema>() -> ToolInputSchema {
