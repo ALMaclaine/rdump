@@ -6,6 +6,45 @@
 #[path = "support/linked_deps.rs"]
 mod linked_deps;
 
+#[path = "support/isolated.rs"]
+#[allow(
+    dead_code,
+    reason = "each test crate uses a subset of the spawn helpers"
+)]
+mod isolated;
+
+/// Sixth-pass audit: the global rdump `ignore` file was read from the real platform config
+/// directory even when the config directory was relocated, so in-process tests applied the
+/// developer's own ignore rules (16 test targets failed with `*.rs` in it). It now sits next
+/// to `global_config_path()`, which the debug-build test override relocates.
+#[cfg(feature = "cli")]
+#[test]
+fn the_global_ignore_file_follows_the_relocated_config_dir() {
+    let tree = tempfile::tempdir().unwrap_or_else(|err| panic!("tempdir: {err}"));
+    fs::write(tree.path().join("keep.rs"), "fn keep() {}\n")
+        .unwrap_or_else(|err| panic!("write: {err}"));
+    fs::write(tree.path().join("drop.txt"), "drop\n").unwrap_or_else(|err| panic!("write: {err}"));
+    let config = tempfile::tempdir().unwrap_or_else(|err| panic!("tempdir: {err}"));
+    fs::create_dir(config.path().join("rdump")).unwrap_or_else(|err| panic!("mkdir: {err}"));
+    fs::write(config.path().join("rdump/ignore"), "*.txt\n")
+        .unwrap_or_else(|err| panic!("write: {err}"));
+    let output = isolated::rdump()
+        .current_dir(tree.path())
+        .env("RDUMP_TEST_CONFIG_DIR", config.path())
+        .args([
+            "search", "--format", "paths", "--color", "never", "size:>0b",
+        ])
+        .output()
+        .unwrap_or_else(|err| panic!("spawn rdump: {err}"));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{output:?}");
+    assert!(stdout.contains("keep.rs"), "{stdout}");
+    assert!(
+        !stdout.contains("drop.txt"),
+        "the relocated global ignore file applies: {stdout}"
+    );
+}
+
 use std::fs;
 use std::path::Path;
 

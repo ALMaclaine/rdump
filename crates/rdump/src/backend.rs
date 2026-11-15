@@ -443,7 +443,10 @@ impl SearchBackend for RealFsSearchBackend {
         // controls (a FIFO blocks the open; a huge file is read whole), so it is disabled and
         // the same rules are rebuilt from files read through `safe_files` (Rust-OE INPUT-1).
         let ignore_rules = (!request.no_ignore).then(|| {
-            let global_ignore = dirs::config_dir().map(|p| p.join("rdump/ignore"));
+            // Next to the global config file, so the debug-build test override that
+            // relocates the config relocates this file too.
+            let global_ignore = crate::config::global_config_path()
+                .and_then(|config| config.parent().map(|dir| dir.join("ignore")));
             Arc::new(safe_files::IgnoreTree::new(global_ignore.as_deref()))
         });
         let depth_skipped = Arc::new(std::sync::atomic::AtomicUsize::new(0));
