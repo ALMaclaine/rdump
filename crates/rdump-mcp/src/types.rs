@@ -89,6 +89,10 @@ pub struct SearchArgs {
     /// With `output: outline`, list every definition in each matched file instead of only
     /// the definitions that contain a match (default false).
     pub outline_all: Option<bool>,
+    /// How token counts and `limits.max_total_tokens` are measured: `bytes_div_4`
+    /// (default) or `o200k_base` (exact BPE counts; only in servers built with the
+    /// `tokenizer` feature, listed in `capability_metadata.token_estimators`).
+    pub token_estimator: Option<rdump_contracts::TokenEstimatorKind>,
 }
 
 /// Arguments of the `describe_language` tool.
@@ -217,6 +221,10 @@ pub struct PackArgs {
     /// Token from a previous pack's `continuation_token`: the next pack of the same
     /// request. Not with `offset`.
     pub continuation_token: Option<String>,
+    /// How the pack's token counts and `limits.max_total_tokens` are measured:
+    /// `bytes_div_4` (default) or `o200k_base` (exact BPE counts; only in servers built
+    /// with the `tokenizer` feature, listed in `capability_metadata.token_estimators`).
+    pub token_estimator: Option<rdump_contracts::TokenEstimatorKind>,
 }
 
 /// Structured result of the `pack` tool; the pack itself is the text content.

@@ -11,6 +11,11 @@ repository.workspace = true
 # workspace's CI.
 exclude = ["tests/schema_snapshots.rs"]
 
+[features]
+# Forwards rdump's `tokenizer` feature, so `search` accepts `token_estimator: "o200k_base"`.
+# Off by default for the same reason as in rdump (binary size, build script).
+tokenizer = ["rdump/tokenizer"]
+
 [dependencies]
 rdump = { version = "=0.1.11", path = "../rdump", default-features = false }
 rdump-contracts = { version = "=0.1.1", path = "../rdump-contracts" }

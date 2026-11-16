@@ -14,6 +14,8 @@ mod isolated;
 // (`unused_crate_dependencies` is forbidden workspace-wide).
 use anyhow as _;
 use assert_cmd as _;
+#[cfg(feature = "tokenizer")]
+use bpe_openai as _;
 use chrono as _;
 #[cfg(feature = "cli")]
 use clap as _;

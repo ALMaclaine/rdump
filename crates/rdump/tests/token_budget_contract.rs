@@ -6,7 +6,9 @@
 mod linked_deps;
 
 use rdump::SearchRuntime;
-use rdump::contracts::{LimitValue, Limits, OutputMode, SearchItem, SearchRequest, SearchStatus};
+use rdump::contracts::{
+    LimitValue, Limits, OutputMode, SearchItem, SearchRequest, SearchStatus, TokenEstimatorKind,
+};
 use rdump::request::{
     SearchRequestPager, capability_metadata, execute_search_request, item_tokens_estimate,
 };
@@ -193,4 +195,87 @@ fn requests_accept_max_total_tokens_and_capabilities_name_the_estimator() {
         LimitValue::Unlimited,
         "no token budget unless one is requested"
     );
+}
+
+/// Three files of 400 `a`s: 100 tokens each under `bytes_div_4`, 50 under `o200k_base`.
+fn three_runs_of_a() -> tempfile::TempDir {
+    let temp = tempfile::tempdir().expect("tempdir");
+    for name in ["a", "b", "c"] {
+        std::fs::write(temp.path().join(format!("{name}.txt")), "a".repeat(400)).expect("fixture");
+    }
+    temp
+}
+
+#[test]
+fn capabilities_list_every_estimator_this_build_accepts() {
+    let capabilities = capability_metadata();
+    assert_eq!(capabilities.token_estimator, "bytes_div_4");
+    assert_eq!(
+        capabilities.token_estimators.first().map(String::as_str),
+        Some("bytes_div_4")
+    );
+    assert_eq!(
+        capabilities
+            .token_estimators
+            .contains(&"o200k_base".to_string()),
+        cfg!(feature = "tokenizer")
+    );
+}
+
+#[test]
+fn a_request_names_its_token_estimator_on_the_wire() {
+    let request: SearchRequest =
+        serde_json::from_str(r#"{"query":"ext:rs","token_estimator":"o200k_base"}"#)
+            .expect("parse");
+    assert_eq!(request.token_estimator, Some(TokenEstimatorKind::O200kBase));
+    let unknown =
+        serde_json::from_str::<SearchRequest>(r#"{"query":"ext:rs","token_estimator":"gpt2"}"#);
+    assert!(unknown.is_err(), "an unknown estimator is rejected");
+}
+
+#[cfg(not(feature = "tokenizer"))]
+#[test]
+fn o200k_is_an_invalid_request_without_the_tokenizer_feature() {
+    let temp = three_runs_of_a();
+    let mut request = full_request(temp.path(), LimitValue::Unset);
+    request.token_estimator = Some(TokenEstimatorKind::O200kBase);
+    let err = execute_search_request(&request).expect_err("not compiled in");
+    assert_eq!(
+        rdump::request::classify_error(&err).code,
+        rdump::contracts::ErrorCode::InvalidRequest
+    );
+}
+
+#[cfg(feature = "tokenizer")]
+#[test]
+fn o200k_counts_are_reported_and_named() {
+    let temp = three_runs_of_a();
+    let mut request = full_request(temp.path(), LimitValue::Unset);
+    request.token_estimator = Some(TokenEstimatorKind::O200kBase);
+    let response = execute_search_request(&request).expect("search");
+    assert_eq!(response.token_estimator, "o200k_base");
+    assert_eq!(names(&response.results), ["a.txt", "b.txt", "c.txt"]);
+    for item in &response.results {
+        assert_eq!(item_tokens_estimate(item), Some(50), "{item:?}");
+    }
+    assert_eq!(response.estimated_tokens, 150);
+}
+
+#[cfg(feature = "tokenizer")]
+#[test]
+fn a_token_budget_is_measured_with_the_selected_estimator() {
+    let temp = three_runs_of_a();
+    // 160 tokens hold one 100-token file under bytes_div_4, all three 50-token files
+    // under o200k_base.
+    let bytes = execute_search_request(&full_request(temp.path(), LimitValue::Value(160)))
+        .expect("bytes search");
+    assert_eq!(names(&bytes.results), ["a.txt"]);
+    assert_eq!(bytes.truncation_reason.as_deref(), Some("token_budget"));
+
+    let mut request = full_request(temp.path(), LimitValue::Value(160));
+    request.token_estimator = Some(TokenEstimatorKind::O200kBase);
+    let exact = execute_search_request(&request).expect("o200k search");
+    assert_eq!(names(&exact.results), ["a.txt", "b.txt", "c.txt"]);
+    assert!(!exact.truncated);
+    assert_eq!(exact.estimated_tokens, 150);
 }

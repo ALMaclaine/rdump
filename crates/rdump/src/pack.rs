@@ -84,6 +84,9 @@ pub struct PackRequest {
     pub max_total_bytes: Option<usize>,
     /// Largest pack in estimated tokens (`None`: no limit).
     pub max_total_tokens: Option<usize>,
+    /// Estimator for every token count and for `max_total_tokens`; `None` is
+    /// `bytes_div_4`. An estimator this build does not include is `invalid_request`.
+    pub token_estimator: Option<rdump_contracts::TokenEstimatorKind>,
 }
 
 /// A rendered pack.
@@ -116,7 +119,7 @@ pub struct PackSummary {
     pub pack_bytes: usize,
     /// Estimated tokens of the whole pack.
     pub estimated_tokens: usize,
-    /// How tokens were estimated ([`crate::tokens::TOKEN_ESTIMATOR`]).
+    /// How tokens were counted: the estimator's wire name (`bytes_div_4` by default).
     pub token_estimator: String,
     /// The pack's status, as its summary states it.
     pub status: SearchStatus,
@@ -137,7 +140,7 @@ pub struct PackSummary {
 /// # Errors
 /// - `invalid_request`: options that contradict each other (`diff_base` without `diff`,
 ///   comment or empty-line removal without full content, empty-line removal with line
-///   numbers)
+///   numbers), or a `token_estimator` this build does not include
 /// - `query_validation`: an invalid query or diff base, or a diff outside a git work tree
 /// - the search's errors ([`SearchRuntime::search_with_stats`]), including an exhausted
 ///   execution budget
@@ -148,6 +151,7 @@ pub fn render_pack(
     cancellation: Option<SearchCancellationToken>,
 ) -> Result<PackOutput> {
     validate(request)?;
+    let tokens = crate::tokens::TokenCounter::for_request(request.token_estimator)?;
     let options = &request.options;
     let started = Instant::now();
     let budget = crate::engine::search_time_budget(options)?;
@@ -219,6 +223,7 @@ pub fn render_pack(
         instructions: request.instructions.as_deref(),
         diffs: diffs.as_ref(),
         max_body_bytes: request.max_body_bytes,
+        tokens,
     };
     let depth_is_default = options.max_depth.is_none();
     let assembled = assemble(
@@ -247,7 +252,7 @@ pub fn render_pack(
             bytes: assembled.written.text_bytes,
             pack_bytes: assembled.written.pack_bytes,
             estimated_tokens: assembled.written.tokens,
-            token_estimator: crate::tokens::TOKEN_ESTIMATOR.to_string(),
+            token_estimator: tokens.name().to_string(),
             status: assembled.status,
             truncation_reason: assembled.truncation_reason,
             diff_base: diffs.map(|diffs| diffs.base),

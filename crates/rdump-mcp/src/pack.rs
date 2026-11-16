@@ -131,6 +131,7 @@ pub fn build_pack_request(args: PackArgs) -> McpResult<BuiltPack> {
             max_total_bytes: Some(max_total_bytes),
             max_total_tokens: (limits.max_total_tokens != usize::MAX)
                 .then_some(limits.max_total_tokens),
+            token_estimator: args.token_estimator,
         },
         fingerprint,
         max_warnings: limits.max_errors,

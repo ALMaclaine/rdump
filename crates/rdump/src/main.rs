@@ -35,6 +35,8 @@
 // (`unused_crate_dependencies` is forbidden workspace-wide).
 #[cfg(test)]
 use assert_cmd as _;
+#[cfg(feature = "tokenizer")]
+use bpe_openai as _;
 use chrono as _;
 use clap as _;
 use dirs as _;

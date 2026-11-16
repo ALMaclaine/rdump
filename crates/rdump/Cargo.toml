@@ -33,9 +33,14 @@ exclude = [
 default = ["cli"]
 cli = ["dep:clap"]
 async = ["dep:tokio", "dep:tokio-stream", "dep:futures"]
+# Exact token counts with OpenAI's o200k_base BPE (`token_estimator: "o200k_base"`,
+# `--token-estimator o200k`). Off by default: it embeds a ~32 MB table, runs a build script
+# that serializes it, and adds about 35 MB to the binary. `bytes_div_4` needs nothing.
+tokenizer = ["dep:bpe-openai"]
 
 [dependencies]
 rdump-contracts = { version = "=0.1.1", path = "../rdump-contracts" }
+bpe-openai = { version = "0.3.2", optional = true }
 clap = { version = "4.5.60", features = ["derive"], optional = true }
 anyhow = "1.0.102"
 ignore = "0.4.25"

@@ -1708,6 +1708,10 @@ pub struct Cli {
     missing_docs,
     reason = "clap derives CLI help text from doc comments; documenting this item would change `rdump --help` output"
 )]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "parsed once per process from argv; boxing `SearchArgs` would change the public `Commands::Search` API for no runtime benefit"
+)]
 #[derive(Debug)]
 #[cfg_attr(feature = "cli", derive(Subcommand))]
 pub enum Commands {
@@ -1874,6 +1878,26 @@ impl From<PathDisplayModeFlag> for rdump_contracts::PathDisplayMode {
     }
 }
 
+/// `--token-estimator`: how token counts and `--token-budget` are measured.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "cli", derive(ValueEnum))]
+pub enum TokenEstimatorFlag {
+    /// UTF-8 bytes divided by four (`bytes_div_4`); always available.
+    #[default]
+    Bytes,
+    /// Exact `o200k_base` BPE counts; needs a build with the `tokenizer` feature.
+    O200k,
+}
+
+impl From<TokenEstimatorFlag> for rdump_contracts::TokenEstimatorKind {
+    fn from(value: TokenEstimatorFlag) -> Self {
+        match value {
+            TokenEstimatorFlag::Bytes => Self::BytesDiv4,
+            TokenEstimatorFlag::O200k => Self::O200kBase,
+        }
+    }
+}
+
 impl From<LineEndingModeFlag> for rdump_contracts::LineEndingMode {
     fn from(value: LineEndingModeFlag) -> Self {
         match value {
@@ -2007,10 +2031,20 @@ pub struct SearchArgs {
         arg(
             long,
             value_name = "TOKENS",
-            help = "Stop output once about TOKENS estimated tokens are written (bytes/4; at least one file is always shown)"
+            help = "Stop output once about TOKENS tokens are written (measured with --token-estimator; at least one file is always shown)"
         )
     )]
     pub token_budget: Option<usize>,
+    #[cfg_attr(
+        feature = "cli",
+        arg(
+            long,
+            value_enum,
+            default_value_t = TokenEstimatorFlag::Bytes,
+            help = "How token counts and --token-budget are measured: bytes (UTF-8 bytes / 4) or o200k (exact o200k_base BPE; needs the `tokenizer` build feature)"
+        )
+    )]
+    pub token_estimator: TokenEstimatorFlag,
     #[cfg_attr(
         feature = "cli",
         arg(

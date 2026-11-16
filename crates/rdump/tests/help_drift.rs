@@ -62,6 +62,9 @@ fn search_help_mentions_error_modes_and_budgets() {
         .stdout(predicate::str::contains("--semantic-budget-ms"))
         .stdout(predicate::str::contains("--token-budget <TOKENS>"))
         .stdout(predicate::str::contains("--fail-over-budget"))
+        .stdout(predicate::str::contains(
+            "--token-estimator <TOKEN_ESTIMATOR>",
+        ))
         .stdout(predicate::str::contains("--pack-style <STYLE>"))
         .stdout(predicate::str::contains("--pack-content <CONTENT>"))
         .stdout(predicate::str::contains("--pack-tree <TREE>"))

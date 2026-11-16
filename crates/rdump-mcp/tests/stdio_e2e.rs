@@ -459,6 +459,48 @@ async fn e2e_search_max_results_truncates() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A server built with `tokenizer` counts exactly when asked, and a budget follows those
+/// counts: 400 `a`s are 100 `bytes_div_4` tokens but 50 `o200k_base` tokens, so a 160-token
+/// budget holds all three files.
+#[cfg(feature = "tokenizer")]
+#[tokio::test]
+async fn e2e_search_o200k_counts_and_budgets_exactly() -> anyhow::Result<()> {
+    let client = initialized_client().await?;
+    let dir = tempdir()?;
+    for name in ["a", "b", "c"] {
+        fs::write(dir.path().join(format!("{name}.txt")), "a".repeat(400))?;
+    }
+
+    let mut args = HashMap::new();
+    drop(args.insert("query".to_string(), json!("ext:txt")));
+    drop(args.insert(
+        "root".to_string(),
+        json!(dir.path().to_string_lossy().to_string()),
+    ));
+    drop(args.insert("output".to_string(), json!("full")));
+    drop(args.insert("limits".to_string(), json!({ "max_total_tokens": 160 })));
+    drop(args.insert("token_estimator".to_string(), json!("o200k_base")));
+
+    let page = extract_structured_content(&client.call_tool("search", Some(args), None).await?)?;
+    ensure!(
+        page.get("token_estimator").and_then(|v| v.as_str()) == Some("o200k_base"),
+        "page: {page}"
+    );
+    ensure!(
+        page.get("estimated_tokens").and_then(|v| v.as_u64()) == Some(150),
+        "page: {page}"
+    );
+    ensure!(
+        page.get("results").and_then(|v| v.as_array()).map(Vec::len) == Some(3),
+        "page: {page}"
+    );
+    ensure!(
+        page.get("truncated").and_then(|v| v.as_bool()) == Some(false),
+        "page: {page}"
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn e2e_search_token_budget_pages_by_estimated_tokens() -> anyhow::Result<()> {
     let client = initialized_client().await?;

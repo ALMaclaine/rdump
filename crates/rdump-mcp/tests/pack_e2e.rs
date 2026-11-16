@@ -520,3 +520,67 @@ async fn pack_attaches_diffs_of_changed_files() -> anyhow::Result<()> {
     );
     server.stop().await
 }
+
+/// `token_estimator: "o200k_base"` counts the pack exactly and names the estimator; a
+/// continuation token issued for one estimator is refused for another.
+#[cfg(feature = "tokenizer")]
+#[tokio::test]
+async fn pack_counts_with_the_selected_token_estimator() -> anyhow::Result<()> {
+    let dir = tempdir()?;
+    for name in ["a", "b", "c"] {
+        fs::write(dir.path().join(format!("{name}.txt")), "a".repeat(2_000))?;
+    }
+    let mut server = Server::start(&[]).await?;
+    let root = root_of(dir.path());
+
+    let bytes = server
+        .pack(json!({ "query": "ext:txt", "root": root }))
+        .await?;
+    ensure!(
+        bytes.string("token_estimator") == Some("bytes_div_4"),
+        "{}",
+        bytes.structured
+    );
+    let exact = server
+        .pack(json!({ "query": "ext:txt", "root": root, "token_estimator": "o200k_base" }))
+        .await?;
+    ensure!(!exact.is_error, "{}", exact.structured);
+    ensure!(
+        exact.string("token_estimator") == Some("o200k_base"),
+        "{}",
+        exact.structured
+    );
+    ensure!(
+        exact
+            .text
+            .contains("<estimated_tokens estimator=\"o200k_base\">")
+            && exact.text.matches(" tokens=\"250\">").count() == 3,
+        "{}",
+        exact.text
+    );
+    ensure!(
+        exact.number("estimated_tokens") < bytes.number("estimated_tokens"),
+        "{} vs {}",
+        exact.structured,
+        bytes.structured
+    );
+
+    let first = server
+        .pack(json!({
+            "query": "ext:txt", "root": root, "token_estimator": "o200k_base",
+            "limits": { "max_results": 1 }
+        }))
+        .await?;
+    let token = first
+        .string("continuation_token")
+        .context("more results remain")?
+        .to_string();
+    let other = server
+        .pack(json!({
+            "query": "ext:txt", "root": root,
+            "limits": { "max_results": 1 }, "continuation_token": token
+        }))
+        .await?;
+    ensure!(other.is_error, "{}", other.structured);
+    server.stop().await
+}

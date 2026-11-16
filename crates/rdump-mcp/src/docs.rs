@@ -43,7 +43,7 @@ pub fn build_rql_reference() -> RqlReference {
             "Use backslashes inside quoted values when you need literal quote characters.",
             "Glob characters remain literal inside quoted predicate values unless the predicate itself is glob-aware.",
             "Unicode is preserved in quoted values; prefer exact quotes instead of shell escaping when possible.",
-            "Responses estimate tokens (`tokens_estimate` per item, `estimated_tokens` per page, estimator `bytes_div_4`); `limits.max_total_tokens` ends a page at that many estimated tokens and returns a `continuation_token` for the rest.",
+            "Responses estimate tokens (`tokens_estimate` per item, `estimated_tokens` per page, estimator `bytes_div_4`); `limits.max_total_tokens` ends a page at that many estimated tokens and returns a `continuation_token` for the rest. `token_estimator: \"o200k_base\"` (in `search` and `pack`) counts exactly with the o200k_base BPE instead, in servers built with the `tokenizer` feature (`capability_metadata.token_estimators` lists what this server accepts).",
             "The `pack` tool renders a search as one prompt-ready document (XML or Markdown summary, tree, documents, instructions), cut to `limits.max_results`, `max_total_bytes` (at most 4 MiB) and `max_total_tokens`, with each body cut to `max_bytes_per_file`; page with its `continuation_token`.",
             "`output: outline` returns each file's definition signatures without bodies: the definitions that contain a match, or all of them for whole-file matches and with `outline_all: true`. `limits.max_matches_per_file` caps the definitions per file; `describe_language` reports each language's `outline` support.",
         ]

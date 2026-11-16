@@ -189,3 +189,81 @@ fn json_output_budgets_the_result_text_like_the_library() {
     .assert()
     .code(3);
 }
+
+/// Three files of 400 `a`s: 100 tokens each under `bytes_div_4`, 50 under `o200k_base`.
+fn three_runs_of_a() -> tempfile::TempDir {
+    let temp = tempfile::tempdir().expect("tempdir");
+    for name in ["a", "b", "c"] {
+        std::fs::write(temp.path().join(format!("{name}.txt")), "a".repeat(400)).expect("fixture");
+    }
+    temp
+}
+
+#[cfg(not(feature = "tokenizer"))]
+#[test]
+fn o200k_without_the_tokenizer_feature_exits_2_before_searching() {
+    let temp = three_runs_of_a();
+    let _assert = search(&temp, &["--token-estimator", "o200k"])
+        .assert()
+        .code(2)
+        .stdout("")
+        .stderr(contains("token estimator o200k_base is not available"));
+}
+
+#[cfg(feature = "tokenizer")]
+#[test]
+fn the_cli_token_budget_is_measured_with_the_selected_estimator() {
+    let temp = three_runs_of_a();
+    // 160 tokens hold one 100-token file under bytes, all three 50-token files under o200k.
+    let _bytes = search(&temp, &["--format", "cat", "--token-budget", "160"])
+        .assert()
+        .success()
+        .stderr(contains(
+            "truncated by token_budget after ~100 estimated tokens",
+        ));
+    let exact = search(
+        &temp,
+        &[
+            "--format",
+            "cat",
+            "--token-budget",
+            "160",
+            "--token-estimator",
+            "o200k",
+        ],
+    )
+    .assert()
+    .success()
+    .stderr(contains("truncated").not());
+    let stdout = String::from_utf8_lossy(&exact.get_output().stdout).into_owned();
+    assert_eq!(stdout.matches(&"a".repeat(400)).count(), 3, "{stdout}");
+}
+
+#[cfg(feature = "tokenizer")]
+#[test]
+fn every_format_reports_counts_from_the_selected_estimator() {
+    let temp = three_runs_of_a();
+    let o200k = ["--token-estimator", "o200k"];
+    let _summary = search(&temp, &[&["--format", "summary"][..], &o200k].concat())
+        .assert()
+        .success()
+        .stdout(contains("tokens_estimate=50"));
+    let _xml = search(&temp, &[&["--format", "xml"][..], &o200k].concat())
+        .assert()
+        .success()
+        .stdout(contains(" tokens=\"50\">"));
+    let _pack = search(&temp, &[&["--format", "pack"][..], &o200k].concat())
+        .assert()
+        .success()
+        .stdout(contains("<estimated_tokens estimator=\"o200k_base\">"));
+    let json = search(&temp, &[&["--format", "json"][..], &o200k].concat())
+        .assert()
+        .success();
+    let json: serde_json::Value = serde_json::from_slice(&json.get_output().stdout).expect("json");
+    assert_eq!(
+        json.pointer("/token_estimator")
+            .and_then(serde_json::Value::as_str),
+        Some("o200k_base")
+    );
+    assert_eq!(json.pointer("/results/0/tokens_estimate"), Some(&50.into()));
+}
