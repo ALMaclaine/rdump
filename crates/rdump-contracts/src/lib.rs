@@ -682,7 +682,8 @@ impl Default for SearchRequest {
 pub enum ErrorCode {
     /// The request was malformed or had invalid field values.
     InvalidRequest,
-    /// The query string did not parse.
+    /// The query string did not parse. Not produced since 0.2.0: rdump and `rdump-mcp` report
+    /// parse failures as [`ErrorCode::QueryValidation`]; kept so older payloads still parse.
     QuerySyntax,
     /// The query parsed but is semantically invalid (for example an unknown predicate).
     QueryValidation,

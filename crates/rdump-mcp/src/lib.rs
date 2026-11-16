@@ -858,8 +858,10 @@ fn validate_query_blocking(
             valid: false,
             normalized_query: None,
             warnings: Vec::new(),
+            // Same code as `search` gives the same query (rdump classifies every parse
+            // failure as query validation).
             errors: vec![rdump::request::contract_error(
-                types::ErrorCode::QuerySyntax,
+                types::ErrorCode::QueryValidation,
                 err.to_string(),
                 Some("query".to_string()),
                 false,
@@ -2265,6 +2267,47 @@ mod tests {
                 tool_error_code(&searched).as_deref(),
                 Some("query_validation"),
                 "search {query}"
+            );
+        }
+    }
+
+    /// A query that does not parse gets the same error code from every tool (eighth-pass
+    /// audit: `validate_query` said `query_syntax` while `search` said `query_validation`).
+    #[tokio::test]
+    async fn a_query_that_does_not_parse_has_one_error_code_for_every_tool() {
+        let server = RdumpServer::default();
+        for query in ["(ext:rs", "ext:rs &", "&& name:x"] {
+            let validated = server
+                .validate_query_tool(
+                    ValidateQueryArgs {
+                        query: query.to_string(),
+                    },
+                    None,
+                )
+                .await
+                .expect("a tool result");
+            let searched = server
+                .search_tool(
+                    SearchArgs {
+                        query: Some(query.to_string()),
+                        root: Some(env!("CARGO_MANIFEST_DIR").to_string()),
+                        ..SearchArgs::default()
+                    },
+                    None,
+                )
+                .await
+                .expect("a tool result");
+            assert_eq!(validated.is_error, Some(true), "validate_query {query}");
+            assert_eq!(searched.is_error, Some(true), "search {query}");
+            assert_eq!(
+                tool_error_code(&validated).as_deref(),
+                Some("query_validation"),
+                "validate_query {query}"
+            );
+            assert_eq!(
+                tool_error_code(&validated),
+                tool_error_code(&searched),
+                "{query}"
             );
         }
     }
