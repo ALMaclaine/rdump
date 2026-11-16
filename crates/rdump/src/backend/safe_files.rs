@@ -668,6 +668,53 @@ mod tests {
         );
     }
 
+    /// Only an absent path is `Missing`; any other stat failure (here, a parent directory
+    /// that cannot be searched) is an error (eighth-pass mutation testing: reporting every
+    /// stat failure as missing passed the suite).
+    #[cfg(unix)]
+    #[test]
+    fn a_stat_failure_other_than_absence_is_an_error() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let locked = dir.path().join("locked");
+        fs::create_dir(&locked).expect("mkdir");
+        fs::write(locked.join("f.txt"), "x").expect("write");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).expect("chmod");
+        // Root can search the directory anyway; there is nothing to check then.
+        let searchable = fs::metadata(locked.join("f.txt")).is_ok();
+        let result = open_regular_file(&locked.join("f.txt"), false);
+        let absent = open_regular_file(&dir.path().join("absent.txt"), false);
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).expect("chmod");
+        assert!(matches!(absent, Ok(RegularRead::Missing)));
+        if !searchable {
+            assert!(
+                result.is_err_and(|err| err.kind() == io::ErrorKind::PermissionDenied),
+                "an unsearchable parent is an error, not a missing file"
+            );
+        }
+    }
+
+    /// A fresh walk applies ignore files up to the whole 2 MiB budget: two files of 900 KiB
+    /// (each under the per-file limit) are both read (eighth-pass mutation testing: the
+    /// budget tests preset a tiny budget, so a budget of about 1 MiB passed them).
+    #[test]
+    fn a_fresh_walk_reads_ignore_files_up_to_the_total_budget() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let tree = IgnoreTree::new(None);
+        let padding = format!("# {}\n", "p".repeat(99)).repeat(9 * 1024);
+        let padded = u64::try_from(padding.len()).expect("small");
+        assert!(padded * 2 < MAX_TOTAL_IGNORE_BYTES);
+        assert!(padded > MAX_TOTAL_IGNORE_BYTES / 4);
+        for name in ["a.txt", "b.txt"] {
+            let sub = dir.path().join(name.trim_end_matches(".txt"));
+            fs::create_dir(&sub).expect("mkdir");
+            fs::write(sub.join(".ignore"), format!("{padding}{name}\n")).expect("write");
+            let rules = tree.load(&sub, &sub.join(".ignore"), false);
+            assert!(rules.matched(sub.join(name), false).is_ignore(), "{name}");
+        }
+        assert!(tree.take_diagnostics().is_empty());
+    }
+
     #[test]
     fn the_total_budget_skips_later_files_with_a_diagnostic() {
         let dir = tempfile::tempdir().expect("tempdir");

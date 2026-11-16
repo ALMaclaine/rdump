@@ -964,7 +964,7 @@ mod tests {
     use super::{
         BoundedLineReader, JsonRpcOutgoing, LineRead, MAX_IN_FLIGHT_REQUESTS, MAX_MESSAGE_SIZE,
         MAX_QUEUED_BYTES, MAX_QUEUED_REQUESTS, Reply, Shutdown, ShutdownTimings, Transport,
-        encode_reply, route_isolated, serve,
+        encode_line, encode_reply, route_isolated, serve,
     };
     use crate::RdumpServer;
     use std::sync::Arc;
@@ -1629,6 +1629,82 @@ mod tests {
             line.contains(r#""result":{}"#),
             "small replies are unchanged: {line}"
         );
+    }
+
+    /// The size limit counts the newline written after the line: a line one
+    /// byte under `MAX_MESSAGE_SIZE` is sent unchanged, one of exactly that
+    /// size is replaced (eighth-pass mutation testing: `<` vs `<=` survived).
+    #[test]
+    fn the_reply_size_limit_counts_the_newline() {
+        let sized = |len: usize| {
+            let base = encode_line(&JsonRpcOutgoing::success(
+                Some(serde_json::json!(9)),
+                serde_json::json!({ "pad": "" }),
+            ))
+            .expect("encode")
+            .len();
+            Reply {
+                id_key: "9".to_owned(),
+                generation: 3,
+                tool_call: true,
+                response: JsonRpcOutgoing::success(
+                    Some(serde_json::json!(9)),
+                    serde_json::json!({ "pad": "x".repeat(len - base) }),
+                ),
+            }
+        };
+        let fits = sized(MAX_MESSAGE_SIZE - 1);
+        assert_eq!(
+            encode_line(&fits.response).expect("encode").len(),
+            MAX_MESSAGE_SIZE - 1
+        );
+        let line = encode_reply(&fits).expect("encode");
+        assert_eq!(line.len(), MAX_MESSAGE_SIZE - 1, "sent unchanged");
+        let replaced = encode_reply(&sized(MAX_MESSAGE_SIZE)).expect("encode");
+        assert!(replaced.len() < 4096, "replaced by the size error");
+    }
+
+    /// A `tools/call` whose reply would exceed the message limit comes back as
+    /// an `isError` tool result, not a JSON-RPC error (eighth-pass mutation
+    /// testing: only `encode_reply` was tested, with a hand-set `tool_call`).
+    #[tokio::test]
+    async fn an_oversized_tool_reply_becomes_a_tool_error() {
+        let root = tempfile::tempdir().expect("tempdir");
+        // Each control byte is escaped to six bytes in JSON: 2 MiB of them
+        // stays under the 8 MiB result budget but not the 10 MiB line limit.
+        std::fs::write(root.path().join("c.txt"), "\u{1}".repeat(2 * 1024 * 1024)).expect("write");
+        let call = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {
+                "name": "search",
+                "arguments": {
+                    "query": "ext:txt",
+                    "root": root.path(),
+                    "output": "full",
+                    "limits": {"max_bytes_per_file": 4_194_304_u64, "max_total_bytes": 8_388_608_u64},
+                },
+            },
+        })
+        .to_string();
+        let lines = serve_lines(
+            &RdumpServer::default(),
+            &call,
+            LONG,
+            Duration::from_secs(60),
+        )
+        .await;
+        let reply = lines
+            .iter()
+            .find(|line| line.get("id") == Some(&serde_json::json!(5)))
+            .expect("answered");
+        assert_eq!(
+            reply.pointer("/result/isError"),
+            Some(&serde_json::json!(true)),
+            "{reply}"
+        );
+        assert!(reply.to_string().contains("stdio message limit"), "{reply}");
     }
 
     /// A `tools/list` request line with id `id`, padded with `pad` bytes.
