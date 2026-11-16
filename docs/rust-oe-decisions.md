@@ -259,7 +259,7 @@ Decisions recorded in this pass:
   query results, not whole-repo dumps): token estimates and budgets, `--format xml`, `changed:`,
   then outline, pack and a library `Renderer` trait. Not adopted: remote cloning, per-file
   processor commands, configs written as code, `--watch`, `--copy`, split output. CLI templates
-  are deferred to an owner decision.
+  are deferred past 0.2.0 (see Open gaps).
   - **Token estimates:** `bytes_div_4` only, with no tokenizer dependency (Claude's tokenizer is
     not available offline; tiktoken tables add megabytes and vet work). Responses name the
     estimator, so a later one is visible. The library and MCP budget the result text; the CLI
@@ -595,4 +595,4 @@ Decisions recorded in this pass:
 | No LICENSE file although every crate declares `license = "MIT"`; packages and release archives ship without the notice | standards §1 | **owner**: add `LICENSE` with the copyright holder line |
 | OCaml `import:` and `call:` queries use `(identifier)`, which tree-sitter-ocaml 0.24.2 lacks, so they error on `.ml` files | standards §4 | fix the queries (found during the outline work) |
 | Elixir, Haskell and Zig have no outline: their `def`/`func` queries match any identifier | standards §4 | rewrite those profiles' definition queries, or accept |
-| CLI templates (`--template`, minijinja) for custom rendering | API | **owner**: worth a new dependency, or stop at the library `Renderer` trait |
+| CLI templates (`--template`, minijinja) for custom rendering | API | deferred past 0.2.0 (2026-11-16): pack + `--pack-instructions`, `--format json \| jq` and `rdump::render::Renderer` cover the uses; templates would freeze contract field names a second time and add a dependency. Additive, so it can land in a minor release if users ask |
