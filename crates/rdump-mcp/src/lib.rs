@@ -1312,7 +1312,9 @@ impl McpHandler for RdumpServer {
                     &rdump::request::language_capability_matrix(),
                     "rdump language capability matrix".to_string(),
                 ),
-                _ => Err(McpError::tool_not_found(&name)),
+                // MCP 2025-06-18 ("Error Handling" under Tools): an unknown tool is
+                // `-32602` Invalid params; turbomcp's `tool_not_found` is `-32001`.
+                _ => Err(McpError::invalid_params(format!("Unknown tool: {name}"))),
             }
         }
     }
@@ -1398,7 +1400,9 @@ impl McpHandler for RdumpServer {
                 "search_workflow" => Ok(PromptResult::user(
                     "1. Validate the query.\n2. Explain it to confirm preset expansion and cost.\n3. Search with `output=summary` first.\n4. Escalate to `snippets` or `full` only when needed.\n5. Respect `schema_version`, diagnostics, and typed error codes in structured output.",
                 )),
-                _ => Err(McpError::prompt_not_found(&name)),
+                // MCP 2025-06-18 (Prompts, "Error Handling"): an invalid prompt name is
+                // `-32602` Invalid params; turbomcp's `prompt_not_found` is `-32003`.
+                _ => Err(McpError::invalid_params(format!("Unknown prompt: {name}"))),
             }
         }
     }
@@ -2515,7 +2519,16 @@ mod tests {
         let result = server
             .call_tool("no_such_tool", Value::Null, &RequestContext::stdio())
             .await;
-        assert!(result.is_err(), "unknown tools are a protocol error");
+        let err = result.expect_err("unknown tools are a protocol error");
+        // Eighth-pass audit: this was turbomcp's `-32001`, not the spec's `-32602`.
+        assert_eq!(err.jsonrpc_code(), -32602, "{err}");
+        assert!(err.to_string().contains("no_such_tool"), "{err}");
+
+        let prompt = server
+            .get_prompt("no_such_prompt", None, &RequestContext::stdio())
+            .await
+            .expect_err("unknown prompts are a protocol error");
+        assert_eq!(prompt.jsonrpc_code(), -32602, "{prompt}");
     }
 
     #[tokio::test]
