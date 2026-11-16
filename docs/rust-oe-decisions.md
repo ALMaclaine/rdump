@@ -283,6 +283,16 @@ Decisions recorded in this pass:
     means rewriting those profiles. The CLI computes outlines after the search from loaded
     content (the parse gate bounds the second parse). `--no-headers` keeps its documented
     meaning (`--format cat`). Outline inside XML and Markdown comes with `--format pack`.
+  - **Pack:** built from the existing pieces (the XML document writer, the snippet and outline
+    bodies), so there is one escaping path. The budget covers the whole pack: fixed parts
+    measured at their largest plus each document's own tree lines as an upper bound, so a pack
+    stays within `--token-budget` apart from the always-kept first document. Instructions
+    follow symlinks because the user names the path, unlike repository-controlled files. The
+    tree lists matched files only; a full-repo tree walk was not adopted. CLI only for now.
+  - **Renderer:** `anyhow::Result` like the rest of the public API. Not sealed, because
+    implementing it is the point (rust-api-semantic-boundaries rule 8); a default method can
+    be added later. The built-ins render `SearchResponse` directly rather than porting the
+    `SearchReport` formatters.
 - **Dependency types:** `rdump::evaluator` and `rdump::predicates` expose tree-sitter types and
   are `#[doc(hidden)]`, outside semver. `anyhow::Error` in the public API and `schemars`
   `JsonSchema` impls are accepted.

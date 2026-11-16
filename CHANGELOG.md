@@ -48,7 +48,10 @@ token_estimator}`, `CapabilityMetadata::token_estimator`, `Format::Xml`, `Predic
 and `SearchArgs::{token_budget, fail_over_budget}`; outline adds `OutputMode::Outline`
 (exhaustive), `SearchItem::Outline`, `OutlineEntry`, `SearchRequest::outline_all`,
 `LanguageInfo::outline`, `SearchArgs::outline_all` and `Format::Outline`. Struct literals must
-name the new fields; matches on `OutputMode` and `Format` need the new arms.
+name the new fields; matches on `OutputMode` and `Format` need the new arms. Pack adds
+`Format::Pack`, `PackStyle`, `PackContent`, `PackTree` and `SearchArgs::{pack_style,
+pack_content, pack_tree, pack_instructions}`; `rdump::render` and the `SearchItem::{path,
+tokens_estimate}` accessors are additive.
 `--format summary` lines gain a trailing `tokens_estimate=` column.
 
 ### Added: context for LLM prompts
@@ -81,6 +84,22 @@ name the new fields; matches on `OutputMode` and `Format` need the new arms.
   cancellation; `max_matches_per_file` caps definitions per item. `LanguageInfo::outline` and
   `rdump lang describe` report support: `signatures`, `partial` (HTML, CSS, SQL) or `none`
   (Elixir, Haskell, Zig).
+- **`--format pack`:** one prompt-ready document: a summary (query, root, content mode, files and
+  `files_omitted`, bytes, estimated tokens of the whole pack, status and truncation reason), a
+  tree of the matched files, one document per result, notes, and `--pack-instructions` text.
+  `--pack-style xml|markdown` (default xml; XML documents as in `--format xml`, always
+  well-formed), `--pack-content full|snippets|outline`, `--pack-tree matched|none`.
+  `--pack-instructions FILE` must be a UTF-8 regular file of at most 1 MiB, opened without
+  blocking (exit 2 otherwise, before searching). `--token-budget` covers the whole pack.
+  `--pack-*` without `--format pack` exits 2. CLI only.
+- **`rdump::render::Renderer`:** `render(&mut self, &SearchResponse, &mut dyn Write) ->
+  anyhow::Result<()>`, object safe and not sealed, with built-in `JsonRenderer` and
+  `XmlRenderer`; `SearchItem::path()` and `SearchItem::tokens_estimate()` accessors in
+  `rdump-contracts`.
+- **Fixed:** `--format markdown` used a fixed three-backtick fence, so a file containing a
+  ```` ``` ```` line closed its block and the rest of its text rendered as Markdown. The fence now
+  outgrows the longest backtick run in the text, and the info string keeps only plain
+  extension characters.
 - **Fixed:** OCaml `type:` never compiled (it used a node type the grammar lacks) and `module:`
   could not match a module name; both now capture definition names. OCaml `import:` and `call:`
   still use a node type the grammar lacks and error (open gap).
