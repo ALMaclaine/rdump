@@ -11,8 +11,10 @@
 //!
 //! Permits are granted in arrival order (a large file is not starved by a stream of small
 //! ones). A request larger than the capacity runs alone. A waiter gives up when its deadline
-//! passes, which the caller reports like a parse stopped by its budget; without a deadline it
-//! waits for the parses ahead of it, which are themselves bounded by the file size limit.
+//! passes, which the caller reports like a parse stopped by its budget, or when its search is
+//! cancelled (checked at least every [`POLL`]); otherwise it waits for the parses ahead of it,
+//! which are themselves bounded by the file size limit and stop when their own search is
+//! cancelled.
 //!
 //! A thread that already holds a permit (for example a caller keeping two [`FileContext`]s
 //! with cached trees) is admitted at once instead of waiting: it would otherwise wait for
@@ -25,6 +27,7 @@ use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
+use crate::SearchCancellationToken;
 use crate::limits::MAX_FILE_SIZE;
 
 /// Source bytes whose syntax trees may be held at once, across every search in the process.
@@ -117,11 +120,24 @@ impl ParseGate {
     ///
     /// Returns `None` if `deadline` passes first. A thread that already holds a permit is
     /// admitted at once (waiting could only end when it released its own permits).
+    #[cfg(test)]
     pub(crate) fn acquire(
         &'static self,
         weight: u64,
         deadline: Option<Instant>,
     ) -> Option<ParsePermit> {
+        self.acquire_unless_cancelled(weight, deadline, None)
+    }
+
+    /// [`acquire`](Self::acquire) that also gives up once `cancellation` is cancelled, so a
+    /// cancelled search does not keep waiting (and keep its search slot) behind other parses.
+    pub(crate) fn acquire_unless_cancelled(
+        &'static self,
+        weight: u64,
+        deadline: Option<Instant>,
+        cancellation: Option<&SearchCancellationToken>,
+    ) -> Option<ParsePermit> {
+        let cancelled = || cancellation.is_some_and(SearchCancellationToken::is_cancelled);
         let holder = std::thread::current().id();
         let mut state = self.lock();
         if state.holders.contains_key(&holder) {
@@ -139,7 +155,7 @@ impl ParseGate {
                 return Some(permit);
             }
             let now = Instant::now();
-            if deadline.is_some_and(|deadline| now >= deadline) {
+            if deadline.is_some_and(|deadline| now >= deadline) || cancelled() {
                 Self::abandon(&mut state, ticket);
                 drop(state);
                 self.changed.notify_all();
@@ -314,6 +330,36 @@ mod tests {
             elsewhere(gate, 4, soon(1_000)).is_some(),
             "the queue moved on"
         );
+    }
+
+    /// Eighth-pass audit: a waiter only watched its deadline, so a cancelled MCP search kept
+    /// waiting behind other parses (and kept its search slot) until the gate freed up.
+    #[test]
+    fn a_waiter_whose_search_is_cancelled_gives_up() {
+        let gate = leaked(4);
+        let holder = gate.acquire(4, None).expect("fits");
+        let token = SearchCancellationToken::new();
+        let waiter_token = token.clone();
+        let waiter = std::thread::spawn(move || {
+            let started = Instant::now();
+            let permit = gate.acquire_unless_cancelled(4, None, Some(&waiter_token));
+            (permit.is_none(), started.elapsed())
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        token.cancel();
+        // Without the cancellation check the waiter is admitted only when this releases.
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(3));
+            drop(holder);
+        });
+        let (gave_up, waited) = waiter.join().expect("join");
+        assert!(gave_up, "a cancelled waiter gets no permit");
+        assert!(
+            waited < Duration::from_secs(2),
+            "the waiter stopped soon after cancellation ({waited:?})"
+        );
+        releaser.join().expect("join releaser");
+        assert!(gate.acquire(4, soon(1_000)).is_some(), "the queue moved on");
     }
 
     /// Concurrent parses through [`crate::evaluator::FileContext`] never hold more than the

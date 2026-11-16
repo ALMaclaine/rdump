@@ -18,9 +18,9 @@ pub struct SearchExecutionPolicy {
     /// Bounded result-channel capacity for async streams
     /// (`RDUMP_SEARCH_CHANNEL_CAPACITY` or `RDUMP_ASYNC_CHANNEL_CAPACITY`; default 100).
     pub async_channel_capacity: usize,
-    /// Configured cancellation-check interval in candidates
-    /// (`RDUMP_CANCEL_CHECK_INTERVAL`; default 1). Reported by `config doctor`; the
-    /// engine currently checks cancellation before every candidate regardless.
+    /// Candidates between the engine's cancellation checks
+    /// (`RDUMP_CANCEL_CHECK_INTERVAL`; default 1, every candidate). Semantic parsing and
+    /// querying inside a file check the token whatever this says.
     pub cancellation_check_interval: usize,
 }
 
@@ -40,8 +40,11 @@ impl Default for SearchExecutionPolicy {
 
 /// Shared, clonable flag used to request cooperative cancellation of a search.
 ///
-/// Clones observe the same flag. Cancellation is one-way and is checked before each
-/// candidate file, so work already in progress for a file finishes first.
+/// Clones observe the same flag. Cancellation is one-way. The engine checks it during
+/// discovery, before each candidate file (see
+/// [`SearchExecutionPolicy::cancellation_check_interval`]), and during semantic parsing and
+/// querying; other work already in progress for a file (reading it, `contains:` and
+/// `matches:` scans, bounded by the file size limit) finishes first.
 #[derive(Debug, Clone, Default)]
 pub struct SearchCancellationToken {
     inner: Arc<AtomicBool>,

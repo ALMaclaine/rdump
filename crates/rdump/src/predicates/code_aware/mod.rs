@@ -41,9 +41,19 @@ pub struct CodeAwareSettings {
     /// The search's execution-budget clock; semantic parsing and querying stop when it
     /// runs out, not only when the per-file semantic budget does.
     pub(crate) search_clock: Option<Arc<crate::engine::SearchClock>>,
+    /// The search's cancellation token; semantic parsing and querying stop when it fires,
+    /// not only before the next candidate file.
+    pub(crate) cancellation: Option<crate::SearchCancellationToken>,
 }
 
 impl CodeAwareSettings {
+    /// Whether the search this evaluation belongs to was cancelled.
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.cancellation
+            .as_ref()
+            .is_some_and(crate::SearchCancellationToken::is_cancelled)
+    }
+
     /// When semantic work started now must stop: the earlier of the per-file semantic
     /// budget and the search's remaining execution budget.
     pub(crate) fn semantic_deadline(&self) -> Option<std::time::Instant> {
