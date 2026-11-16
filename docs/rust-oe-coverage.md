@@ -106,8 +106,8 @@ fixed; D5 needed no change (`rayon` is a dev-dependency); D3 (signals) is accept
 
 | Rule | Status | Where / decision |
 | --- | --- | --- |
-| FUZZ-1 boundary + invariants | implemented | `rql_parse` (no panic, bounded depth, classified error), `preset_expansion` (bounded memory via `-rss_limit_mb=2048`, config-class error) |
-| FUZZ-2 deterministic, side-effect free | implemented | `rql_parse` is pure; `preset_expansion` uses an explicit-config API (no host config) on a per-input temp project |
+| FUZZ-1 boundary + invariants | implemented | `rql_parse` (no panic, bounded depth, classified error), `preset_expansion` (bounded memory via `-rss_limit_mb=2048`, config-class error); context packing: `prompt_output` (well-formed XML, one document per result, content round-trip, Markdown fence containment across xml, pack, markdown and `XmlRenderer`), and `rql_parse` checks that accepted `changed:` values are never option-shaped |
+| FUZZ-2 deterministic, side-effect free | implemented | `rql_parse` is pure; `preset_expansion` uses an explicit-config API (no host config) on a per-input temp project; `prompt_output` builds its response templates once from a temp directory and is otherwise pure |
 | FUZZ-3 seeded corpus | implemented | `fuzz/corpus/*` with regression seeds; seeds of both targets replayed on every push by `tests/fuzz_seed_replay.rs`. Sixth pass: both targets ran 60 s without findings |
 | FUZZ-4 command/budget/owner | implemented | `cargo xtask fuzz <target>`; weekly `fuzz-smoke` (sixth pass: it could not pass, its offline build lacked the workspace graph), 30 s per target, artifacts kept 7 days, fails the run; triage owner = repository admin |
 | FUZZ-5 findings → regression | implemented | each fuzz-found crash has a seed under `regression-*` and an ordinary test |

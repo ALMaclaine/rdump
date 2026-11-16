@@ -289,6 +289,12 @@ Decisions recorded in this pass:
     stays within `--token-budget` apart from the always-kept first document. Instructions
     follow symlinks because the user names the path, unlike repository-controlled files. The
     tree lists matched files only; a full-repo tree walk was not adopted. CLI only for now.
+  - **Fuzzing:** `prompt_output` covers xml, pack, markdown and `XmlRenderer` (outline items
+    through `XmlRenderer`; `Format::Outline` itself is not fuzzed because it parses with
+    tree-sitter on every input). Its first run found nothing; `rql_parse`, extended for
+    `changed:` values, found that normalization could exceed the query byte limit
+    (`bounded_canonical_string`, corpus `regression-normalized-over-byte-limit`). The
+    fuzz-smoke lane runs `rql_parse`, `preset_expansion` and `prompt_output`.
   - **Renderer:** `anyhow::Result` like the rest of the public API. Not sealed, because
     implementing it is the point (rust-api-semantic-boundaries rule 8); a default method can
     be added later. The built-ins render `SearchResponse` directly rather than porting the

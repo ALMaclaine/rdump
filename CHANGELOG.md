@@ -112,6 +112,12 @@ every reported major change is listed here.
 
 ### Behavior changes
 
+- `rdump query normalize` and `rdump::parser::normalize_query` (and query simplification) refuse
+  with exit 2, `invalid query syntax: normalized query is N bytes; …`, when the canonical form
+  exceeds the 64 KiB query limit: alias expansion and quoting can lengthen a query, and they used
+  to print one that `rdump search` rejects (found by the `rql_parse` fuzz target). New cargo-fuzz
+  target `fuzz/prompt_output`; `rql_parse` also checks `changed:` values.
+
 - Result `fingerprint` values change once: they are now FNV-1a over a fixed encoding and stay
   reproducible across rdump builds, Rust releases, and platforms.
 - MCP: `null` limits mean the server maximum (`SERVER_MAX_*`), not unbounded; long string
