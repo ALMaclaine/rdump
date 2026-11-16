@@ -56,7 +56,10 @@ tokens_estimate}` accessors are additive. Pack diffs and content shaping add
 `DiagnosticKind::CommentRemoval` and the `rdump::content` additions are additive. MCP pack is
 additive: `rdump::pack`, `rdump::request::resolve_limits` (now public), and in rdump-mcp
 `types::{PackArgs, PackResponse, PackStyleOption, PackContentOption, PackTreeOption}`;
-`capability_metadata().stability` gains `mcp.pack` (provisional).
+`capability_metadata().stability` gains `mcp.pack` (provisional). The optional tokenizer adds
+`TokenEstimatorKind` (`#[non_exhaustive]`), `SearchRequest::token_estimator`,
+`CapabilityMetadata::token_estimators`, `SearchArgs::token_estimator`, `TokenEstimatorFlag`,
+`PackRequest::token_estimator`, `PackArgs::token_estimator` and `rdump::tokens::TokenCounter`.
 `--format summary` lines gain a trailing `tokens_estimate=` column. Also reported:
 `rdump::request::ResolvedLimits::max_total_tokens`; `rdump_mcp::types::SearchArgs::outline_all`;
 and `Format::{Paths, Cat, Find}` change discriminant (`as isize` casts) because the new formats
@@ -134,6 +137,16 @@ every reported major change is listed here.
   whole pack; each body is cut at a line to `max_bytes_per_file` and marked `truncated`. The
   continuation token is stateless (offset plus argument fingerprint) and refused for other
   arguments.
+- **Exact token counts (optional).** Builds with the `tokenizer` cargo feature (`cargo install
+  rdump --features tokenizer`, likewise `rdump-mcp`) accept `token_estimator: "o200k_base"`
+  (library, MCP `search` and `pack`) or `--token-estimator o200k` (CLI). Every token count and
+  token budget then uses OpenAI's `o200k_base` BPE (`bpe-openai`), including pack summaries,
+  documents and diffs, and responses report `token_estimator: "o200k_base"`;
+  `capability_metadata.token_estimators` lists what a build accepts. Without the feature the
+  request is `invalid_request` (CLI exit 2), never a silent fallback. The encoder is linear in
+  input length; its table loads on first use (about 30 ms, 70 MB). The feature adds about 33 MB
+  to each binary and is off by default, including in release archives.
+- **Fixed:** `capability_metadata().supported_outputs` now lists `outline`.
 - **`cargo binstall rdump rdump-mcp`** installs the release archives (`[package.metadata.binstall]`,
   tied to the release workflow's archive names by `tests/binstall_metadata.rs`).
 - **Fixed:** `--format markdown` used a fixed three-backtick fence, so a file containing a

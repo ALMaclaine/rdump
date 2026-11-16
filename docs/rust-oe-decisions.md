@@ -308,6 +308,20 @@ Decisions recorded in this pass:
     files. `max_total_bytes` is capped at 4 MiB, half the stdio message limit, so JSON escaping
     cannot push the reply over it. The library request carries explicit limits; the CLI passes
     only `--token-budget`, so its output is unchanged (a test compares them byte for byte).
+  - **Token estimates, revised (supersedes "bytes_div_4 only" above):** `bytes_div_4` stays the
+    default and needs nothing. Exact `o200k_base` counts are behind the off-by-default
+    `tokenizer` feature, using `bpe-openai`. `tiktoken-rs` was rejected: it panics on a
+    whitespace-only file between 100 KB and 1 MiB (its regex splitter overflows and the crate
+    unwraps the error) and is about 25x slower on long single-character runs. `bpe-openai` is
+    linear (10 MiB in 0.5 s) at the cost of a build script and about 33 MB of binary; on this
+    repository `bytes_div_4` overestimates by about 10%. An unavailable estimator is an error,
+    not a silent fallback, because a budget sized for exact counts must not quietly become an
+    estimate. `TokenEstimatorKind` is `#[non_exhaustive]`, an exception to the request-side rule:
+    requests only construct it, and more tokenizers are expected. The public
+    `print_report_output` keeps counting bytes; exact counts reach library users through the
+    pager, `rdump::pack` and `rdump::render`. Pack budgets under a real tokenizer count each
+    document's rendered text plus its tree lines (unshared, so conservative) and the fixed parts
+    as text, with the byte slack charged one token per byte.
   - **Fuzzing:** `prompt_output` covers xml, pack, markdown and `XmlRenderer` (outline items
     through `XmlRenderer`; `Format::Outline` itself is not fuzzed because it parses with
     tree-sitter on every input). Its first run found nothing; `rql_parse`, extended for
@@ -592,7 +606,7 @@ Decisions recorded in this pass:
 
 | Gap | Rule | Owner decision needed |
 | --- | --- | --- |
-| 180 cargo-vet exemptions are unaudited (179 from adoption, plus dev-only `roxmltree` for the XML tests); publisher trust expires 2027-11-14 | DEPS | review/replace with audits or imports; decide when `vet` becomes required |
+| 185 cargo-vet exemptions are unaudited (179 from adoption, dev-only `roxmltree` for the XML tests, 5 for the optional `tokenizer` feature); publisher trust expires 2027-11-14 | DEPS | review/replace with audits or imports; decide when `vet` becomes required |
 | Windows test lane informational; macOS/Windows/`/dev/full` tests not run in CI yet | CI-6 | promote after the first green runs |
 | MCP root confinement is opt-in and lexical (canonical prefix), not race-free | INPUT-5 | set `RDUMP_MCP_ALLOWED_ROOTS` in deployments; OS sandboxing if stronger isolation is needed |
 | Full `rust-oe check` not in GitHub CI (rust-oe-cli is on the private Kellnr registry); CI runs the offline `guidance-lock` subset, which cannot see upstream changes or recompute the config fingerprint | TOOLS | run `cargo xtask guidance` locally before release |
@@ -622,3 +636,4 @@ Decisions recorded in this pass:
 | Elixir, Haskell and Zig have no outline: their `def`/`func` queries match any identifier | standards §4 | rewrite those profiles' definition queries, or accept |
 | CLI templates (`--template`, minijinja) for custom rendering | API | deferred past 0.2.0 (2026-11-16): pack + `--pack-instructions`, `--format json \| jq` and `rdump::render::Renderer` cover the uses; templates would freeze contract field names a second time and add a dependency. Additive, so it can land in a minor release if users ask |
 | Zig `comment:` query is `(line_comment) @match`, but tree-sitter-zig names the node `comment`, so `comment:` on `.zig` files likely fails to compile | standards §4 | fix the query (found during comment removal) |
+| Release archives (`rdump`, `rdump-mcp`) are built without the `tokenizer` feature | DEPS, API | **owner**: decide whether agents get exact token counts by default (+33 MB per binary, 5 more vetted-by-exemption crates) |
