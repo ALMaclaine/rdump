@@ -110,15 +110,20 @@ This means you can ask for `struct:User`, and `rdump` will navigate the syntax t
 
 ### Comparison with Other Tools
 
-| Feature | `ripgrep` / `grep` | `semgrep` | **`rdump`** |
-| :--- | :--- | :--- | :--- |
-| **Search Paradigm** | Regex / Literal Text | Abstract Semantic Patterns | **Metadata + Content + Code Structure** |
-| **Primary Use Case**| Finding specific lines of text | Enforcing static analysis rules | **Interactive code exploration & filtering**|
-| **Speed** | Unmatched for text search | Fast for patterns | **Very fast; optimizes by layer** |
-| **Query `func:foo`** | `grep "func foo"` (noisy) | `pattern: function foo(...)` | `func:foo` (precise) |
-| **Query `size:>10kb`** | No | No | `size:>10kb` (built-in) |
-| **Query `hook:useState`** | `grep "useState"` (noisy) | `pattern: useState(...)` | `hook:useState` (precise) |
-| **Combine Filters** | Possible via shell pipes | Limited | **Natively via RQL (`&`, `|`, `!`)** |
+| Feature | `ripgrep` / `grep` | `semgrep` | `repomix` | **`rdump`** |
+| :--- | :--- | :--- | :--- | :--- |
+| **Search Paradigm** | Regex / Literal Text | Abstract Semantic Patterns | Whole-repo packing selected by globs | **Metadata + Content + Code Structure** |
+| **Primary Use Case**| Finding specific lines of text | Enforcing static analysis rules | Putting a whole repository into one prompt | **Selecting the code that matters, for people and agents**|
+| **Speed** | Unmatched for text search | Fast for patterns | Bounded by repository size | **Very fast; optimizes by layer** |
+| **Query `func:foo`** | `grep "func foo"` (noisy) | `pattern: function foo(...)` | No (globs only) | `func:foo` (precise) |
+| **Query `size:>10kb`** | No | No | No (a fixed maximum file size) | `size:>10kb` (built-in) |
+| **Query `hook:useState`** | `grep "useState"` (noisy) | `pattern: useState(...)` | No | `hook:useState` (precise) |
+| **Combine Filters** | Possible via shell pipes | Limited | Include/ignore globs | **Natively via RQL (`&`, `|`, `!`)** |
+| **Token budget** | No | No | `--token-budget` fails when over | `--token-budget` cuts the output; the library and MCP page the rest |
+| **Prompt-ready output** | No | No | XML, Markdown, JSON, plain; `--compress` signatures | `--format pack`, `xml`, `outline` (signatures of what matched) |
+| **Changed files** | No | No | Diffs and logs as extra sections | `changed:`, `changed:staged`, `changed:<rev>` as predicates |
+
+The tools also compose: `rdump search "ext:rs & !path:tests" --format paths | repomix --stdin` packs exactly the files an rdump query selects.
 
 ---
 
@@ -202,12 +207,25 @@ cargo install rdump
 Pre-compiled binaries for Linux, macOS, and Windows are available on the [**GitHub Releases**](https://github.com/almaclaine/rdump/releases) page. Download the appropriate archive, extract the `rdump` executable, and place it in a directory on your system's `PATH`.
 
 ### From Source
-To build `rdump` from source, you'll need `git` and the Rust toolchain.```sh
+To build `rdump` from source, you'll need `git` and the Rust toolchain.
+
+```sh
 git clone https://github.com/almaclaine/rdump.git
 cd rdump
 cargo build --release
 # The executable will be at ./target/release/rdump
-./target/release/rdump --help```
+./target/release/rdump --help
+```
+
+### As an MCP server (Claude Code and other agents)
+`rdump-mcp` exposes `search`, `validate_query`, `explain_query` and the language and predicate catalogs over MCP (stdio).
+
+```sh
+cargo install rdump-mcp
+claude mcp add rdump -e RDUMP_MCP_ALLOWED_ROOTS="$PWD" -- rdump-mcp
+```
+
+Other hosts take `{ "mcpServers": { "rdump": { "command": "rdump-mcp" } } }`. `RDUMP_MCP_ALLOWED_ROOTS` limits which directories a client may search; without it, a client can read anything the server process can (see `crates/rdump-mcp/README.md`).
 ---
 
 ## 4. Practical Recipes for Real-World Use

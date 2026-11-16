@@ -15,6 +15,12 @@ The server speaks MCP over stdin/stdout and takes no arguments except `--help` a
 { "mcpServers": { "rdump": { "command": "rdump-mcp" } } }
 ```
 
+With Claude Code:
+
+```sh
+claude mcp add rdump -e RDUMP_MCP_ALLOWED_ROOTS="$PWD" -- rdump-mcp
+```
+
 Set `RDUMP_MCP_ALLOWED_ROOTS` (a platform path list) to restrict which directories may be
 searched; see `docs/runtime-guide.md` for every `RDUMP_MCP_*` setting.
 
