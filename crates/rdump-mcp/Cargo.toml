@@ -33,3 +33,14 @@ workspace = true
 
 [package.metadata.docs.rs]
 all-features = true
+
+# `cargo binstall` downloads the release archive instead of compiling. Names follow the
+# release workflow (`$bin-$TAG-$TARGET.$ARCHIVE_EXT`, tag `v$VERSION`); checked by
+# `tests/binstall_metadata.rs`. Targets without an archive fall back to building.
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ target }{ archive-suffix }"
+bin-dir = "{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-fmt = "zip"

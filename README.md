@@ -203,6 +203,12 @@ If you have the Rust toolchain (`rustup`), you can install directly from Crates.
 cargo install rdump
 ```
 
+### With cargo-binstall
+[`cargo binstall`](https://github.com/cargo-bins/cargo-binstall) downloads the release archive for your platform instead of compiling (Linux x86_64, macOS, Windows x86_64; other targets fall back to building):
+```sh
+cargo binstall rdump rdump-mcp
+```
+
 ### From Pre-compiled Binaries
 Pre-compiled binaries for Linux, macOS, and Windows are available on the [**GitHub Releases**](https://github.com/almaclaine/rdump/releases) page. Download the appropriate archive, extract the `rdump` executable, and place it in a directory on your system's `PATH`.
 

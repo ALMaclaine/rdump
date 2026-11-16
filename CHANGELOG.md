@@ -100,6 +100,8 @@ every reported major change is listed here.
   anyhow::Result<()>`, object safe and not sealed, with built-in `JsonRenderer` and
   `XmlRenderer`; `SearchItem::path()` and `SearchItem::tokens_estimate()` accessors in
   `rdump-contracts`.
+- **`cargo binstall rdump rdump-mcp`** installs the release archives (`[package.metadata.binstall]`,
+  tied to the release workflow's archive names by `tests/binstall_metadata.rs`).
 - **Fixed:** `--format markdown` used a fixed three-backtick fence, so a file containing a
   ```` ``` ```` line closed its block and the rest of its text rendered as Markdown. The fence now
   outgrows the longest backtick run in the text, and the info string keeps only plain
