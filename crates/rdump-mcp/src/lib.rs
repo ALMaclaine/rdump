@@ -30,6 +30,8 @@ pub mod docs;
 pub mod languages;
 pub mod limits;
 #[doc(hidden)]
+pub mod pack;
+#[doc(hidden)]
 pub mod responses;
 #[doc(hidden)]
 pub mod search;
@@ -55,7 +57,8 @@ use turbomcp::prelude::*;
 use crate::responses::{tool_error_result, tool_result};
 use crate::search::{build_search_request, format_search_response_text};
 use crate::types::{
-    DescribeLanguageArgs, ExplainQueryArgs, SearchArgs, ValidateQueryArgs, ValidateQueryResponse,
+    DescribeLanguageArgs, ExplainQueryArgs, PackArgs, SearchArgs, ValidateQueryArgs,
+    ValidateQueryResponse,
 };
 
 static SEARCH_SESSION_COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -764,6 +767,64 @@ impl RdumpServer {
         .await
     }
 
+    /// Runs `pack`: builds the request on the blocking pool (allowed-root checks
+    /// canonicalize), then searches and renders in a search slot, cancelled with its
+    /// request. A pack is stateless: its continuation token names an offset, so no session
+    /// is cached.
+    async fn pack_tool(&self, args: PackArgs, request_id: Option<&str>) -> McpResult<ToolResult> {
+        let built = tokio::task::spawn_blocking(move || pack::build_pack_request(args))
+            .await
+            .map_err(|err| McpError::internal(format!("Pack setup task {}", join_failure(&err))))?;
+        let built = match built {
+            Ok(built) => built,
+            Err(err) => {
+                let error = rdump::request::contract_error(
+                    types::ErrorCode::InvalidRequest,
+                    err.to_string(),
+                    None,
+                    false,
+                    Some("Check the pack arguments against the tool schema.".to_string()),
+                );
+                return tool_error_result(
+                    &error,
+                    format!("Invalid pack request: {}", error.message),
+                );
+            },
+        };
+        let cancellation = rdump::SearchCancellationToken::new();
+        self.link_cancellation(request_id, &cancellation);
+        let mut cancel_on_drop = rdump::CancelOnDrop::new(cancellation.clone());
+        let Some(permit) = self.acquire_search_permit(request_id).await? else {
+            cancel_on_drop.disarm();
+            return search_cancelled_result();
+        };
+        if cancellation.is_cancelled() {
+            cancel_on_drop.disarm();
+            return search_cancelled_result();
+        }
+        let runtime = self.search_runtime.clone();
+        let task_cancellation = cancellation.clone();
+        let outcome = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            rdump::pack::render_pack(&runtime, &built.request, Some(task_cancellation))
+                .map(|output| {
+                    let response =
+                        pack::pack_response(&output, built.fingerprint, built.max_warnings);
+                    (output.text, response)
+                })
+                .map_err(|err| rdump::request::classify_error(&err))
+        })
+        .await
+        .map_err(|err| search_join_error(&err));
+        cancel_on_drop.disarm();
+        match outcome {
+            Ok(Ok((text, response))) => tool_result(&response, text),
+            Ok(Err(error)) | Err(error) => {
+                tool_error_result(&error, format!("Pack failed: {}", error.message))
+            },
+        }
+    }
+
     /// Runs a tool whose query explanation walks the repository (`validate_query`,
     /// `explain_query`) the way a search runs: on the blocking pool, in a search slot,
     /// under the server's default execution budget, and cancelled with its request.
@@ -1235,6 +1296,12 @@ impl McpHandler for RdumpServer {
             .with_schema(tool_schema::<SearchArgs>())
             .read_only(),
             Tool::new(
+                "pack",
+                "Search and return one prompt-ready document (XML or Markdown): a summary, a tree of the packed files, one document per result (full text, snippets or outline; optional git diffs and comment removal) and optional instructions. Cut to limits.max_results / max_total_bytes / max_total_tokens; page with continuation_token.",
+            )
+            .with_schema(tool_schema::<PackArgs>())
+            .read_only(),
+            Tool::new(
                 "list_languages",
                 "List supported languages and extensions for rdump semantic predicates.",
             )
@@ -1369,6 +1436,13 @@ impl McpHandler for RdumpServer {
                         "Check the tool schema for supported arguments and enums.",
                     ),
                 },
+                "pack" => match parse_args(args) {
+                    Ok(args) => self.pack_tool(args, Some(ctx.request_id.as_str())).await,
+                    Err(err) => invalid_arguments(
+                        &err,
+                        "Check the tool schema for supported arguments and enums.",
+                    ),
+                },
                 "list_languages" => self.list_languages_tool(),
                 "validate_query" => match parse_args(args) {
                     Ok(args) => {
@@ -1495,7 +1569,7 @@ impl McpHandler for RdumpServer {
                     "Start with `capability_metadata`, then `list_languages`, `validate_query`, and `explain_query` before a broad search. Prefer `output=summary` or `snippets`, keep default limits unless you need more, and inspect `schema_version` plus `error_mode` in responses.",
                 )),
                 "search_workflow" => Ok(PromptResult::user(
-                    "1. Validate the query.\n2. Explain it to confirm preset expansion and cost.\n3. Search with `output=summary` first.\n4. Use `output=outline` for definition signatures without bodies, and escalate to `snippets` or `full` only when needed; set `limits.max_total_tokens` to fit your context window and page with `continuation_token`.\n5. Respect `schema_version`, diagnostics, and typed error codes in structured output.",
+                    "1. Validate the query.\n2. Explain it to confirm preset expansion and cost.\n3. Search with `output=summary` first.\n4. Use `output=outline` for definition signatures without bodies, and escalate to `snippets` or `full` only when needed; set `limits.max_total_tokens` to fit your context window and page with `continuation_token`. When you need the files as one document for a prompt, call `pack` with the same query.\n5. Respect `schema_version`, diagnostics, and typed error codes in structured output.",
                 )),
                 // MCP 2025-06-18 (Prompts, "Error Handling"): an invalid prompt name is
                 // `-32602` Invalid params; turbomcp's `prompt_not_found` is `-32003`.

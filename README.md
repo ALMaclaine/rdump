@@ -224,7 +224,7 @@ cargo build --release
 ```
 
 ### As an MCP server (Claude Code and other agents)
-`rdump-mcp` exposes `search`, `validate_query`, `explain_query` and the language and predicate catalogs over MCP (stdio).
+`rdump-mcp` exposes `search`, `pack` (one prompt-ready document per call, paged with a continuation token), `validate_query`, `explain_query` and the language and predicate catalogs over MCP (stdio).
 
 ```sh
 cargo install rdump-mcp

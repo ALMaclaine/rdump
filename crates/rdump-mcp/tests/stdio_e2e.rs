@@ -230,6 +230,7 @@ async fn e2e_list_tools_contains_expected() -> anyhow::Result<()> {
 
     for expected in [
         "search",
+        "pack",
         "list_languages",
         "describe_language",
         "rql_reference",

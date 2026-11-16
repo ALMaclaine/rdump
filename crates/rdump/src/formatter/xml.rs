@@ -34,6 +34,7 @@ pub(super) fn print_xml_results(
                 index: index + 1,
                 result,
                 body: body.as_deref(),
+                body_truncated: false,
                 change: None,
             },
             &mut languages,
@@ -76,12 +77,14 @@ pub(super) struct DocumentParts<'a> {
     pub(super) result: &'a SearchResult,
     /// The text the document holds; `None` when the content was withheld.
     pub(super) body: Option<&'a str>,
+    /// Whether `body` was cut to the pack's per-document byte limit.
+    pub(super) body_truncated: bool,
     /// The file's change against the pack's diff base (`--pack-diff`).
     pub(super) change: Option<DocumentChange<'a>>,
 }
 
-/// Writes one `<document index path language matches [content_state] [status]
-/// [replaced_chars] tokens>` element holding the body in CDATA, then the file's `<diff>`
+/// Writes one `<document index path language matches [content_state] [status] [comments]
+/// [truncated] [replaced_chars] tokens>` element holding the body in CDATA, then the file's `<diff>`
 /// when its change carries one. A withheld body is written as an empty element (unless a
 /// diff follows); `tokens` is the [`crate::tokens`] estimate of the body.
 pub(super) fn write_document(
@@ -93,6 +96,7 @@ pub(super) fn write_document(
         index,
         result,
         body,
+        body_truncated,
         change,
     } = parts;
     let path = display_path_text(&result.path);
@@ -116,6 +120,9 @@ pub(super) fn write_document(
     }
     if let Some(comments) = comment_removal_label(result) {
         write!(start_tag, " comments=\"{comments}\"")?;
+    }
+    if body_truncated {
+        start_tag.push_str(" truncated=\"true\"");
     }
     let diff = change.and_then(|change| match change.change {
         FileChange::Modified { diff, truncated } => Some((change.base, diff.as_str(), *truncated)),

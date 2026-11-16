@@ -44,6 +44,7 @@ pub fn build_rql_reference() -> RqlReference {
             "Glob characters remain literal inside quoted predicate values unless the predicate itself is glob-aware.",
             "Unicode is preserved in quoted values; prefer exact quotes instead of shell escaping when possible.",
             "Responses estimate tokens (`tokens_estimate` per item, `estimated_tokens` per page, estimator `bytes_div_4`); `limits.max_total_tokens` ends a page at that many estimated tokens and returns a `continuation_token` for the rest.",
+            "The `pack` tool renders a search as one prompt-ready document (XML or Markdown summary, tree, documents, instructions), cut to `limits.max_results`, `max_total_bytes` (at most 4 MiB) and `max_total_tokens`, with each body cut to `max_bytes_per_file`; page with its `continuation_token`.",
             "`output: outline` returns each file's definition signatures without bodies: the definitions that contain a match, or all of them for whole-file matches and with `outline_all: true`. `limits.max_matches_per_file` caps the definitions per file; `describe_language` reports each language's `outline` support.",
         ]
         .into_iter()
@@ -113,6 +114,11 @@ pub fn build_sdk_reference() -> SdkReference {
                 .to_string(),
             description: "Collects matching paths without materializing SearchResult content."
                 .to_string(),
+        },
+        FunctionDoc {
+            name: "pack::render_pack".to_string(),
+            signature: "pack::render_pack(runtime: &SearchRuntime, request: &PackRequest, cancellation: Option<SearchCancellationToken>) -> Result<PackOutput>".to_string(),
+            description: "Searches and renders the results as one prompt-ready pack, cut to the request's limits; `summary.next_offset` continues it.".to_string(),
         },
         FunctionDoc {
             name: "explain_query".to_string(),
@@ -493,6 +499,7 @@ pub fn build_sdk_reference() -> SdkReference {
         "Use search_path_iter/search_paths when you only need matching file paths.",
         "Implement SearchBackend in external adapters when you need rdump to search a virtual workspace.",
         "Use explain_query to inspect preset expansion and evaluation stages before running a search.",
+        "Use pack::render_pack for one prompt-ready document (the library form of `--format pack`).",
         "RQL supports logical operators &, |, ! and parentheses.",
     ]
     .into_iter()

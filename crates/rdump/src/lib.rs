@@ -103,6 +103,8 @@ pub mod parser;
 pub mod planner;
 // Hidden from docs: exposes tree-sitter types (a 0.x dependency), so it is not part of
 // the semver-covered API. rdump-mcp and the test suites use it directly.
+/// Prompt-ready packs ([`pack::render_pack`]): the library form of `--format pack`.
+pub mod pack;
 #[doc(hidden)]
 pub mod predicates;
 pub mod render;

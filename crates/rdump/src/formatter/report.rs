@@ -225,6 +225,7 @@ pub fn print_report_output(
                 root: None,
                 instructions: None,
                 diffs: None,
+                max_body_bytes: None,
             };
             let plan = super::pack::PackPlan::new(
                 report,

@@ -635,18 +635,7 @@ fn render_search(
 /// Adds the outlines' diagnostics to `report`, and counts each outline stopped by its
 /// semantic budget as a semantic-budget exhaustion (exit 3).
 fn fold_outline_outcomes(report: &mut SearchReport, outlines: &[formatter::OutlinedResult]) {
-    for outlined in outlines {
-        report
-            .diagnostics
-            .extend(outlined.outline.diagnostics.iter().cloned());
-        if outlined
-            .outline
-            .skip_reasons
-            .contains(&crate::SemanticSkipReason::BudgetExhausted)
-        {
-            report.stats.semantic_budget_exhaustions += 1;
-        }
-    }
+    crate::pack::fold_outline_outcomes(report, outlines);
 }
 
 /// Rejects `--pack-*` flags without `--format pack`, where they would do nothing.
@@ -745,54 +734,13 @@ fn shape_content(
     args: &SearchArgs,
     code_aware: &crate::predicates::code_aware::CodeAwareSettings,
 ) -> Result<()> {
-    use crate::content::{CommentRemoval, DiagnosticKind, DiagnosticLevel};
-    if !args.remove_comments && !args.remove_empty_lines {
-        return Ok(());
-    }
-    let backend: std::sync::Arc<dyn crate::backend::SearchBackend> =
-        std::sync::Arc::new(crate::backend::RealFsSearchBackend);
-    let mut kept: std::collections::BTreeMap<&'static str, usize> =
-        std::collections::BTreeMap::new();
-    for result in report
-        .results
-        .iter_mut()
-        .filter(|result| result.content_available())
-    {
-        if args.remove_comments {
-            let stripped = crate::predicates::code_aware::comments::strip_result(
-                result,
-                std::sync::Arc::clone(&backend),
-                code_aware,
-            )?;
-            result.diagnostics.extend(stripped.diagnostics);
-            let (level, message) = match stripped.removal {
-                CommentRemoval::Removed { comments } => (
-                    DiagnosticLevel::Info,
-                    format!("removed {comments} comment(s)"),
-                ),
-                other @ (CommentRemoval::UnsupportedLanguage
-                | CommentRemoval::BudgetExhausted
-                | CommentRemoval::NotParsed
-                | CommentRemoval::ContentUnavailable) => {
-                    *kept.entry(other.as_str()).or_insert(0) += 1;
-                    (
-                        DiagnosticLevel::Warn,
-                        format!("comments kept: {}", other.as_str()),
-                    )
-                },
-            };
-            result.diagnostics.push(crate::SearchDiagnostic::new(
-                level,
-                DiagnosticKind::CommentRemoval,
-                message,
-                Some(result.path.clone()),
-            ));
-            result.content = stripped.text;
-        }
-        if args.remove_empty_lines {
-            result.content = crate::content::remove_empty_lines(&result.content);
-        }
-    }
+    let kept = crate::pack::shape_report(
+        report,
+        args.remove_comments,
+        args.remove_empty_lines,
+        std::sync::Arc::new(crate::backend::RealFsSearchBackend),
+        code_aware,
+    )?;
     if !kept.is_empty() {
         let files: usize = kept.values().sum();
         let reasons: Vec<String> = kept
@@ -877,7 +825,7 @@ fn render_pack(
     args: &SearchArgs,
     options: &SearchOptions,
     settings: RenderSettings,
-    mut writer: &mut dyn Write,
+    writer: &mut dyn Write,
 ) -> Result<Completeness> {
     let query = args.query.as_deref().unwrap_or("");
     let depth_is_default = args.max_depth.is_none();
@@ -921,55 +869,32 @@ fn render_pack(
         root: Some(args.root.as_path()),
         instructions: instructions.as_deref(),
         diffs: diffs.as_ref(),
+        max_body_bytes: None,
     };
-    let total = report.results.len();
-    let notes = formatter::pack_notes(&report, content);
-    // Every document is rendered once to find how many fit the budget, then the kept
-    // documents are rendered again over the cut report, whose status the summary shows.
-    let kept = match args.token_budget {
-        Some(budget) => {
-            let plan = formatter::PackPlan::new(
-                &report,
-                outlines.as_deref(),
-                pack_options,
-                notes.clone(),
-            )?;
-            plan.kept_within(
-                budget,
-                &pack_status(&Completeness::from_report(&report, depth_is_default), 0),
-            )?
+    let assembled = crate::pack::assemble(
+        report,
+        outlines,
+        pack_options,
+        crate::pack::PackLimits {
+            token_budget: args.token_budget,
+            ..crate::pack::PackLimits::default()
         },
-        None => total,
-    };
-    report.results.truncate(kept);
-    let outlines = outlines.map(|mut outlines| {
-        outlines.truncate(kept);
-        outlines
-    });
-    if let Some(outlines) = outlines.as_deref() {
-        fold_outline_outcomes(&mut report, outlines);
-    }
-    let mut completeness = Completeness::from_report(&report, depth_is_default);
-    if kept < total {
+        &|packed| {
+            let completeness = Completeness::from_report(packed, depth_is_default);
+            (completeness.status, completeness.truncation_reason)
+        },
+    )?;
+    writer.write_all(&assembled.bytes)?;
+    let kept_report = assembled.report;
+    let mut completeness = Completeness::from_report(&kept_report, depth_is_default);
+    if assembled.kept < assembled.total {
         completeness = completeness.cut_by_token_budget(0);
     }
-    let plan = formatter::PackPlan::new(&report, outlines.as_deref(), pack_options, notes)?;
-    let tokens = plan.write(&mut writer, kept, &pack_status(&completeness, total - kept))?;
-    maybe_log_diagnostics(&report.diagnostics);
+    maybe_log_diagnostics(&kept_report.diagnostics);
     if args.token_budget.is_some() {
-        completeness.estimated_tokens = Some(tokens);
+        completeness.estimated_tokens = Some(assembled.written.tokens);
     }
     Ok(completeness)
-}
-
-/// The status a pack's summary shows for `completeness`, with `files_omitted` results
-/// dropped by a budget cut.
-fn pack_status(completeness: &Completeness, files_omitted: usize) -> formatter::PackStatus {
-    formatter::PackStatus {
-        status: formatter::status_label(completeness.status),
-        truncation_reason: completeness.truncation_reason.clone(),
-        files_omitted,
-    }
 }
 
 /// A report after `--token-budget`: the kept results, the cut (when a budget was given),
