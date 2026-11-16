@@ -369,3 +369,38 @@ fn ocaml_type_and_module_predicates_match_definition_names() {
             .stdout(contains("shapes.ml"));
     }
 }
+
+/// Every output mode a request accepts, listed through an exhaustive match so a mode
+/// added later fails to compile here until it is listed.
+fn every_output_mode() -> Vec<OutputMode> {
+    let all = [
+        OutputMode::Paths,
+        OutputMode::Matches,
+        OutputMode::Snippets,
+        OutputMode::Full,
+        OutputMode::Summary,
+        OutputMode::Outline,
+    ];
+    for mode in all {
+        match mode {
+            OutputMode::Paths
+            | OutputMode::Matches
+            | OutputMode::Snippets
+            | OutputMode::Full
+            | OutputMode::Summary
+            | OutputMode::Outline => {},
+        }
+    }
+    all.to_vec()
+}
+
+#[test]
+fn capability_metadata_lists_every_output_mode_including_outline() {
+    let supported = rdump::request::capability_metadata().supported_outputs;
+    for mode in every_output_mode() {
+        assert!(
+            supported.contains(&mode),
+            "{mode:?} missing from {supported:?}"
+        );
+    }
+}

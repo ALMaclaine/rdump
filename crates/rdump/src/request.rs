@@ -92,6 +92,7 @@ pub fn capability_metadata() -> CapabilityMetadata {
             OutputMode::Snippets,
             OutputMode::Full,
             OutputMode::Summary,
+            OutputMode::Outline,
         ],
         default_context_lines: DEFAULT_CONTEXT_LINES,
         stability: vec![
