@@ -363,10 +363,11 @@ pub fn lint_query(query: &str, options: &SearchOptions) -> Result<Vec<String>> {
 ///
 /// # Errors
 ///
-/// Returns the parse error for an invalid query.
+/// Returns the parse error for an invalid query, and an `invalid query syntax` error when
+/// the canonical form would exceed [`parser::MAX_QUERY_BYTES`] (it would not parse again).
 pub fn simplify_query(query: &str) -> Result<String> {
     let ast = parser::parse_query(query)?;
-    Ok(simplify_ast(ast).to_canonical_string())
+    parser::bounded_canonical_string(&simplify_ast(ast))
 }
 
 /// Parse and simplify `query`, returning its [`StableAstNode`] as pretty JSON.
@@ -954,6 +955,30 @@ mod tests {
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
+
+    /// `rdump query normalize` prints `simplify_query`'s result: it must be a query a search
+    /// accepts, even when alias expansion makes it longer than the input.
+    #[test]
+    fn simplify_query_never_returns_a_query_that_does_not_parse() {
+        // Distinct values: simplification removes duplicate predicates.
+        let query = (0..parser::MAX_QUERY_PREDICATES)
+            .map(|index| format!("c:{index:04}{}", "a".repeat(54)))
+            .collect::<Vec<_>>()
+            .join(" & ");
+        assert!(parser::parse_query(&query).is_ok(), "fixture must parse");
+        match simplify_query(&query) {
+            Ok(simplified) => assert!(
+                parser::parse_query(&simplified).is_ok(),
+                "simplified query must parse"
+            ),
+            Err(error) => assert!(
+                error
+                    .to_string()
+                    .starts_with("invalid query syntax: normalized query is"),
+                "unexpected error: {error}"
+            ),
+        }
+    }
 
     #[derive(Debug)]
     struct FakeBackend {

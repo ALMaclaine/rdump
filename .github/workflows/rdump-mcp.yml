@@ -305,6 +305,7 @@ jobs:
         run: |
           cargo xtask fuzz rql_parse fuzz/corpus/rql_parse
           cargo xtask fuzz preset_expansion fuzz/corpus/preset_expansion
+          cargo xtask fuzz prompt_output fuzz/corpus/prompt_output
       - name: Retain crash artifacts
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
