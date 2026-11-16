@@ -1045,6 +1045,27 @@ mod tests {
         grace: Duration::from_secs(60),
     };
 
+    /// The stdio guide states the transport's request bounds as numbers; they are the values
+    /// enforced here (eighth-pass mutation testing: every bound test is relative to the
+    /// constants, so a changed constant passed the suite while the guide went stale).
+    #[test]
+    fn the_stdio_guide_states_the_enforced_request_bounds() {
+        let guide = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/mcp-stdio-guide.md"),
+        )
+        .expect("read the stdio guide");
+        let stated = format!(
+            "At most {MAX_IN_FLIGHT_REQUESTS} requests execute at once; up to \
+             {MAX_QUEUED_REQUESTS} more ({} MiB of request text) wait",
+            MAX_QUEUED_BYTES / (1024 * 1024)
+        );
+        assert_eq!(MAX_QUEUED_BYTES % (1024 * 1024), 0, "a whole number of MiB");
+        assert!(
+            guide.contains(&stated),
+            "the guide no longer says: {stated}"
+        );
+    }
+
     #[tokio::test]
     async fn duplicate_ids_are_rejected_and_number_and_string_ids_differ() {
         let root = tempfile::tempdir().expect("tempdir");
@@ -1607,6 +1628,106 @@ mod tests {
         assert!(
             line.contains(r#""result":{}"#),
             "small replies are unchanged: {line}"
+        );
+    }
+
+    /// A `tools/list` request line with id `id`, padded with `pad` bytes.
+    fn list_line(id: u64, pad: usize) -> String {
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "tools/list",
+            "params": {"_pad": "x".repeat(pad)},
+        })
+        .to_string()
+    }
+
+    /// Eighth-pass mutation testing: the queue bounds are inclusive (a request
+    /// that brings the queue to exactly `MAX_QUEUED_BYTES`, or to exactly
+    /// `MAX_QUEUED_REQUESTS`, is accepted), and the session tests could not
+    /// tell `>` from `>=`.
+    #[test]
+    fn the_wait_queue_bounds_are_inclusive() {
+        let server = RdumpServer::default();
+        let mut transport = Transport::new();
+        transport.handle_message(&server, INIT).expect("initialize");
+        // Nothing is dispatched here, so every request stays queued.
+        let mut queued = INIT.len();
+        let last = 4_u64;
+        for id in 1..last {
+            let line = list_line(id, MAX_QUEUED_BYTES / 4);
+            queued += line.len();
+            transport.handle_message(&server, &line).expect("queue");
+        }
+        let base = list_line(last, 0).len();
+        let exact = list_line(last, MAX_QUEUED_BYTES - queued - base);
+        assert_eq!(queued + exact.len(), MAX_QUEUED_BYTES);
+        transport.handle_message(&server, &exact).expect("queue");
+        assert!(
+            transport.pending.is_empty(),
+            "filling the byte bound exactly is accepted"
+        );
+        transport
+            .handle_message(&server, &list_line(last + 1, 0))
+            .expect("reject");
+        assert_eq!(transport.pending.len(), 1, "one byte more is overloaded");
+
+        let mut transport = Transport::new();
+        transport.handle_message(&server, INIT).expect("initialize");
+        for id in 1..u64::try_from(MAX_QUEUED_REQUESTS).expect("small") {
+            transport
+                .handle_message(&server, &list_line(id, 0))
+                .expect("queue");
+        }
+        assert_eq!(transport.queued.len(), MAX_QUEUED_REQUESTS);
+        assert!(
+            transport.pending.is_empty(),
+            "the request bound is inclusive"
+        );
+        transport
+            .handle_message(&server, &list_line(100_000, 0))
+            .expect("reject");
+        assert_eq!(transport.pending.len(), 1);
+    }
+
+    /// Eighth-pass mutation testing: the transport-error backlog keeps exactly
+    /// `MAX_UNANSWERED_ERROR_BACKLOG` lines and counts each one dropped past it.
+    #[test]
+    fn the_error_backlog_keeps_exactly_its_bound() {
+        let mut transport = Transport::new();
+        for index in 0..=super::MAX_UNANSWERED_ERROR_BACKLOG {
+            transport.push_error(index.to_string());
+        }
+        assert_eq!(transport.pending.len(), super::MAX_UNANSWERED_ERROR_BACKLOG);
+        assert_eq!(transport.replies_dropped, 1);
+    }
+
+    /// Eighth-pass mutation testing: a finished request frees its id, so the
+    /// client can send the same id again (inverting the generation check in
+    /// `finish` left the id "already in flight" forever, and passed the suite).
+    #[test]
+    fn a_finished_request_frees_its_id() {
+        let server = RdumpServer::default();
+        let mut transport = Transport::new();
+        transport.handle_message(&server, INIT).expect("initialize");
+        let line = list_line(7, 0);
+        transport.handle_message(&server, &line).expect("queue");
+        let key = super::request_id_key(&serde_json::json!(7));
+        let generation = *transport.running.get(&key).expect("tracked");
+        let reply = Reply {
+            id_key: key.clone(),
+            generation,
+            tool_call: false,
+            response: JsonRpcOutgoing::success(Some(serde_json::json!(7)), serde_json::json!({})),
+        };
+        assert!(transport.finish(&reply).expect("encode").is_some());
+        assert!(!transport.running.contains_key(&key), "the id is free");
+        transport
+            .handle_message(&server, &line)
+            .expect("queue again");
+        assert!(
+            transport.pending.is_empty(),
+            "the reused id is accepted, not rejected as in flight"
         );
     }
 
