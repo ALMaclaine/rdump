@@ -247,3 +247,26 @@ fn async_api_outside_tokio_is_an_error_not_a_panic() {
     let err = result.err().map(|err| err.to_string()).unwrap_or_default();
     assert!(err.contains("Tokio"), "{err}");
 }
+
+/// A file that matches through another branch still reports why a semantic predicate was
+/// skipped for it (eighth-pass mutation testing: dropping the reasons passed every test).
+#[test]
+fn matched_files_report_why_semantic_predicates_were_skipped() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("notes.txt"), "plain text\n").expect("write");
+    let results = rdump::search(
+        "ext:txt & !func:main",
+        SearchOptions {
+            root: dir.path().to_path_buf(),
+            ..Default::default()
+        },
+    )
+    .expect("search");
+    assert_eq!(results.len(), 1);
+    assert_eq!(
+        results
+            .first()
+            .map(|result| result.semantic_skip_reasons().to_vec()),
+        Some(vec![rdump::SemanticSkipReason::UnsupportedLanguage])
+    );
+}
