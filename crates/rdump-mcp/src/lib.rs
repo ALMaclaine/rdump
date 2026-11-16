@@ -293,6 +293,9 @@ impl RdumpServer {
             cancel_on_drop.disarm();
             return search_cancelled_result();
         };
+        // The wait for a search slot only: measured after the search, it included the
+        // search's own run time, so every slow search reported `queue_overload`.
+        let queue_wait_millis = elapsed_millis(queue_wait_started);
         if cancellation.is_cancelled() {
             cancel_on_drop.disarm();
             return search_cancelled_result();
@@ -341,7 +344,7 @@ impl RdumpServer {
 
         match response {
             Ok(Ok((mut response, session))) => {
-                response.stats.semaphore_wait_millis = elapsed_millis(queue_wait_started);
+                response.stats.semaphore_wait_millis = queue_wait_millis;
                 self.maybe_attach_queue_overload_diagnostic(&mut response);
                 // Without a cached session (cancelled, or too large to keep),
                 // `next_offset` still lets the client rerun from that offset.
@@ -387,6 +390,7 @@ impl RdumpServer {
             }
             return search_cancelled_result();
         };
+        let queue_wait_millis = elapsed_millis(queue_wait_started);
         let progress = request_id.and_then(|request_id| self.progress_emitter(request_id));
 
         let response = tokio::task::spawn_blocking({
@@ -421,7 +425,7 @@ impl RdumpServer {
                 return tool_error_result(&error, text);
             },
         };
-        response.stats.semaphore_wait_millis = elapsed_millis(queue_wait_started);
+        response.stats.semaphore_wait_millis = queue_wait_millis;
         self.maybe_attach_queue_overload_diagnostic(&mut response);
         let text = format_search_response_text(&response);
         tool_result(&response, text)
@@ -635,6 +639,7 @@ impl RdumpServer {
             ),
             path: None,
         });
+        response.stats.diagnostics = response.stats.diagnostics.saturating_add(1);
     }
 
     fn session_cache_text(&self) -> String {
@@ -2721,5 +2726,80 @@ mod tests {
         assert_eq!(error.code, types::ErrorCode::SearchExecution, "{error:?}");
         assert_ne!(error.field.as_deref(), Some("continuation_token"));
         assert!(error.message.contains("denied"), "{}", error.message);
+    }
+
+    /// A backend whose reads take `delay`, for a search that runs longer than the
+    /// queue-overload threshold.
+    #[derive(Debug)]
+    struct SlowRead {
+        inner: FakeBackend,
+        delay: Duration,
+    }
+
+    impl SearchBackend for SlowRead {
+        fn normalize_root(&self, root: &Path) -> Result<PathBuf> {
+            self.inner.normalize_root(root)
+        }
+        fn discover(&self, request: &DiscoveryRequest) -> Result<DiscoveryReport> {
+            self.inner.discover(request)
+        }
+        fn normalize_path(
+            &self,
+            root: &Path,
+            display_root: &Path,
+            path: &Path,
+        ) -> Result<BackendPathIdentity> {
+            self.inner.normalize_path(root, display_root, path)
+        }
+        fn stat(&self, path: &Path) -> Result<BackendMetadata> {
+            self.inner.stat(path)
+        }
+        fn read_bytes(&self, path: &Path) -> Result<Vec<u8>> {
+            std::thread::sleep(self.delay);
+            self.inner.read_bytes(path)
+        }
+    }
+
+    /// Eighth-pass audit (OBS): `semaphore_wait_millis` was measured after the search
+    /// finished, so it was the whole request time, and a lone search that ran longer than
+    /// the 200 ms threshold carried a `queue_overload` diagnostic although it never
+    /// waited; the added diagnostic was also missing from `stats.diagnostics`.
+    #[tokio::test]
+    async fn a_slow_search_that_never_queued_reports_no_queue_wait() {
+        let root = PathBuf::from("/virtual");
+        let backend = SlowRead {
+            inner: FakeBackend::new(
+                root.clone(),
+                [(PathBuf::from("a.txt"), b"hello\n".to_vec())],
+            ),
+            delay: Duration::from_millis(400),
+        };
+        let server =
+            RdumpServer::with_search_runtime(rdump::SearchRuntime::with_backend(Arc::new(backend)));
+        let response = decode_response(
+            server
+                .search_tool(one_per_page(&root), None)
+                .await
+                .expect("a search result"),
+        );
+        assert!(
+            response.stats.semaphore_wait_millis < 200,
+            "{}",
+            response.stats.semaphore_wait_millis
+        );
+        assert!(
+            response
+                .diagnostics
+                .iter()
+                .all(|diagnostic| diagnostic.kind != "queue_overload"),
+            "{:?}",
+            response.diagnostics
+        );
+        assert_eq!(response.stats.diagnostics, response.diagnostics.len());
+
+        let mut overloaded = response;
+        overloaded.stats.semaphore_wait_millis = u64::MAX;
+        server.maybe_attach_queue_overload_diagnostic(&mut overloaded);
+        assert_eq!(overloaded.stats.diagnostics, overloaded.diagnostics.len());
     }
 }
