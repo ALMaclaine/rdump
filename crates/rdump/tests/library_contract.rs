@@ -199,6 +199,47 @@ fn readme_search_options_example_runs() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Eighth-pass audit (OBS): discovery walked the tree twice and both walks reported an
+/// unreadable directory, so every one appeared twice in the diagnostics (with no `path`)
+/// while `unreadable_entries` said 1.
+#[cfg(unix)]
+#[test]
+fn an_unreadable_directory_is_reported_once_with_its_path() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    std::fs::write(temp.path().join("a.txt"), "x").expect("fixture");
+    let locked = temp.path().join("locked");
+    std::fs::create_dir_all(&locked).expect("dir");
+    std::fs::write(locked.join("b.txt"), "x").expect("fixture");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    let readable_anyway = std::fs::read_dir(&locked).is_ok();
+    let report = rdump::search_with_stats(
+        "ext:txt",
+        SearchOptions {
+            root: temp.path().to_path_buf(),
+            ..Default::default()
+        },
+    );
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    if readable_anyway {
+        return;
+    }
+    let report = report.expect("report");
+    let warnings: Vec<_> = report
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.message.starts_with("Could not access entry"))
+        .collect();
+    assert_eq!(report.stats.unreadable_entries, 1, "{warnings:?}");
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    let path = warnings
+        .first()
+        .and_then(|warning| warning.path.as_deref())
+        .expect("the warning names the directory");
+    assert!(path.ends_with("locked"), "{path:?}");
+}
+
 /// `search_all_async` failed the whole search on one unreadable file while the sync
 /// `search` skipped it; both now follow `error_mode`.
 #[cfg(all(unix, feature = "async"))]
