@@ -19,6 +19,7 @@
 
 - Start with `validate_query`, then `explain_query`, then `search`.
 - Prefer `output=summary` or `output=paths` first.
+- Use `output=outline` to see a file's definitions (signatures without bodies) before reading it in full; `outline_all=true` lists every definition, not only those containing a match.
 - Keep default limits unless a host explicitly needs more output.
 - Treat `schema_version` as the contract key for structured payloads.
 - Follow `continuation_token` exactly as returned; tokens are versioned and carry a staleness checksum (not tamper protection: they only name sessions cached in this process).

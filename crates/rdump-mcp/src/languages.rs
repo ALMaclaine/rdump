@@ -118,6 +118,11 @@ fn language_info_from_profile(profile: CanonicalLanguageProfile) -> LanguageInfo
             content,
             semantic,
         },
+        outline: rdump::predicates::code_aware::profiles::outline_support_for_language(
+            profile.profile.name,
+        )
+        .as_str()
+        .to_string(),
         semantic_caveats: rdump::predicates::code_aware::profiles::semantic_caveats_for_id(
             profile.id,
         )

@@ -114,6 +114,35 @@ impl FileContext {
         }
     }
 
+    /// A context for a file whose content was already loaded (for example a
+    /// materialized result), so it is not read again. Parses still go through the
+    /// parse gate.
+    pub(crate) fn with_loaded_content(
+        display_path: PathBuf,
+        resolved_path: PathBuf,
+        backend: Arc<dyn SearchBackend>,
+        content: LoadedContent,
+    ) -> Self {
+        let root = resolved_path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
+        FileContext {
+            display_path,
+            path: resolved_path,
+            root,
+            backend,
+            metadata: None,
+            content: Some(content),
+            tree: None,
+            parse_permit: None,
+            tree_language_key: None,
+            sql_profile_key: None,
+            diagnostics: Vec::new(),
+            semantic_skip_reasons: Vec::new(),
+        }
+    }
+
     /// The backend used for metadata and content reads.
     pub fn backend(&self) -> &Arc<dyn SearchBackend> {
         &self.backend

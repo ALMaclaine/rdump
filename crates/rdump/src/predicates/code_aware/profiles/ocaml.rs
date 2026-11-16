@@ -15,10 +15,11 @@ pub(super) fn create_ocaml_profile() -> LanguageProfile {
 
     set_query(&mut queries, PredicateKey::Def, def_query.to_string());
     set_query(&mut queries, PredicateKey::Func, def_query.to_string());
+    // Type definitions: `type color = ...` captures `color`.
     set_query(
         &mut queries,
         PredicateKey::Type,
-        "(identifier) @match".to_string(),
+        "(type_binding name: (type_constructor) @match)".to_string(),
     );
 
     // `open Module` treated as import; match identifiers.
@@ -35,11 +36,11 @@ pub(super) fn create_ocaml_profile() -> LanguageProfile {
         "(identifier) @match".to_string(),
     );
 
-    // Module definitions in OCaml
+    // Module definitions: `module Stack = struct ... end` captures `Stack`.
     set_query(
         &mut queries,
         PredicateKey::Module,
-        "(module_definition) @match".to_string(),
+        "(module_binding (module_name) @match)".to_string(),
     );
 
     // Comments / Strings

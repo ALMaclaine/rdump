@@ -44,6 +44,7 @@ pub fn build_rql_reference() -> RqlReference {
             "Glob characters remain literal inside quoted predicate values unless the predicate itself is glob-aware.",
             "Unicode is preserved in quoted values; prefer exact quotes instead of shell escaping when possible.",
             "Responses estimate tokens (`tokens_estimate` per item, `estimated_tokens` per page, estimator `bytes_div_4`); `limits.max_total_tokens` ends a page at that many estimated tokens and returns a `continuation_token` for the rest.",
+            "`output: outline` returns each file's definition signatures without bodies: the definitions that contain a match, or all of them for whole-file matches and with `outline_all: true`. `limits.max_matches_per_file` caps the definitions per file; `describe_language` reports each language's `outline` support.",
         ]
         .into_iter()
         .map(String::from)

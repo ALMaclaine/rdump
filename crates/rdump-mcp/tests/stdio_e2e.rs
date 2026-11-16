@@ -533,6 +533,78 @@ async fn e2e_search_token_budget_pages_by_estimated_tokens() -> anyhow::Result<(
 }
 
 #[tokio::test]
+async fn e2e_search_outline_lists_signatures_without_bodies() -> anyhow::Result<()> {
+    let client = initialized_client().await?;
+    let dir = tempdir()?;
+    fs::write(
+        dir.path().join("lib.rs"),
+        "pub struct Point { x: i32 }\n\npub fn alpha(x: u32) -> u32 {\n    let secret_body = x;\n    secret_body\n}\n\nfn beta() {}\n",
+    )?;
+
+    let search = |outline_all: bool| {
+        let mut args = HashMap::new();
+        drop(args.insert("query".to_string(), json!("func:alpha")));
+        drop(args.insert(
+            "root".to_string(),
+            json!(dir.path().to_string_lossy().to_string()),
+        ));
+        drop(args.insert("output".to_string(), json!("outline")));
+        drop(args.insert("outline_all".to_string(), json!(outline_all)));
+        args
+    };
+
+    let matched = extract_structured_content(
+        &client
+            .call_tool("search", Some(search(false)), None)
+            .await?,
+    )?;
+    let item = matched
+        .get("results")
+        .and_then(|v| v.as_array())
+        .and_then(|results| results.first())
+        .context("one result")?;
+    ensure!(
+        item.get("kind").and_then(|v| v.as_str()) == Some("outline"),
+        "{matched}"
+    );
+    let definitions = item
+        .get("definitions")
+        .and_then(|v| v.as_array())
+        .context("definitions")?;
+    let signatures: Vec<&str> = definitions
+        .iter()
+        .filter_map(|definition| definition.get("signature").and_then(|v| v.as_str()))
+        .collect();
+    ensure!(
+        signatures == ["pub fn alpha(x: u32) -> u32"],
+        "only the matched function is listed, without its body: {matched}"
+    );
+    ensure!(
+        item.get("tokens_estimate").and_then(|v| v.as_u64()) == Some(7),
+        "the estimate covers the signature text: {matched}"
+    );
+    ensure!(!matched.to_string().contains("secret_body"), "{matched}");
+
+    let all =
+        extract_structured_content(&client.call_tool("search", Some(search(true)), None).await?)?;
+    let names: Vec<&str> = all
+        .get("results")
+        .and_then(|v| v.as_array())
+        .and_then(|results| results.first())
+        .and_then(|first| first.get("definitions"))
+        .and_then(|v| v.as_array())
+        .context("definitions")?
+        .iter()
+        .filter_map(|definition| definition.get("name").and_then(|v| v.as_str()))
+        .collect();
+    ensure!(
+        names == ["Point", "alpha", "beta"],
+        "outline_all lists every definition in source order: {all}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn e2e_search_continuation_token_pages_without_rerun_from_client() -> anyhow::Result<()> {
     let client = initialized_client().await?;
     let dir = tempdir()?;

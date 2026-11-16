@@ -7,7 +7,7 @@
 pub use rdump_contracts::{
     CapabilityMetadata, ContractError, ErrorCode, ErrorEnvelope, ErrorMode, ExecutionProfile,
     FieldDoc, FunctionDoc, LanguageCapabilityMatrix, LanguageInfo, LanguagePredicates, LimitValue,
-    Limits, LineEndingMode, MatchInfo, OutputMode, PathDisplayMode, PredicateCatalog,
+    Limits, LineEndingMode, MatchInfo, OutlineEntry, OutputMode, PathDisplayMode, PredicateCatalog,
     ProgressEvent, RqlReference, SCHEMA_VERSION, SdkReference, SearchDiagnostic, SearchItem,
     SearchRequest, SearchResponse, SearchStats, SemanticMatchMode, Snippet, SnippetMode,
     SqlDialectOption, TypeDoc, ValidateQueryResponse,
@@ -34,7 +34,8 @@ pub struct SearchArgs {
     pub sql_dialect: Option<SqlDialectOption>,
     /// Fail instead of falling back to generic SQL when a dialect parser fails (default false).
     pub sql_strict: Option<bool>,
-    /// Result shape: paths, matches, snippets, full, or summary.
+    /// Result shape: paths, matches, snippets, full, summary, or outline (definition
+    /// signatures without bodies).
     pub output: Option<OutputMode>,
     /// Output limits; omitted fields use the defaults and `null` means the server maximum.
     /// Unknown limit names are rejected.
@@ -85,6 +86,9 @@ pub struct SearchArgs {
     pub line_endings: Option<LineEndingMode>,
     /// Include matched text in match items (default true).
     pub include_match_text: Option<bool>,
+    /// With `output: outline`, list every definition in each matched file instead of only
+    /// the definitions that contain a match (default false).
+    pub outline_all: Option<bool>,
 }
 
 /// Arguments of the `describe_language` tool.

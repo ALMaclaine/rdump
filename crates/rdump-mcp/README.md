@@ -61,6 +61,7 @@ searched; see `docs/runtime-guide.md` for every `RDUMP_MCP_*` setting.
 - Default limits come from `capability_metadata`.
 - Error handling defaults to `skip_errors`.
 - Prefer `summary` or `paths` for broad repo scans before escalating to `full`.
+- `output: "outline"` returns definition signatures without bodies (`definitions` per item: `kind`, `name`, `start_line`, `end_line`, `signature`); by default the definitions containing a match, or all of them with `outline_all: true`. `describe_language` reports each language's `outline` support (`signatures`, `partial`, `none`).
 - Responses estimate tokens (`bytes_div_4`): each text-carrying item has `tokens_estimate` and each page `estimated_tokens`. Set `limits.max_total_tokens` to end a page at that many estimated tokens (`truncation_reason: "token_budget"`) and fetch the rest with `continuation_token`.
 
 ## Host expectations

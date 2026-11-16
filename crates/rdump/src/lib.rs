@@ -2050,6 +2050,14 @@ pub struct SearchArgs {
         feature = "cli",
         arg(
             long,
+            help = "With --format outline, list every definition in each matched file, not only those containing a match"
+        )
+    )]
+    pub outline_all: bool,
+    #[cfg_attr(
+        feature = "cli",
+        arg(
+            long,
             short = 'C',
             value_name = "LINES",
             help = "Show LINES of context around matches for --format=hunks"
@@ -2275,6 +2283,8 @@ pub enum Format {
     Json,
     /// XML documents for LLM prompts; always well-formed, file text in CDATA
     Xml,
+    /// Definition signatures without bodies, one line each (see --outline-all)
+    Outline,
     /// A simple list of matching file paths
     Paths,
     /// Raw concatenated file content, byte-exact for piping (terminal controls are not neutralized)

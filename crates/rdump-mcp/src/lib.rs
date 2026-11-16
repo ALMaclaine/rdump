@@ -1230,7 +1230,7 @@ impl McpHandler for RdumpServer {
         vec![
             Tool::new(
                 "search",
-                "Search codebases using rdump + RQL. Output modes: paths|matches|snippets|full|summary. A null limit means the server maximum.",
+                "Search codebases using rdump + RQL. Output modes: paths|matches|snippets|full|summary|outline. A null limit means the server maximum.",
             )
             .with_schema(tool_schema::<SearchArgs>())
             .read_only(),
@@ -1495,7 +1495,7 @@ impl McpHandler for RdumpServer {
                     "Start with `capability_metadata`, then `list_languages`, `validate_query`, and `explain_query` before a broad search. Prefer `output=summary` or `snippets`, keep default limits unless you need more, and inspect `schema_version` plus `error_mode` in responses.",
                 )),
                 "search_workflow" => Ok(PromptResult::user(
-                    "1. Validate the query.\n2. Explain it to confirm preset expansion and cost.\n3. Search with `output=summary` first.\n4. Escalate to `snippets` or `full` only when needed; set `limits.max_total_tokens` to fit your context window and page with `continuation_token`.\n5. Respect `schema_version`, diagnostics, and typed error codes in structured output.",
+                    "1. Validate the query.\n2. Explain it to confirm preset expansion and cost.\n3. Search with `output=summary` first.\n4. Use `output=outline` for definition signatures without bodies, and escalate to `snippets` or `full` only when needed; set `limits.max_total_tokens` to fit your context window and page with `continuation_token`.\n5. Respect `schema_version`, diagnostics, and typed error codes in structured output.",
                 )),
                 // MCP 2025-06-18 (Prompts, "Error Handling"): an invalid prompt name is
                 // `-32602` Invalid params; turbomcp's `prompt_not_found` is `-32003`.
@@ -2596,6 +2596,7 @@ mod tests {
                         path_display: None,
                         line_endings: None,
                         include_match_text: None,
+                        outline_all: None,
                     },
                     None,
                 )
@@ -2656,6 +2657,7 @@ mod tests {
                         path_display: None,
                         line_endings: None,
                         include_match_text: None,
+                        outline_all: None,
                     },
                     None,
                 )
@@ -2714,6 +2716,7 @@ mod tests {
                         path_display: None,
                         line_endings: None,
                         include_match_text: None,
+                        outline_all: None,
                     },
                     None,
                 )

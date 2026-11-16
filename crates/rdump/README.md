@@ -434,6 +434,7 @@ The primary command. Can be omitted (`rdump search "ext:rs"` is the same as `rdu
 | `markdown`| Wraps results in Markdown, useful for reports. |
 | `json` | Machine-readable JSON output with file paths and content. |
 | `xml` | `<documents>` with one `<document>` per file (path, language, match count, estimated tokens) and the text in CDATA, laid out for LLM prompts. Always well-formed: a file cannot close its own `<content>`, and characters XML 1.0 forbids become U+FFFD (counted in `replaced_chars`). |
+| `outline` | Definition signatures without bodies, one `L<start>-<end>  <kind>  <signature>` line per definition under a `File:` header: the definitions that contain a match (a `func:` match lists that function and the class or `impl` around it), or every definition for a whole-file match or with `--outline-all`. Support per language is shown by `rdump lang describe` (`signatures`, `partial`, or `none`). |
 | `paths` | A simple, newline-separated list of matching file paths. Perfect for piping. |
 | `cat` | Concatenated content of all matching files. |
 | `find` | `ls -l`-style output with permissions, size, modified date, and path. |

@@ -262,6 +262,8 @@ pub enum OutputMode {
     Full,
     /// Per-file match counts without match data.
     Summary,
+    /// Definition signatures (without bodies) per file; see [`SearchItem::Outline`].
+    Outline,
 }
 
 /// SQL dialect used to select the tree-sitter grammar for `.sql` files.
@@ -649,6 +651,10 @@ pub struct SearchRequest {
     /// Include matched text in match items (default true).
     #[serde(default = "default_true")]
     pub include_match_text: bool,
+    /// With `output: outline`, list every definition in each matched file instead of
+    /// only the definitions that contain a match.
+    #[serde(default)]
+    pub outline_all: bool,
 }
 
 impl Default for SearchRequest {
@@ -684,6 +690,7 @@ impl Default for SearchRequest {
             path_display: None,
             line_endings: None,
             include_match_text: default_true(),
+            outline_all: false,
         }
     }
 }
@@ -1040,6 +1047,38 @@ pub enum SearchItem {
         /// Whether this item was shortened by limits.
         item_truncated: bool,
     },
+    /// Definition signatures (without bodies) in a matched file.
+    ///
+    /// By default `definitions` lists the definitions that contain a match (a `func:`
+    /// match lists that function and any class or module around it); a whole-file
+    /// match lists every definition, as does [`SearchRequest::outline_all`].
+    Outline {
+        /// Rendered path.
+        path: String,
+        /// File identity.
+        file: FileIdentity,
+        /// Opaque change-detection token.
+        fingerprint: String,
+        /// Definitions in source order.
+        definitions: Vec<OutlineEntry>,
+        /// Estimated tokens of the definitions' `signature` text (see [`TOKEN_ESTIMATOR`]);
+        /// always present for this kind.
+        #[serde(default)]
+        tokens_estimate: Option<usize>,
+        /// Whether the file matched as a whole.
+        whole_file_match: bool,
+        /// Whole-file or ranged match.
+        result_kind: ResultKind,
+        /// Content load state, when applicable.
+        content_state: Option<String>,
+        /// Diagnostics recorded for this file.
+        diagnostic_count: usize,
+        /// Why semantic predicates (or the outline itself) were skipped for this file.
+        semantic_skip_reasons: Vec<SemanticSkipReason>,
+        /// Whether `definitions` was capped by `max_matches_per_file`, a signature was
+        /// shortened, or the outline stopped at its time budget.
+        item_truncated: bool,
+    },
     /// An item kind introduced by a newer rdump that this version does not know; its
     /// fields are discarded. Never produced by rdump; serializing it is an error.
     #[serde(other, skip_serializing)]
@@ -1069,6 +1108,27 @@ pub struct MatchInfo {
     pub text: Option<String>,
     /// Whether `text` was cut by `max_match_bytes`.
     pub text_truncated: bool,
+}
+
+/// One definition in a [`SearchItem::Outline`].
+///
+/// Like [`MatchInfo`], an unchecked data-transfer type.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct OutlineEntry {
+    /// The predicate whose query found the definition (`func`, `class`, `struct`, ...;
+    /// `def` when only the generic definition query did).
+    pub kind: String,
+    /// The definition's name as written in the source.
+    pub name: String,
+    /// First line of the definition (1-indexed).
+    pub start_line: usize,
+    /// Last line of the definition, body included (1-indexed, inclusive).
+    pub end_line: usize,
+    /// The definition's text up to its body, with whitespace runs collapsed to one
+    /// space; the first line when the grammar has no body to split off.
+    pub signature: String,
+    /// Whether `signature` was cut at the signature byte limit.
+    pub signature_truncated: bool,
 }
 
 /// A block of lines around one or more matches.
@@ -1121,6 +1181,10 @@ pub struct LanguageInfo {
     pub predicates: LanguagePredicates,
     /// Known limitations of semantic predicates for this language.
     pub semantic_caveats: Vec<String>,
+    /// Definition outline support: `signatures` (up to the body), `partial` (opening line
+    /// or name only), or `none`.
+    #[serde(default)]
+    pub outline: String,
 }
 
 /// One RQL predicate and its names.

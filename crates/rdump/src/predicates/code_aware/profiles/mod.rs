@@ -350,6 +350,42 @@ pub fn predicate_matching_rule(predicate: &PredicateKey) -> &'static str {
     }
 }
 
+/// How well definition outlines (`--format outline`, `output: outline`) work for a language.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutlineSupport {
+    /// Definitions are listed with their signature up to the body.
+    Signatures,
+    /// Definitions are listed, but only their opening line or name (HTML start tags,
+    /// CSS selectors, SQL object names).
+    Partial,
+    /// No outline: the profile's definition queries match identifiers anywhere, so they
+    /// cannot tell a definition from its body.
+    Unsupported,
+}
+
+impl OutlineSupport {
+    /// The stable lowercase name (`signatures`, `partial`, `none`).
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Signatures => "signatures",
+            Self::Partial => "partial",
+            Self::Unsupported => "none",
+        }
+    }
+}
+
+/// Outline support for the language a profile is named after (`LanguageProfile::name`).
+#[must_use]
+pub fn outline_support_for_language(name: &str) -> OutlineSupport {
+    match name {
+        "Haskell" | "Elixir" | "Zig" => OutlineSupport::Unsupported,
+        "HTML" | "CSS" => OutlineSupport::Partial,
+        name if name.starts_with("SQL") => OutlineSupport::Partial,
+        _ => OutlineSupport::Signatures,
+    }
+}
+
 /// Known coverage caveats for a canonical language id, for generated documentation.
 pub fn semantic_caveats_for_id(id: &str) -> Vec<&'static str> {
     let mut caveats = Vec::new();

@@ -661,18 +661,41 @@ impl SearchRequestPager {
                     match_count: 0,
                 })
             },
-            OutputMode::Summary | OutputMode::Matches | OutputMode::Snippets | OutputMode::Full => {
+            OutputMode::Summary
+            | OutputMode::Matches
+            | OutputMode::Snippets
+            | OutputMode::Full
+            | OutputMode::Outline => {
                 let result = materialize_raw_search_item(raw)?;
                 let path = result.path.display().to_string();
+                let outline = if self.output == OutputMode::Outline {
+                    let settings = self.raw_iter.outline_settings(
+                        self.request.outline_all,
+                        Some(self.limits.max_matches_per_file),
+                    );
+                    Some(crate::predicates::code_aware::outline::outline_result(
+                        &result,
+                        std::sync::Arc::clone(self.runtime.backend()),
+                        &settings,
+                    )?)
+                } else {
+                    None
+                };
                 let diagnostics = result
                     .diagnostics
                     .iter()
+                    .chain(
+                        outline
+                            .iter()
+                            .flat_map(|outline| outline.diagnostics.iter()),
+                    )
                     .map(map_diagnostic)
                     .collect::<Vec<_>>();
                 let (item, match_count) = build_item(
                     self.runtime.backend().as_ref(),
                     self.output,
                     &result,
+                    outline.as_ref(),
                     &ItemShaping {
                         context_lines: self.context_lines,
                         snippet_mode: self.request.snippet_mode,
@@ -958,10 +981,13 @@ struct ItemShaping {
     include_match_text: bool,
 }
 
+/// Shapes `result` as an `output` item. `outline` is the result's outline, required for
+/// [`OutputMode::Outline`] and ignored otherwise.
 fn build_item(
     backend: &dyn crate::backend::SearchBackend,
     output: OutputMode,
     result: &SearchResult,
+    outline: Option<&crate::predicates::code_aware::outline::FileOutline>,
     shaping: &ItemShaping,
 ) -> Result<(SearchItem, usize)> {
     let ItemShaping {
@@ -1075,6 +1101,39 @@ fn build_item(
                 match_count,
             ))
         },
+        OutputMode::Outline => {
+            let outline = outline
+                .ok_or_else(|| anyhow::anyhow!("outline item requested without an outline"))?;
+            let mut semantic_skip_reasons = semantic_skip_reasons;
+            for reason in outline
+                .skip_reasons
+                .iter()
+                .copied()
+                .map(map_semantic_skip_reason)
+            {
+                if !semantic_skip_reasons.contains(&reason) {
+                    semantic_skip_reasons.push(reason);
+                }
+            }
+            let definitions = outline.definitions.clone();
+            let definition_count = definitions.len();
+            Ok((
+                SearchItem::Outline {
+                    path,
+                    file,
+                    fingerprint,
+                    tokens_estimate: Some(outline.tokens_estimate()),
+                    definitions,
+                    whole_file_match: result.is_whole_file_match(),
+                    result_kind,
+                    content_state: Some(content_state_label(&result.content_state)),
+                    diagnostic_count: result.diagnostics.len() + outline.diagnostics.len(),
+                    semantic_skip_reasons,
+                    item_truncated: outline.is_truncated(),
+                },
+                definition_count,
+            ))
+        },
         OutputMode::Paths => Ok((
             SearchItem::Path {
                 path,
@@ -1113,6 +1172,9 @@ pub fn item_tokens_estimate(item: &SearchItem) -> Option<usize> {
             tokens_estimate, ..
         }
         | SearchItem::Full {
+            tokens_estimate, ..
+        }
+        | SearchItem::Outline {
             tokens_estimate, ..
         } => *tokens_estimate,
         SearchItem::Path { .. } | SearchItem::Summary { .. } | SearchItem::Unknown | _ => None,
@@ -1283,6 +1345,11 @@ fn summarize_results_for_stats(results: &[SearchItem]) -> ResultCounts {
                 whole_file_match,
                 content_state,
                 ..
+            }
+            | SearchItem::Outline {
+                whole_file_match,
+                content_state,
+                ..
             } => (*whole_file_match, content_state.as_deref()),
             SearchItem::Full {
                 result_kind,
@@ -1425,6 +1492,13 @@ pub(crate) fn estimate_search_item_bytes(item: &SearchItem) -> usize {
         string_bytes(&snippet.text) + string_bytes(&snippet.line_ending) + SCALAR_BYTES * 4
     }
 
+    fn outline_entry_bytes(entry: &rdump_contracts::OutlineEntry) -> usize {
+        string_bytes(&entry.kind)
+            + string_bytes(&entry.name)
+            + string_bytes(&entry.signature)
+            + SCALAR_BYTES * 3
+    }
+
     match item {
         SearchItem::Path {
             path,
@@ -1507,6 +1581,23 @@ pub(crate) fn estimate_search_item_bytes(item: &SearchItem) -> usize {
                 + semantic_skip_reasons.len() * SCALAR_BYTES
                 + SCALAR_BYTES * 10
         },
+        SearchItem::Outline {
+            path,
+            file,
+            fingerprint,
+            definitions,
+            content_state,
+            semantic_skip_reasons,
+            ..
+        } => {
+            string_bytes(path)
+                + file_identity_bytes(file)
+                + string_bytes(fingerprint)
+                + definitions.iter().map(outline_entry_bytes).sum::<usize>()
+                + option_string_bytes(content_state.as_ref())
+                + semantic_skip_reasons.len() * SCALAR_BYTES
+                + SCALAR_BYTES * 8
+        },
         SearchItem::Unknown | _ => SCALAR_BYTES,
     }
 }
@@ -1547,7 +1638,8 @@ fn item_is_policy_suppressed(item: &SearchItem) -> bool {
         SearchItem::Summary { content_state, .. }
         | SearchItem::Matches { content_state, .. }
         | SearchItem::Snippets { content_state, .. }
-        | SearchItem::Full { content_state, .. } => content_state
+        | SearchItem::Full { content_state, .. }
+        | SearchItem::Outline { content_state, .. } => content_state
             .as_deref()
             .is_some_and(|state| state.starts_with("skipped:")),
         SearchItem::Path { .. } | SearchItem::Unknown | _ => false,
@@ -1791,6 +1883,11 @@ pub fn language_capability_matrix() -> LanguageCapabilityMatrix {
                         semantic
                     },
                 },
+                outline: crate::predicates::code_aware::profiles::outline_support_for_language(
+                    profile.profile.name,
+                )
+                .as_str()
+                .to_string(),
                 semantic_caveats: crate::predicates::code_aware::profiles::semantic_caveats_for_id(
                     profile.id,
                 )
@@ -1809,6 +1906,7 @@ fn output_mode_label(mode: OutputMode) -> &'static str {
         OutputMode::Snippets => "snippets",
         OutputMode::Full => "full",
         OutputMode::Summary => "summary",
+        OutputMode::Outline => "outline",
     }
 }
 
@@ -1818,7 +1916,8 @@ fn item_path(item: &SearchItem) -> &str {
         | SearchItem::Summary { path, .. }
         | SearchItem::Matches { path, .. }
         | SearchItem::Snippets { path, .. }
-        | SearchItem::Full { path, .. } => path,
+        | SearchItem::Full { path, .. }
+        | SearchItem::Outline { path, .. } => path,
         SearchItem::Unknown | _ => "",
     }
 }

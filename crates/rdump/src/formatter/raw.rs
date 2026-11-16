@@ -109,7 +109,8 @@ pub fn print_output_with_backend(
         | Format::Diagnostics
         | Format::Matches
         | Format::Snippets
-        | Format::Xml) => {
+        | Format::Xml
+        | Format::Outline) => {
             anyhow::bail!("raw formatter does not support format {:?}", other)
         },
     }

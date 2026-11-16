@@ -2,7 +2,8 @@ use crate::LangAction;
 use crate::SearchOptions;
 use crate::planner::repo_language_inventory;
 use crate::predicates::code_aware::profiles::{
-    find_canonical_language_profile, list_canonical_language_profiles, support_tier_for_id,
+    find_canonical_language_profile, list_canonical_language_profiles,
+    outline_support_for_language, support_tier_for_id,
 };
 use crate::request::language_capability_matrix;
 use anyhow::{Result, anyhow};
@@ -68,6 +69,11 @@ fn describe(out: &mut impl Write, language: &str) -> Result<()> {
         "Support tier: {}",
         format!("{:?}", support_tier_for_id(profile.id)).to_lowercase()
     )?;
+    writeln!(
+        out,
+        "Outline: {}",
+        outline_support_for_language(profile.profile.name).as_str()
+    )?;
 
     let metadata_preds = ["ext", "name", "path", "in", "size", "modified", "changed"];
     let content_preds = ["contains", "matches"];
@@ -130,12 +136,13 @@ fn matrix(out: &mut impl Write, json: bool) -> Result<()> {
         for language in matrix.languages {
             writeln!(
                 out,
-                "- {} [{}] metadata={} content={} semantic={}",
+                "- {} [{}] metadata={} content={} semantic={} outline={}",
                 language.name,
                 format!("{:?}", language.support_tier).to_lowercase(),
                 language.predicates.metadata.len(),
                 language.predicates.content.len(),
                 language.predicates.semantic.len(),
+                language.outline,
             )?;
         }
     }

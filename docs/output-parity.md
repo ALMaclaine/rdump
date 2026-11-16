@@ -50,6 +50,12 @@ This document defines the intended audience and safety behavior of each `rdump` 
 - Tokens: each loaded document carries `tokens`, the `bytes_div_4` estimate of its text
 - Content policy: full content in CDATA when allowed; withheld files are empty `<document/>` elements with `content_state`; the output is always well-formed, so file text cannot close its own `<content>`, and characters XML 1.0 forbids become U+FFFD, counted in `replaced_chars`
 
+`outline`
+- Audience: humans and agents skimming a file's shape (one `L<start>-<end>  <kind>  <signature>` line per definition)
+- Truncation: signatures are cut at 512 bytes (marked `…`); `--token-budget` cuts by rendered size; a file whose outline stopped at the semantic budget says `[outline truncated]`
+- Content policy: signatures only, never bodies; withheld files and languages without outline support say why (`[no outline: …]`); terminal controls in signatures are escaped
+- Scope: definitions containing a match; every definition for whole-file matches or with `--outline-all` (MCP `outline_all`)
+
 ## MCP
 
 `search`

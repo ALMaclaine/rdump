@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 mod cache;
 mod execution;
+pub(crate) mod outline;
 pub(crate) use execution::compile_semantic_pattern;
 pub mod profiles;
 mod selection;
@@ -47,6 +48,23 @@ pub struct CodeAwareSettings {
 }
 
 impl CodeAwareSettings {
+    /// The semantic settings `options` asks for, without telemetry, search clock or
+    /// cancellation.
+    pub(crate) fn from_options(options: &crate::SearchOptions) -> Self {
+        Self {
+            sql_dialect: options.sql_dialect,
+            sql_strict: options.sql_strict,
+            semantic_budget_ms: options.semantic_budget_ms,
+            max_semantic_matches_per_file: options.max_semantic_matches_per_file,
+            language_override: options.language_override.clone(),
+            semantic_match_mode: options.semantic_match_mode,
+            semantic_strict: options.semantic_strict,
+            language_debug: options.language_debug,
+            sql_trace: options.sql_trace,
+            ..Self::default()
+        }
+    }
+
     /// Whether the search this evaluation belongs to was cancelled.
     pub(crate) fn is_cancelled(&self) -> bool {
         self.cancellation
