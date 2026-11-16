@@ -37,7 +37,8 @@
           "str"
         ]
       },
-      "semantic_caveats": []
+      "semantic_caveats": [],
+      "outline": "signatures"
     },
     {
       "id": "c",
@@ -77,7 +78,8 @@
           "type"
         ]
       },
-      "semantic_caveats": []
+      "semantic_caveats": [],
+      "outline": "signatures"
     },
     {
       "id": "cs",
@@ -119,7 +121,8 @@
           "type"
         ]
       },
-      "semantic_caveats": []
+      "semantic_caveats": [],
+      "outline": "signatures"
     },
     {
       "id": "cpp",
@@ -168,7 +171,8 @@
           "struct"
         ]
       },
-      "semantic_caveats": []
+      "semantic_caveats": [],
+      "outline": "signatures"
     },
     {
       "id": "css",
@@ -206,7 +210,8 @@
       "semantic_caveats": [
         "CSS semantic coverage is partial and focuses on selectors and declarations, not cascade resolution.",
         "Support tier is partial; some language constructs may not produce semantic captures yet."
-      ]
+      ],
+      "outline": "partial"
     },
     {
       "id": "ex",
@@ -245,7 +250,8 @@
           "str"
         ]
       },
-      "semantic_caveats": []
+      "semantic_caveats": [],
+      "outline": "none"
     },
     {
       "id": "go",
@@ -283,7 +289,8 @@
           "type"
         ]
       },
-      "semantic_caveats": []
+      "semantic_caveats": [],
+      "outline": "signatures"
     },
     {
       "id": "html",
@@ -321,7 +328,8 @@
       "semantic_caveats": [
         "HTML semantic coverage is partial and focuses on structural nodes rather than browser/runtime behavior.",
         "Support tier is partial; some language constructs may not produce semantic captures yet."
-      ]
+      ],
+      "outline": "partial"
     },
     {
       "id": "hs",
@@ -362,7 +370,8 @@
       },
       "semantic_caveats": [
         "This profile is experimental; expect narrower predicate coverage and fewer regression fixtures."
-      ]
+      ],
+      "outline": "none"
     },
     {
       "id": "java",
@@ -400,7 +409,8 @@
           "str"
         ]
       },
-      "semantic_caveats": []
+      "semantic_caveats": [],
+      "outline": "signatures"
     },
     {
       "id": "js",
@@ -438,7 +448,8 @@
           "str"
         ]
       },
-      "semantic_caveats": []
+      "semantic_caveats": [],
+      "outline": "signatures"
     },
     {
       "id": "lua",
@@ -473,7 +484,8 @@
           "str"
         ]
       },
-      "semantic_caveats": []
+      "semantic_caveats": [],
+      "outline": "signatures"
     },
     {
       "id": "ml",
@@ -514,7 +526,8 @@
       },
       "semantic_caveats": [
         "This profile is experimental; expect narrower predicate coverage and fewer regression fixtures."
-      ]
+      ],
+      "outline": "signatures"
     },
     {
       "id": "php",
@@ -553,7 +566,8 @@
           "trait"
         ]
       },
-      "semantic_caveats": []
+      "semantic_caveats": [],
+      "outline": "signatures"
     },
     {
       "id": "py",
@@ -589,7 +603,8 @@
           "str"
         ]
       },
-      "semantic_caveats": []
+      "semantic_caveats": [],
+      "outline": "signatures"
     },
     {
       "id": "jsx",
@@ -630,7 +645,8 @@
       },
       "semantic_caveats": [
         "React-specific predicates are only available on JSX/TSX profiles and remain more permissive than language-core predicates."
-      ]
+      ],
+      "outline": "signatures"
     },
     {
       "id": "rb",
@@ -668,7 +684,8 @@
           "type"
         ]
       },
-      "semantic_caveats": []
+      "semantic_caveats": [],
+      "outline": "signatures"
     },
     {
       "id": "rs",
@@ -710,7 +727,8 @@
           "type"
         ]
       },
-      "semantic_caveats": []
+      "semantic_caveats": [],
+      "outline": "signatures"
     },
     {
       "id": "sql",
@@ -748,7 +766,8 @@
       "semantic_caveats": [
         "SQL dialect selection is heuristic unless overridden; enable strict mode to fail instead of falling back.",
         "Support tier is partial; some language constructs may not produce semantic captures yet."
-      ]
+      ],
+      "outline": "partial"
     },
     {
       "id": "sqlmysql",
@@ -785,7 +804,8 @@
       },
       "semantic_caveats": [
         "SQL dialect selection is heuristic unless overridden; enable strict mode to fail instead of falling back."
-      ]
+      ],
+      "outline": "partial"
     },
     {
       "id": "sqlpg",
@@ -821,7 +841,8 @@
           "str"
         ]
       },
-      "semantic_caveats": []
+      "semantic_caveats": [],
+      "outline": "partial"
     },
     {
       "id": "sqlsqlite",
@@ -858,7 +879,8 @@
       },
       "semantic_caveats": [
         "SQL dialect selection is heuristic unless overridden; enable strict mode to fail instead of falling back."
-      ]
+      ],
+      "outline": "partial"
     },
     {
       "id": "scala",
@@ -899,7 +921,8 @@
       },
       "semantic_caveats": [
         "This profile is experimental; expect narrower predicate coverage and fewer regression fixtures."
-      ]
+      ],
+      "outline": "signatures"
     },
     {
       "id": "swift",
@@ -938,7 +961,8 @@
       },
       "semantic_caveats": [
         "This profile is experimental; expect narrower predicate coverage and fewer regression fixtures."
-      ]
+      ],
+      "outline": "signatures"
     },
     {
       "id": "ts",
@@ -979,7 +1003,8 @@
           "type"
         ]
       },
-      "semantic_caveats": []
+      "semantic_caveats": [],
+      "outline": "signatures"
     },
     {
       "id": "zig",
@@ -1017,7 +1042,8 @@
           "type"
         ]
       },
-      "semantic_caveats": []
+      "semantic_caveats": [],
+      "outline": "none"
     }
   ]
 }

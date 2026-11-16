@@ -314,18 +314,7 @@ impl SearchRawIterator {
         let (query_cache_hits_before, query_cache_misses_before) =
             predicates::code_aware::query_cache_metrics_snapshot();
         let semantic_telemetry = Arc::new(predicates::code_aware::SemanticTelemetry::default());
-        let mut code_settings = CodeAwareSettings::default();
-        if let Some(dialect) = options.sql_dialect {
-            code_settings.sql_dialect = Some(dialect);
-        }
-        code_settings.sql_strict = options.sql_strict;
-        code_settings.semantic_budget_ms = options.semantic_budget_ms;
-        code_settings.max_semantic_matches_per_file = options.max_semantic_matches_per_file;
-        code_settings.language_override = options.language_override.clone();
-        code_settings.semantic_match_mode = options.semantic_match_mode;
-        code_settings.semantic_strict = options.semantic_strict;
-        code_settings.language_debug = options.language_debug;
-        code_settings.sql_trace = options.sql_trace;
+        let mut code_settings = CodeAwareSettings::from_options(options);
         code_settings.telemetry = Some(Arc::clone(&semantic_telemetry));
         code_settings.search_clock = Some(Arc::clone(&clock));
         code_settings.cancellation.clone_from(&cancellation);
@@ -369,6 +358,24 @@ impl SearchRawIterator {
 
     pub(crate) fn stats(&self) -> &SearchStats {
         &self.stats
+    }
+
+    /// Outline settings for this search: its semantic options, execution-budget clock
+    /// and cancellation, so outlining a result stops when the search would.
+    pub(crate) fn outline_settings(
+        &self,
+        all: bool,
+        max_definitions: Option<usize>,
+    ) -> predicates::code_aware::outline::OutlineSettings {
+        let mut settings =
+            predicates::code_aware::outline::OutlineSettings::from_options(&self.options, all);
+        settings.code_aware.search_clock = Some(Arc::clone(&self.clock));
+        settings
+            .code_aware
+            .cancellation
+            .clone_from(&self.cancellation);
+        settings.max_definitions = max_definitions;
+        settings
     }
 
     pub(crate) fn diagnostics(&self) -> &[SearchDiagnostic] {

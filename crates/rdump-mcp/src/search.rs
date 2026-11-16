@@ -66,6 +66,7 @@ pub fn build_search_request(args: SearchArgs) -> McpResult<SearchRequest> {
         path_display: args.path_display,
         line_endings: args.line_endings,
         include_match_text: args.include_match_text.unwrap_or(true),
+        outline_all: args.outline_all.unwrap_or(false),
     })
 }
 

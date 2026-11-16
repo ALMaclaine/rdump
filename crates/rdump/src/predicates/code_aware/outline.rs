@@ -1,0 +1,626 @@
+//! Definition outlines: the signatures of a file's definitions, without their bodies.
+//!
+//! An outline reuses the semantic machinery: the file's language profile is selected the
+//! same way (override, SQL dialect, extension, shebang), its parse goes through the parse
+//! gate and stops at the semantic deadline or on cancellation, and the definitions are
+//! found with the profile's own definition queries (`def`, `func`, `class`, `struct`,
+//! ...). Each query marks a definition's *name* with `@match`; the definition is the
+//! name's parent node, and its signature is that node's text up to its body.
+
+use super::{CodeAwareSettings, execution, profiles, selection};
+use crate::content::LoadedContent;
+use crate::evaluator::FileContext;
+use crate::parser::PredicateKey;
+use crate::{Match, SearchDiagnostic, SemanticSkipReason};
+use anyhow::Result;
+use rdump_contracts::OutlineEntry;
+use std::collections::BTreeMap;
+use std::ops::{ControlFlow, Range};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+use tree_sitter::{Node, QueryCursor, QueryCursorOptions, StreamingIterator};
+
+/// Longest signature kept, in bytes; longer ones are cut at a character boundary.
+pub(crate) const MAX_SIGNATURE_BYTES: usize = 512;
+
+/// Longest definition name kept, in bytes.
+const MAX_NAME_BYTES: usize = 256;
+
+/// Definition predicates in order of preference: when several queries find the same
+/// definition, the first key listed here names its kind (`def` is the generic fallback).
+const DEFINITION_KEYS: [PredicateKey; 14] = [
+    PredicateKey::Func,
+    PredicateKey::Class,
+    PredicateKey::Struct,
+    PredicateKey::Enum,
+    PredicateKey::Interface,
+    PredicateKey::Trait,
+    PredicateKey::Protocol,
+    PredicateKey::Object,
+    PredicateKey::Type,
+    PredicateKey::Impl,
+    PredicateKey::Module,
+    PredicateKey::Macro,
+    PredicateKey::Component,
+    PredicateKey::Def,
+];
+
+/// How an outline is computed.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct OutlineSettings {
+    /// Profile selection, budgets and cancellation, shared with semantic predicates.
+    pub(crate) code_aware: CodeAwareSettings,
+    /// List every definition, not only those containing a match.
+    pub(crate) all: bool,
+    /// Stop after this many definitions (the item is then truncated).
+    pub(crate) max_definitions: Option<usize>,
+}
+
+impl OutlineSettings {
+    /// Settings for `options`'s language, SQL and semantic-budget choices, with no
+    /// search clock or cancellation (callers that have them set them afterwards).
+    pub(crate) fn from_options(options: &crate::SearchOptions, all: bool) -> Self {
+        Self {
+            code_aware: CodeAwareSettings::from_options(options),
+            all,
+            max_definitions: None,
+        }
+    }
+}
+
+/// A file's outline and why it may be incomplete.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct FileOutline {
+    /// Definitions in source order.
+    pub(crate) definitions: Vec<OutlineEntry>,
+    /// Whether definitions were dropped by `max_definitions` or the time budget.
+    pub(crate) truncated: bool,
+    /// Why the outline could not be computed (or stopped early), if it could not.
+    pub(crate) skip_reasons: Vec<SemanticSkipReason>,
+    /// Diagnostics recorded while selecting the profile or parsing.
+    pub(crate) diagnostics: Vec<SearchDiagnostic>,
+}
+
+impl FileOutline {
+    /// Whether the outline is incomplete: definitions dropped or a signature shortened.
+    pub(crate) fn is_truncated(&self) -> bool {
+        self.truncated
+            || self
+                .definitions
+                .iter()
+                .any(|definition| definition.signature_truncated)
+    }
+
+    /// The token estimate of the signatures an outline renders.
+    pub(crate) fn tokens_estimate(&self) -> usize {
+        self.definitions
+            .iter()
+            .map(|definition| crate::tokens::estimate_tokens(&definition.signature))
+            .sum()
+    }
+}
+
+/// The file whose outline is computed: its paths and already-loaded content.
+pub(crate) struct OutlineSource<'a> {
+    /// Path shown to users.
+    pub(crate) display_path: PathBuf,
+    /// Backend-resolved path (its extension selects the language).
+    pub(crate) resolved_path: PathBuf,
+    /// Backend the content came from (used only for shebang detection on a cached read).
+    pub(crate) backend: Arc<dyn crate::backend::SearchBackend>,
+    /// The file's content and its load state.
+    pub(crate) content: LoadedContent,
+    /// The result's matches; definitions containing one are listed by default.
+    pub(crate) matches: &'a [Match],
+}
+
+/// Computes the outline of `source`.
+///
+/// # Errors
+///
+/// Returns an error when a strict semantic mode rejects the file's parse (as a semantic
+/// predicate would), or when a definition query fails to compile.
+pub(crate) fn outline_file(
+    source: OutlineSource<'_>,
+    settings: &OutlineSettings,
+) -> Result<FileOutline> {
+    let OutlineSource {
+        display_path,
+        resolved_path,
+        backend,
+        content,
+        matches,
+    } = source;
+    let extension = resolved_path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    let mut context =
+        FileContext::with_loaded_content(display_path, resolved_path, backend, content);
+    let code_aware = &settings.code_aware;
+
+    if !context.content_state()?.is_loaded() {
+        return Ok(skipped(
+            &mut context,
+            SemanticSkipReason::ContentUnavailable,
+            "its content was withheld",
+        ));
+    }
+    let Some((profile_key, profile)) =
+        selection::select_language_profile(code_aware, &extension, &mut context)?
+    else {
+        return Ok(skipped(
+            &mut context,
+            SemanticSkipReason::UnsupportedLanguage,
+            "no supported language profile matched",
+        ));
+    };
+    if profiles::outline_support_for_language(profile.name) == profiles::OutlineSupport::Unsupported
+    {
+        return Ok(skipped(
+            &mut context,
+            SemanticSkipReason::UnsupportedLanguage,
+            "its language profile cannot tell definitions from their bodies",
+        ));
+    }
+    let mut outline = FileOutline::default();
+    let Some(plan) =
+        execution::resolve_execution_plan(&mut context, profile_key, profile, code_aware)?
+    else {
+        // The parse stopped at its deadline, was cancelled, or failed (recorded as a skip).
+        outline.truncated = true;
+        return Ok(finish(outline, &mut context));
+    };
+
+    let file_text = context.get_content_arc()?;
+    let (found, stopped) = collect_definitions(&plan, file_text.as_bytes(), code_aware)?;
+    if stopped && !code_aware.is_cancelled() {
+        context.push_semantic_skip(
+            SemanticSkipReason::BudgetExhausted,
+            format!(
+                "outline of {} stopped at its time budget",
+                context.display_path.display()
+            ),
+        );
+    }
+    outline.truncated = stopped;
+    select_definitions(found, matches, settings, &mut outline);
+    Ok(finish(outline, &mut context))
+}
+
+/// Definitions found in a file, keyed by the definition node's byte span, each with the
+/// [`DEFINITION_KEYS`] rank of the query that named it.
+type FoundDefinitions = BTreeMap<(usize, usize), (usize, OutlineEntry)>;
+
+/// An empty outline for a file that was not outlined, recording `reason`.
+fn skipped(context: &mut FileContext, reason: SemanticSkipReason, why: &str) -> FileOutline {
+    let message = format!(
+        "no outline for {} because {why}",
+        context.display_path.display()
+    );
+    context.push_semantic_skip(reason, message);
+    finish(FileOutline::default(), context)
+}
+
+/// Runs every definition query of `plan`'s profile over its tree. Several queries can
+/// find the same definition (a Rust struct is both `struct` and `def`); the most
+/// specific key names it. Returns the definitions and whether the semantic deadline or
+/// cancellation stopped the queries early.
+///
+/// # Errors
+///
+/// Returns an error when a definition query fails to compile.
+fn collect_definitions(
+    plan: &execution::ExecutionPlan,
+    source: &[u8],
+    code_aware: &CodeAwareSettings,
+) -> Result<(FoundDefinitions, bool)> {
+    let deadline = code_aware.semantic_deadline();
+    let stop =
+        || deadline.is_some_and(|deadline| Instant::now() >= deadline) || code_aware.is_cancelled();
+    let mut found = FoundDefinitions::new();
+    for (rank, key) in DEFINITION_KEYS.iter().enumerate() {
+        if stop() {
+            return Ok((found, true));
+        }
+        let Some(query_text) = plan
+            .profile
+            .queries
+            .get(key)
+            .filter(|query| !query.is_empty())
+        else {
+            continue;
+        };
+        let query = super::cache::compiled_query(&plan.profile_key, plan.profile, key, query_text)?;
+        let Some(match_index) = query.capture_index_for_name("match") else {
+            continue;
+        };
+        let mut cursor = QueryCursor::new();
+        let mut progress = |_state: &tree_sitter::QueryCursorState| {
+            if stop() {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        };
+        let mut query_matches = cursor.matches_with_options(
+            &query,
+            plan.tree.root_node(),
+            source,
+            QueryCursorOptions::new().progress_callback(&mut progress),
+        );
+        while let Some(matched) = query_matches.next() {
+            let names = matched
+                .captures
+                .iter()
+                .filter(|capture| capture.index == match_index)
+                .map(|capture| capture.node);
+            for name in names {
+                let definition = definition_node(name);
+                let span = (definition.start_byte(), definition.end_byte());
+                if found
+                    .get(&span)
+                    .is_none_or(|(existing, _)| *existing > rank)
+                {
+                    let entry = outline_entry(key, name, definition, source);
+                    let _replaced = found.insert(span, (rank, entry));
+                }
+            }
+        }
+    }
+    Ok((found, stop()))
+}
+
+/// Moves the definitions `settings` asks for from `found` into `outline`, in source
+/// order: those containing one of `matches` (all of them when there are no matches or
+/// `settings.all`), at most `settings.max_definitions`.
+fn select_definitions(
+    found: FoundDefinitions,
+    matches: &[Match],
+    settings: &OutlineSettings,
+    outline: &mut FileOutline,
+) {
+    let match_ranges: Vec<Range<usize>> = matches
+        .iter()
+        .map(|matched| matched.byte_range.clone())
+        .collect();
+    let list_all = settings.all || match_ranges.is_empty();
+    let contains_a_match = |start: usize, end: usize| {
+        match_ranges
+            .iter()
+            .any(|range| start <= range.start && range.end <= end)
+    };
+    for ((start, end), (_, entry)) in found {
+        if !list_all && !contains_a_match(start, end) {
+            continue;
+        }
+        if settings
+            .max_definitions
+            .is_some_and(|max| outline.definitions.len() >= max)
+        {
+            outline.truncated = true;
+            break;
+        }
+        outline.definitions.push(entry);
+    }
+}
+
+/// Computes the outline of a materialized `result` from its loaded content.
+///
+/// # Errors
+///
+/// Same as [`outline_file`].
+pub(crate) fn outline_result(
+    result: &crate::SearchResult,
+    backend: Arc<dyn crate::backend::SearchBackend>,
+    settings: &OutlineSettings,
+) -> Result<FileOutline> {
+    outline_file(
+        OutlineSource {
+            display_path: result.path.clone(),
+            resolved_path: result.file_identity().resolved_path.clone(),
+            backend,
+            content: LoadedContent {
+                content: Arc::from(result.content.as_str()),
+                state: result.content_state,
+                diagnostics: Vec::new(),
+            },
+            matches: &result.matches,
+        },
+        settings,
+    )
+}
+
+/// Moves the context's skip reasons and diagnostics into `outline`.
+fn finish(mut outline: FileOutline, context: &mut FileContext) -> FileOutline {
+    outline.skip_reasons = context.take_semantic_skip_reasons();
+    outline.diagnostics = context.take_diagnostics();
+    outline
+}
+
+/// The definition a captured name belongs to.
+///
+/// Starts at the name's parent, climbs out of declarators (C's `function_declarator`,
+/// JavaScript's `variable_declarator`) to the node that holds them, then out of wrappers
+/// whose only named child is the definition (OCaml's `type_definition`, Go's
+/// `type_declaration`, `export_statement`), so the signature keeps its leading keyword.
+/// It never climbs into a body, a block, or the file's root node.
+fn definition_node(name: Node<'_>) -> Node<'_> {
+    let mut node = name.parent().unwrap_or(name);
+    let can_climb_to = |parent: Node<'_>| parent.parent().is_some() && !is_body_kind(parent.kind());
+    while node.kind().contains("declarator") {
+        match node.parent() {
+            Some(parent) if can_climb_to(parent) => node = parent,
+            _ => break,
+        }
+    }
+    while let Some(parent) = node.parent() {
+        if !can_climb_to(parent) || parent.named_child_count() != 1 {
+            break;
+        }
+        node = parent;
+    }
+    node
+}
+
+/// Builds the outline entry for `definition`, named by `name`.
+fn outline_entry(
+    key: &PredicateKey,
+    name: Node<'_>,
+    definition: Node<'_>,
+    source: &[u8],
+) -> OutlineEntry {
+    let text = |range: Range<usize>| {
+        String::from_utf8_lossy(source.get(range).unwrap_or_default()).into_owned()
+    };
+    let start = definition.start_byte();
+    let raw_signature = match body_start(definition) {
+        Some(body) if body > start => text(start..body),
+        _ => {
+            let definition_text = text(start..definition.end_byte());
+            definition_text
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_string()
+        },
+    };
+    let (signature, signature_truncated) = cap_bytes(
+        trim_signature(&collapse_whitespace(&raw_signature)),
+        MAX_SIGNATURE_BYTES,
+    );
+    let (name, _) = cap_bytes(
+        collapse_whitespace(&text(name.start_byte()..name.end_byte())),
+        MAX_NAME_BYTES,
+    );
+    OutlineEntry {
+        kind: key.as_ref().to_string(),
+        name,
+        start_line: definition.start_position().row + 1,
+        end_line: definition.end_position().row + 1,
+        signature,
+        signature_truncated,
+    }
+}
+
+/// How many levels below a definition its body is looked for (Go's
+/// `type_declaration > type_spec > struct_type > field_declaration_list` is three).
+const MAX_BODY_DEPTH: usize = 3;
+
+/// Where `node`'s body starts: the shallowest `body` field or body-like child within
+/// [`MAX_BODY_DEPTH`] levels (breadth-first, so a function's own body wins over a lambda
+/// in a parameter default).
+fn body_start(node: Node<'_>) -> Option<usize> {
+    let mut level = vec![node];
+    for _ in 0..MAX_BODY_DEPTH {
+        if let Some(body) = level.iter().copied().find_map(direct_body) {
+            return Some(body.start_byte());
+        }
+        level = level
+            .iter()
+            .flat_map(|parent| {
+                let mut cursor = parent.walk();
+                parent.named_children(&mut cursor).collect::<Vec<_>>()
+            })
+            .collect();
+    }
+    None
+}
+
+/// `node`'s `body` field, or its first named child whose kind is a body or block.
+fn direct_body(node: Node<'_>) -> Option<Node<'_>> {
+    if let Some(body) = node.child_by_field_name("body") {
+        return Some(body);
+    }
+    let mut cursor = node.walk();
+    node.named_children(&mut cursor)
+        .find(|child| is_body_kind(child.kind()))
+}
+
+/// Whether a node kind is a definition body in the supported grammars.
+fn is_body_kind(kind: &str) -> bool {
+    kind.contains("body")
+        || kind == "block"
+        || kind.ends_with("_block")
+        || kind.ends_with("declaration_list")
+        || kind == "compound_statement"
+        || kind == "do_block"
+}
+
+/// Replaces each run of whitespace with one space and trims both ends.
+fn collapse_whitespace(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Drops a trailing opening brace, which belongs to the body.
+fn trim_signature(signature: &str) -> String {
+    let trimmed = signature.trim_end();
+    let trimmed = trimmed.strip_suffix('{').unwrap_or(trimmed).trim_end();
+    trimmed.to_string()
+}
+
+/// `text` cut to at most `max` bytes at a character boundary, and whether it was cut.
+fn cap_bytes(text: String, max: usize) -> (String, bool) {
+    if text.len() <= max {
+        return (text, false);
+    }
+    let mut end = max;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    (text.get(..end).unwrap_or_default().to_string(), true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ContentState;
+
+    fn source<'a>(path: &str, text: &str, matches: &'a [Match]) -> OutlineSource<'a> {
+        OutlineSource {
+            display_path: PathBuf::from(path),
+            resolved_path: PathBuf::from(path),
+            backend: Arc::new(crate::backend::RealFsSearchBackend),
+            content: LoadedContent {
+                content: Arc::from(text),
+                state: ContentState::Loaded,
+                diagnostics: Vec::new(),
+            },
+            matches,
+        }
+    }
+
+    fn signatures(outline: &FileOutline) -> Vec<&str> {
+        outline
+            .definitions
+            .iter()
+            .map(|definition| definition.signature.as_str())
+            .collect()
+    }
+
+    fn all_definitions() -> OutlineSettings {
+        OutlineSettings {
+            all: true,
+            ..OutlineSettings::default()
+        }
+    }
+
+    #[test]
+    fn every_definition_query_compiles_in_every_profile() {
+        for entry in profiles::list_canonical_language_profiles() {
+            for key in &DEFINITION_KEYS {
+                let Some(query) = entry
+                    .profile
+                    .queries
+                    .get(key)
+                    .filter(|query| !query.is_empty())
+                else {
+                    continue;
+                };
+                let compiled =
+                    super::super::cache::compiled_query(entry.id, entry.profile, key, query);
+                assert!(
+                    compiled.is_ok(),
+                    "{} `{}` query does not compile: {:?}",
+                    entry.profile.name,
+                    key.as_ref(),
+                    compiled.err()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_expired_semantic_budget_stops_the_outline_and_says_so() {
+        let settings = OutlineSettings {
+            code_aware: CodeAwareSettings {
+                semantic_budget_ms: Some(0),
+                ..CodeAwareSettings::default()
+            },
+            all: true,
+            max_definitions: None,
+        };
+        let outline = outline_file(source("a.rs", "fn a() {}\n", &[]), &settings).expect("outline");
+        assert!(outline.definitions.is_empty());
+        assert!(outline.truncated);
+        assert_eq!(outline.skip_reasons, [SemanticSkipReason::BudgetExhausted]);
+    }
+
+    #[test]
+    fn a_cancelled_search_stops_the_outline_without_counting_a_budget() {
+        let token = crate::SearchCancellationToken::new();
+        token.cancel();
+        let settings = OutlineSettings {
+            code_aware: CodeAwareSettings {
+                cancellation: Some(token),
+                ..CodeAwareSettings::default()
+            },
+            all: true,
+            max_definitions: None,
+        };
+        let outline = outline_file(source("a.rs", "fn a() {}\n", &[]), &settings).expect("outline");
+        assert!(outline.definitions.is_empty());
+        assert!(outline.truncated);
+        assert!(
+            !outline
+                .skip_reasons
+                .contains(&SemanticSkipReason::BudgetExhausted),
+            "{:?}",
+            outline.skip_reasons
+        );
+    }
+
+    #[test]
+    fn a_long_signature_is_cut_at_the_byte_limit() {
+        let params = (0..200)
+            .map(|index| format!("p{index}: u8"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let text = format!("fn long({params}) {{}}\n");
+        let outline =
+            outline_file(source("a.rs", &text, &[]), &all_definitions()).expect("outline");
+        let definition = outline.definitions.first().expect("one definition");
+        assert!(definition.signature.len() <= MAX_SIGNATURE_BYTES);
+        assert!(definition.signature_truncated);
+        assert!(outline.is_truncated());
+    }
+
+    #[test]
+    fn withheld_content_has_no_outline() {
+        let mut withheld = source("a.rs", "", &[]);
+        withheld.content.state = ContentState::Skipped {
+            reason: crate::ContentSkipReason::Binary,
+        };
+        let outline = outline_file(withheld, &OutlineSettings::default()).expect("outline");
+        assert!(outline.definitions.is_empty());
+        assert_eq!(
+            outline.skip_reasons,
+            [SemanticSkipReason::ContentUnavailable]
+        );
+    }
+
+    #[test]
+    fn signatures_keep_keywords_and_return_types_but_not_bodies() {
+        let settings = all_definitions();
+        let c_outline = outline_file(
+            source("a.c", "static int *alpha(int x) { return 0; }\n", &[]),
+            &settings,
+        )
+        .expect("outline");
+        assert_eq!(signatures(&c_outline), ["static int *alpha(int x)"]);
+
+        let go_outline = outline_file(
+            source("a.go", "package main\ntype Beta struct { F int }\n", &[]),
+            &settings,
+        )
+        .expect("outline");
+        assert_eq!(signatures(&go_outline), ["type Beta struct"]);
+
+        let ocaml_outline =
+            outline_file(source("a.ml", "type color = Red | Green\n", &[]), &settings)
+                .expect("outline");
+        assert_eq!(signatures(&ocaml_outline), ["type color ="]);
+    }
+}

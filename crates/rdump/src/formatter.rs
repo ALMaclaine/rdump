@@ -4,6 +4,8 @@
 //! failures instead of printing directly, so callers (the CLI's `main`) can classify
 //! them (Rust-OE CLI-1, CLI-5).
 
+#[path = "formatter/outline.rs"]
+mod outline;
 #[path = "formatter/raw.rs"]
 mod raw;
 #[path = "formatter/report.rs"]
@@ -13,7 +15,9 @@ mod shared;
 #[path = "formatter/xml.rs"]
 mod xml;
 
+pub(crate) use outline::{outline_report, print_outline_results};
 pub use raw::{print_output, print_output_with_backend};
+pub(crate) use report::print_outline_report;
 pub use report::{
     print_contract_path_items, print_path_output, print_path_output_with_backend,
     print_report_output,

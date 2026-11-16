@@ -62,6 +62,7 @@ pub fn print_path_output_with_backend(
         | Format::Markdown
         | Format::Json
         | Format::Xml
+        | Format::Outline
         | Format::Cat) => {
             anyhow::bail!("path-only output does not support format {:?}", other)
         },
@@ -118,6 +119,7 @@ pub fn print_contract_path_items(
             | Format::Markdown
             | Format::Json
             | Format::Xml
+            | Format::Outline
             | Format::Cat) => {
                 anyhow::bail!("path-only output does not support format {:?}", other)
             },
@@ -199,6 +201,15 @@ pub fn print_report_output(
             show_suppressed_placeholders,
         )?,
         Format::Snippets => print_snippets_results(writer, &report.results, layout)?,
+        Format::Outline => {
+            // Library callers get the default outline settings; the CLI passes its own.
+            let outlines = super::outline::outline_report(
+                report,
+                &crate::predicates::code_aware::outline::OutlineSettings::default(),
+            )?;
+            print_outline_report(writer, report, &outlines, no_headers)?;
+            return Ok(());
+        },
         Format::Xml => {
             // The footer goes inside `<documents>` so the output stays one XML document.
             let notes = report_footer_segments(report, format);
@@ -623,6 +634,21 @@ fn print_snippets_results(
     Ok(())
 }
 
+/// Writes `outlines` (one per result in `report`) and the report footer.
+///
+/// # Errors
+///
+/// Returns write failures.
+pub(crate) fn print_outline_report(
+    writer: &mut impl Write,
+    report: &SearchReport,
+    outlines: &[super::outline::OutlinedResult],
+    no_headers: bool,
+) -> Result<()> {
+    super::outline::print_outline_results(writer, outlines, no_headers)?;
+    print_report_footer(writer, report, &Format::Outline)
+}
+
 fn print_report_footer(
     writer: &mut impl Write,
     report: &SearchReport,
@@ -673,6 +699,9 @@ fn report_footer_segments(report: &SearchReport, format: &Format) -> Vec<String>
         Format::Matches => segments.push("output is partial: match-coordinate view".to_string()),
         Format::Snippets => segments.push("output is partial: contextual snippet view".to_string()),
         Format::Hunks => segments.push("output is partial: matching-hunks view".to_string()),
+        Format::Outline => {
+            segments.push("output is partial: definition signatures only".to_string());
+        },
         Format::Summary
         | Format::Diagnostics
         | Format::Markdown

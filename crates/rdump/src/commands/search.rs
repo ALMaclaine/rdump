@@ -549,6 +549,57 @@ fn render_search(
                 total,
             )
         },
+        crate::Format::Outline => {
+            let report = apply_cli_output_preferences(
+                crate::search_with_stats(query, options.clone())?,
+                args,
+                settings,
+            );
+            let outline_settings =
+                crate::predicates::code_aware::outline::OutlineSettings::from_options(
+                    &options,
+                    args.outline_all,
+                );
+            let outlines = formatter::outline_report(&report, &outline_settings)?;
+            let total = report.results.len();
+            let cut = match args.token_budget {
+                Some(budget) => Some(token_budget_prefix(
+                    &outlines,
+                    budget,
+                    |outlined, scratch| {
+                        formatter::print_outline_results(
+                            scratch,
+                            std::slice::from_ref(outlined),
+                            args.no_headers,
+                        )
+                    },
+                )?),
+                None => None,
+            };
+            let kept = cut.map_or(total, |cut| cut.kept);
+            let mut report = report;
+            report.results.truncate(kept);
+            let outlines = outlines.get(..kept).unwrap_or_default();
+            for outlined in outlines {
+                report
+                    .diagnostics
+                    .extend(outlined.outline.diagnostics.iter().cloned());
+                if outlined
+                    .outline
+                    .skip_reasons
+                    .contains(&crate::SemanticSkipReason::BudgetExhausted)
+                {
+                    report.stats.semantic_budget_exhaustions += 1;
+                }
+            }
+            formatter::print_outline_report(&mut writer, &report, outlines, args.no_headers)?;
+            maybe_log_diagnostics(&report.diagnostics);
+            apply_token_cut(
+                Completeness::from_report(&report, depth_is_default),
+                cut,
+                total,
+            )
+        },
         crate::Format::Json
         | crate::Format::Xml
         | crate::Format::Cat
@@ -891,8 +942,10 @@ pub fn search_request_from_args(args: &SearchArgs) -> SearchRequest {
             crate::Format::Diagnostics => Some(OutputMode::Summary),
             crate::Format::Matches => Some(OutputMode::Matches),
             crate::Format::Snippets => Some(OutputMode::Snippets),
+            // Outlines are computed from the file content after the search.
             crate::Format::Json
             | crate::Format::Xml
+            | crate::Format::Outline
             | crate::Format::Cat
             | crate::Format::Markdown
             | crate::Format::Hunks => Some(OutputMode::Full),
@@ -943,6 +996,7 @@ pub fn search_request_from_args(args: &SearchArgs) -> SearchRequest {
         path_display: Some(args.path_display.into()),
         line_endings: Some(args.line_endings.into()),
         include_match_text: !args.no_match_text,
+        outline_all: args.outline_all,
     }
 }
 
