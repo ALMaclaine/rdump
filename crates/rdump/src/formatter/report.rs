@@ -62,6 +62,7 @@ pub fn print_path_output_with_backend(
         | Format::Markdown
         | Format::Json
         | Format::Xml
+        | Format::Pack
         | Format::Outline
         | Format::Cat) => {
             anyhow::bail!("path-only output does not support format {:?}", other)
@@ -119,6 +120,7 @@ pub fn print_contract_path_items(
             | Format::Markdown
             | Format::Json
             | Format::Xml
+            | Format::Pack
             | Format::Outline
             | Format::Cat) => {
                 anyhow::bail!("path-only output does not support format {:?}", other)
@@ -208,6 +210,32 @@ pub fn print_report_output(
                 &crate::predicates::code_aware::outline::OutlineSettings::default(),
             )?;
             print_outline_report(writer, report, &outlines, no_headers)?;
+            return Ok(());
+        },
+        Format::Pack => {
+            // Library callers get the default pack: XML, full content, the tree of matched
+            // files, no query, root or instructions. The CLI builds its own plan.
+            let options = super::pack::PackOptions {
+                style: crate::PackStyle::Xml,
+                content: crate::PackContent::Full,
+                tree: crate::PackTree::Matched,
+                with_line_numbers,
+                context_lines,
+                query: None,
+                root: None,
+                instructions: None,
+            };
+            let plan = super::pack::PackPlan::new(
+                report,
+                None,
+                options,
+                pack_notes(report, crate::PackContent::Full),
+            )?;
+            let _tokens = plan.write(
+                writer,
+                report.results.len(),
+                &super::pack::PackStatus::of_report(report),
+            )?;
             return Ok(());
         },
         Format::Xml => {
@@ -634,6 +662,45 @@ fn print_snippets_results(
     Ok(())
 }
 
+/// The snippet text `--format snippets` prints for `result`, without its header or color:
+/// `@@ start-end @@` blocks separated by `...`, or the whole content for a whole-file match.
+///
+/// # Errors
+///
+/// Returns an internal error when a match range exceeds the content.
+pub(super) fn snippet_body(
+    result: &SearchResult,
+    with_line_numbers: bool,
+    context_lines: usize,
+) -> Result<String> {
+    let mut out = Vec::new();
+    print_snippets_results(
+        &mut out,
+        std::slice::from_ref(result),
+        ExcerptLayout {
+            style: ContentStyle {
+                with_line_numbers,
+                use_color: false,
+            },
+            with_headers: false,
+            context_lines,
+            show_suppressed_placeholders: false,
+        },
+    )?;
+    Ok(String::from_utf8_lossy(&out).into_owned())
+}
+
+/// The footer lines a pack of `content` shows as notes: the report's own, plus the
+/// partial-view note of the snippet or outline view.
+pub(crate) fn pack_notes(report: &SearchReport, content: crate::PackContent) -> Vec<String> {
+    let view = match content {
+        crate::PackContent::Full => Format::Pack,
+        crate::PackContent::Snippets => Format::Snippets,
+        crate::PackContent::Outline => Format::Outline,
+    };
+    report_footer_segments(report, &view)
+}
+
 /// Writes `outlines` (one per result in `report`) and the report footer.
 ///
 /// # Errors
@@ -707,6 +774,7 @@ fn report_footer_segments(report: &SearchReport, format: &Format) -> Vec<String>
         | Format::Markdown
         | Format::Json
         | Format::Xml
+        | Format::Pack
         | Format::Paths
         | Format::Cat
         | Format::Find => {},

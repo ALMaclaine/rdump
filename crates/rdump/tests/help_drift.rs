@@ -62,6 +62,10 @@ fn search_help_mentions_error_modes_and_budgets() {
         .stdout(predicate::str::contains("--semantic-budget-ms"))
         .stdout(predicate::str::contains("--token-budget <TOKENS>"))
         .stdout(predicate::str::contains("--fail-over-budget"))
+        .stdout(predicate::str::contains("--pack-style <STYLE>"))
+        .stdout(predicate::str::contains("--pack-content <CONTENT>"))
+        .stdout(predicate::str::contains("--pack-tree <TREE>"))
+        .stdout(predicate::str::contains("--pack-instructions <FILE>"))
         .stdout(predicate::str::contains("--language-override"))
         .stdout(predicate::str::contains("--semantic-match-mode"));
 }

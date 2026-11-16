@@ -56,6 +56,12 @@ This document defines the intended audience and safety behavior of each `rdump` 
 - Content policy: signatures only, never bodies; withheld files and languages without outline support say why (`[no outline: …]`); terminal controls in signatures are escaped
 - Scope: definitions containing a match; every definition for whole-file matches or with `--outline-all` (MCP `outline_all`)
 
+`pack`
+- Audience: LLM prompts (one document holding everything: summary, tree, documents, notes, instructions)
+- Truncation: `--token-budget` covers the whole pack, summary and tree included; a cut keeps a prefix of the documents, states `truncation_reason` and `files_omitted` in the summary, and is reported on stderr (exit 3 with `--fail-over-budget`)
+- Content policy: `--pack-content full` (file text), `snippets` (as `--format snippets`), or `outline` (as `--format outline`); withheld files are empty documents with their content state; XML packs are always well-formed (file text, file names in the tree, the query and the instructions are in CDATA or escaped); Markdown fences are longer than any backtick run in the text
+- Scope: CLI only (library callers of `print_report_output` get the default XML pack without query, root or instructions; MCP has no pack mode)
+
 ## MCP
 
 `search`

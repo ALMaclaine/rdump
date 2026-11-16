@@ -2058,6 +2058,45 @@ pub struct SearchArgs {
         feature = "cli",
         arg(
             long,
+            value_enum,
+            value_name = "STYLE",
+            help = "With --format pack, wrap the parts as XML or Markdown [default: xml]"
+        )
+    )]
+    pub pack_style: Option<PackStyle>,
+    #[cfg_attr(
+        feature = "cli",
+        arg(
+            long,
+            value_enum,
+            value_name = "CONTENT",
+            help = "With --format pack, what each document holds [default: full]"
+        )
+    )]
+    pub pack_content: Option<PackContent>,
+    #[cfg_attr(
+        feature = "cli",
+        arg(
+            long,
+            value_enum,
+            value_name = "TREE",
+            help = "With --format pack, which directory tree to include [default: matched]"
+        )
+    )]
+    pub pack_tree: Option<PackTree>,
+    #[cfg_attr(
+        feature = "cli",
+        arg(
+            long,
+            value_name = "FILE",
+            help = "With --format pack, append FILE's text as instructions (a regular file of at most 1 MiB)"
+        )
+    )]
+    pub pack_instructions: Option<PathBuf>,
+    #[cfg_attr(
+        feature = "cli",
+        arg(
+            long,
             short = 'C',
             value_name = "LINES",
             help = "Show LINES of context around matches for --format=hunks"
@@ -2285,12 +2324,49 @@ pub enum Format {
     Xml,
     /// Definition signatures without bodies, one line each (see --outline-all)
     Outline,
+    /// One prompt-ready document: summary, tree of matched files, documents, instructions (see --pack-*)
+    Pack,
     /// A simple list of matching file paths
     Paths,
     /// Raw concatenated file content, byte-exact for piping (terminal controls are not neutralized)
     Cat,
     /// `ls`-like output with file metadata
     Find,
+}
+
+/// How `--format pack` wraps its parts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "cli", derive(ValueEnum))]
+pub enum PackStyle {
+    /// `<pack>` with `<summary>`, `<directory_structure>`, `<documents>` and `<instructions>`
+    #[default]
+    Xml,
+    /// Markdown sections with fenced code blocks
+    Markdown,
+}
+
+/// What each document in `--format pack` holds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "cli", derive(ValueEnum))]
+pub enum PackContent {
+    /// The whole file text
+    #[default]
+    Full,
+    /// Context snippets around each match (-C sets the context lines)
+    Snippets,
+    /// Definition signatures without bodies (see --outline-all)
+    Outline,
+}
+
+/// Which directory tree `--format pack` includes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "cli", derive(ValueEnum))]
+pub enum PackTree {
+    /// A tree of the matched files only
+    #[default]
+    Matched,
+    /// No tree
+    None,
 }
 
 /// Parses the process arguments and runs the selected `rdump` subcommand.

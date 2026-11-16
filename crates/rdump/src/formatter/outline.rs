@@ -1,6 +1,7 @@
 //! `--format outline`: each result's definition signatures, one line per definition.
 
 use anyhow::Result;
+use std::fmt::Write as _;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -58,34 +59,50 @@ pub(crate) fn print_outline_results(
 ) -> Result<()> {
     for (index, item) in outlined.iter().enumerate() {
         let path = display_path_text(&item.path);
-        if !no_headers {
-            if index > 0 {
-                writeln!(writer, "\n---\n")?;
-            }
-            writeln!(writer, "File: {path}")?;
-            writeln!(writer, "---")?;
-            if item.outline.definitions.is_empty() {
-                writeln!(writer, "{}", empty_outline_notice(&item.outline))?;
-            }
-        }
-        for definition in &item.outline.definitions {
-            let lines = format!("L{}-{}", definition.start_line, definition.end_line);
-            let kind = escape_human_text(&definition.kind);
-            let mut signature = escape_human_text(&definition.signature);
-            if definition.signature_truncated {
-                signature.push_str(" …");
-            }
-            if no_headers {
+        if no_headers {
+            for definition in &item.outline.definitions {
+                let (lines, kind, signature) = definition_columns(definition);
                 writeln!(writer, "{path}\t{lines}\t{kind}\t{signature}")?;
-            } else {
-                writeln!(writer, "{lines}  {kind}  {signature}")?;
             }
+            continue;
         }
-        if !no_headers && item.outline.truncated {
-            writeln!(writer, "[outline truncated]")?;
+        if index > 0 {
+            writeln!(writer, "\n---\n")?;
         }
+        writeln!(writer, "File: {path}")?;
+        writeln!(writer, "---")?;
+        writer.write_all(outline_body(item).as_bytes())?;
     }
     Ok(())
+}
+
+/// The lines printed under a result's header: `L<start>-<end>  <kind>  <signature>` per
+/// definition, a notice when there are none, and `[outline truncated]` when capped.
+pub(crate) fn outline_body(item: &OutlinedResult) -> String {
+    let mut out = String::new();
+    if item.outline.definitions.is_empty() {
+        out.push_str(&empty_outline_notice(&item.outline));
+        out.push('\n');
+    }
+    for definition in &item.outline.definitions {
+        let (lines, kind, signature) = definition_columns(definition);
+        let _infallible = writeln!(out, "{lines}  {kind}  {signature}");
+    }
+    if item.outline.truncated {
+        out.push_str("[outline truncated]\n");
+    }
+    out
+}
+
+/// A definition's line range, escaped kind, and escaped signature (`…` when truncated).
+fn definition_columns(definition: &rdump_contracts::OutlineEntry) -> (String, String, String) {
+    let lines = format!("L{}-{}", definition.start_line, definition.end_line);
+    let kind = escape_human_text(&definition.kind);
+    let mut signature = escape_human_text(&definition.signature);
+    if definition.signature_truncated {
+        signature.push_str(" …");
+    }
+    (lines, kind, signature)
 }
 
 /// The line shown under a result whose outline lists nothing.

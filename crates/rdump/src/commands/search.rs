@@ -311,6 +311,7 @@ pub fn run_search(mut args: SearchArgs) -> Result<()> {
             "Warning: --no-headers only affects content-oriented formats and is ignored here."
         ));
     }
+    validate_pack_flags(&args)?;
 
     let use_color = if args.output.is_some() {
         args.color == ColorChoice::Always
@@ -580,18 +581,7 @@ fn render_search(
             let mut report = report;
             report.results.truncate(kept);
             let outlines = outlines.get(..kept).unwrap_or_default();
-            for outlined in outlines {
-                report
-                    .diagnostics
-                    .extend(outlined.outline.diagnostics.iter().cloned());
-                if outlined
-                    .outline
-                    .skip_reasons
-                    .contains(&crate::SemanticSkipReason::BudgetExhausted)
-                {
-                    report.stats.semantic_budget_exhaustions += 1;
-                }
-            }
+            fold_outline_outcomes(&mut report, outlines);
             formatter::print_outline_report(&mut writer, &report, outlines, args.no_headers)?;
             maybe_log_diagnostics(&report.diagnostics);
             apply_token_cut(
@@ -600,6 +590,7 @@ fn render_search(
                 total,
             )
         },
+        crate::Format::Pack => render_pack(args, &options, settings, writer)?,
         crate::Format::Json
         | crate::Format::Xml
         | crate::Format::Cat
@@ -635,6 +626,173 @@ fn render_search(
     };
 
     Ok(completeness)
+}
+
+/// Adds the outlines' diagnostics to `report`, and counts each outline stopped by its
+/// semantic budget as a semantic-budget exhaustion (exit 3).
+fn fold_outline_outcomes(report: &mut SearchReport, outlines: &[formatter::OutlinedResult]) {
+    for outlined in outlines {
+        report
+            .diagnostics
+            .extend(outlined.outline.diagnostics.iter().cloned());
+        if outlined
+            .outline
+            .skip_reasons
+            .contains(&crate::SemanticSkipReason::BudgetExhausted)
+        {
+            report.stats.semantic_budget_exhaustions += 1;
+        }
+    }
+}
+
+/// Rejects `--pack-*` flags without `--format pack`, where they would do nothing.
+///
+/// # Errors
+/// An [`ErrorCode::InvalidRequest`] error naming the first such flag.
+fn validate_pack_flags(args: &SearchArgs) -> Result<()> {
+    if matches!(args.format, crate::Format::Pack) {
+        return Ok(());
+    }
+    let given = [
+        ("--pack-style", args.pack_style.is_some()),
+        ("--pack-content", args.pack_content.is_some()),
+        ("--pack-tree", args.pack_tree.is_some()),
+        ("--pack-instructions", args.pack_instructions.is_some()),
+    ];
+    match given.iter().find(|(_, given)| *given) {
+        Some((flag, _)) => Err(crate::request::classify_as(
+            ErrorCode::InvalidRequest,
+            anyhow::anyhow!("{flag} requires --format pack"),
+        )),
+        None => Ok(()),
+    }
+}
+
+/// Reads `--pack-instructions`: a regular file (a symlink to one is followed, since the
+/// user names the path), opened without blocking, at most
+/// [`formatter::MAX_PACK_INSTRUCTIONS_BYTES`], and UTF-8.
+///
+/// # Errors
+/// [`ErrorCode::InvalidRequest`] for a missing, non-regular, oversized or non-UTF-8 file;
+/// other I/O errors as operational failures.
+fn read_pack_instructions(path: &Path) -> Result<String> {
+    use crate::backend::RegularRead;
+    let shown = formatter::escape_human_text(&path.display().to_string());
+    let invalid = |message: String| {
+        crate::request::classify_as(ErrorCode::InvalidRequest, anyhow::anyhow!(message))
+    };
+    match crate::backend::read_regular_bounded(path, true, formatter::MAX_PACK_INSTRUCTIONS_BYTES)
+        .with_context(|| format!("failed to read {shown}"))?
+    {
+        RegularRead::Regular(bytes) => String::from_utf8(bytes).map_err(|error| {
+            crate::request::classify_as(
+                ErrorCode::InvalidRequest,
+                anyhow::Error::new(error)
+                    .context(format!("pack instructions {shown} are not valid UTF-8")),
+            )
+        }),
+        RegularRead::Missing => Err(invalid(format!("pack instructions {shown} do not exist"))),
+        RegularRead::NotRegular => Err(invalid(format!(
+            "pack instructions {shown} are not a regular file"
+        ))),
+        RegularRead::TooLarge => Err(invalid(format!(
+            "pack instructions {shown} exceed the maximum size of {} bytes",
+            formatter::MAX_PACK_INSTRUCTIONS_BYTES
+        ))),
+    }
+}
+
+/// `--format pack`: searches, renders every result as a pack document, cuts to
+/// `--token-budget` (which covers the whole pack), and writes the pack.
+fn render_pack(
+    args: &SearchArgs,
+    options: &SearchOptions,
+    settings: RenderSettings,
+    mut writer: &mut dyn Write,
+) -> Result<Completeness> {
+    let query = args.query.as_deref().unwrap_or("");
+    let depth_is_default = args.max_depth.is_none();
+    // Instructions are read before searching, so a bad path fails fast.
+    let instructions = args
+        .pack_instructions
+        .as_deref()
+        .map(read_pack_instructions)
+        .transpose()?;
+    let content = args.pack_content.unwrap_or_default();
+    let mut report = apply_cli_output_preferences(
+        crate::search_with_stats(query, options.clone())?,
+        args,
+        settings,
+    );
+    let outlines = match content {
+        crate::PackContent::Outline => {
+            let outline_settings =
+                crate::predicates::code_aware::outline::OutlineSettings::from_options(
+                    options,
+                    args.outline_all,
+                );
+            Some(formatter::outline_report(&report, &outline_settings)?)
+        },
+        crate::PackContent::Full | crate::PackContent::Snippets => None,
+    };
+    let pack_options = formatter::PackOptions {
+        style: args.pack_style.unwrap_or_default(),
+        content,
+        tree: args.pack_tree.unwrap_or_default(),
+        with_line_numbers: args.line_numbers,
+        context_lines: args.context.unwrap_or(0),
+        query: Some(query),
+        root: Some(args.root.as_path()),
+        instructions: instructions.as_deref(),
+    };
+    let total = report.results.len();
+    let notes = formatter::pack_notes(&report, content);
+    // Every document is rendered once to find how many fit the budget, then the kept
+    // documents are rendered again over the cut report, whose status the summary shows.
+    let kept = match args.token_budget {
+        Some(budget) => {
+            let plan = formatter::PackPlan::new(
+                &report,
+                outlines.as_deref(),
+                pack_options,
+                notes.clone(),
+            )?;
+            plan.kept_within(
+                budget,
+                &pack_status(&Completeness::from_report(&report, depth_is_default), 0),
+            )?
+        },
+        None => total,
+    };
+    report.results.truncate(kept);
+    let outlines = outlines.map(|mut outlines| {
+        outlines.truncate(kept);
+        outlines
+    });
+    if let Some(outlines) = outlines.as_deref() {
+        fold_outline_outcomes(&mut report, outlines);
+    }
+    let mut completeness = Completeness::from_report(&report, depth_is_default);
+    if kept < total {
+        completeness = completeness.cut_by_token_budget(0);
+    }
+    let plan = formatter::PackPlan::new(&report, outlines.as_deref(), pack_options, notes)?;
+    let tokens = plan.write(&mut writer, kept, &pack_status(&completeness, total - kept))?;
+    maybe_log_diagnostics(&report.diagnostics);
+    if args.token_budget.is_some() {
+        completeness.estimated_tokens = Some(tokens);
+    }
+    Ok(completeness)
+}
+
+/// The status a pack's summary shows for `completeness`, with `files_omitted` results
+/// dropped by a budget cut.
+fn pack_status(completeness: &Completeness, files_omitted: usize) -> formatter::PackStatus {
+    formatter::PackStatus {
+        status: formatter::status_label(completeness.status),
+        truncation_reason: completeness.truncation_reason.clone(),
+        files_omitted,
+    }
 }
 
 /// A report after `--token-budget`: the kept results, the cut (when a budget was given),
@@ -946,6 +1104,7 @@ pub fn search_request_from_args(args: &SearchArgs) -> SearchRequest {
             crate::Format::Json
             | crate::Format::Xml
             | crate::Format::Outline
+            | crate::Format::Pack
             | crate::Format::Cat
             | crate::Format::Markdown
             | crate::Format::Hunks => Some(OutputMode::Full),

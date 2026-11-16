@@ -6,6 +6,8 @@
 
 #[path = "formatter/outline.rs"]
 mod outline;
+#[path = "formatter/pack.rs"]
+mod pack;
 #[path = "formatter/raw.rs"]
 mod raw;
 #[path = "formatter/report.rs"]
@@ -15,9 +17,12 @@ mod shared;
 #[path = "formatter/xml.rs"]
 mod xml;
 
-pub(crate) use outline::{outline_report, print_outline_results};
+pub(crate) use outline::{OutlinedResult, outline_report, print_outline_results};
+pub(crate) use pack::{
+    MAX_PACK_INSTRUCTIONS_BYTES, PackOptions, PackPlan, PackStatus, status_label,
+};
 pub use raw::{print_output, print_output_with_backend};
-pub(crate) use report::print_outline_report;
+pub(crate) use report::{pack_notes, print_outline_report};
 pub use report::{
     print_contract_path_items, print_path_output, print_path_output_with_backend,
     print_report_output,

@@ -23,62 +23,88 @@ pub(super) fn print_xml_results(
     with_line_numbers: bool,
     notes: &[String],
 ) -> Result<()> {
-    let mut languages: HashMap<String, Option<String>> = HashMap::new();
+    let mut languages = LanguageCache::default();
     writeln!(writer, "<documents>")?;
     for (index, result) in results.iter().enumerate() {
-        let path = display_path_text(&result.path);
-        let mut start_tag = format!(
-            "<document index=\"{}\" path=\"{}\"",
-            index + 1,
-            escape_attribute(&path)
-        );
-        if let Some(language) = language_for(result, &mut languages) {
-            write!(start_tag, " language=\"{}\"", escape_attribute(&language))?;
-        }
-        write!(start_tag, " matches=\"{}\"", result.match_count())?;
-        if !matches!(result.content_state, ContentState::Loaded) {
-            write!(
-                start_tag,
-                " content_state=\"{}\"",
-                escape_attribute(&content_state_label(&result.content_state))
-            )?;
-        }
-
-        if !result.content_available() {
-            writeln!(writer, "{start_tag}/>")?;
-            continue;
-        }
-
-        let mut rendered = Vec::with_capacity(result.content.len());
-        print_plain_content(&mut rendered, &result.content, with_line_numbers, 0)?;
-        let rendered = String::from_utf8_lossy(&rendered);
-        let (text, replaced) = replace_non_xml_chars(&rendered);
-        if replaced > 0 {
-            write!(start_tag, " replaced_chars=\"{replaced}\"")?;
-        }
-        write!(
-            start_tag,
-            " tokens=\"{}\"",
-            crate::tokens::estimate_tokens(&text)
-        )?;
-        writeln!(writer, "{start_tag}>")?;
-        writeln!(writer, "<content>{}</content>", cdata(&text))?;
-        writeln!(writer, "</document>")?;
+        let body = full_body(result, with_line_numbers)?;
+        write_document(writer, index + 1, result, body.as_deref(), &mut languages)?;
     }
-    for note in notes {
-        let (text, _) = replace_non_xml_chars(note);
-        writeln!(writer, "<note>{}</note>", escape_text(&text))?;
-    }
+    write_notes(writer, notes)?;
     writeln!(writer, "</documents>")?;
     Ok(())
 }
 
-/// Lowercase language name for the result's extension, cached per extension.
-fn language_for(
+/// Extension to lowercase language name, so each extension's profile is looked up once.
+pub(crate) type LanguageCache = HashMap<String, Option<String>>;
+
+/// The text a full-content document holds: the file text (with line numbers when asked),
+/// or `None` when the content was withheld.
+pub(super) fn full_body(result: &SearchResult, with_line_numbers: bool) -> Result<Option<String>> {
+    if !result.content_available() {
+        return Ok(None);
+    }
+    let mut rendered = Vec::with_capacity(result.content.len());
+    print_plain_content(&mut rendered, &result.content, with_line_numbers, 0)?;
+    Ok(Some(String::from_utf8_lossy(&rendered).into_owned()))
+}
+
+/// Writes one `<document index path language matches [content_state] [replaced_chars]
+/// tokens>` element holding `body` in CDATA. `body` is `None` for withheld content, which
+/// is written as an empty element; `tokens` is the [`crate::tokens`] estimate of `body`.
+pub(super) fn write_document(
+    writer: &mut impl Write,
+    index: usize,
     result: &SearchResult,
-    cache: &mut HashMap<String, Option<String>>,
-) -> Option<String> {
-    let extension = result.path.extension()?.to_str()?.to_lowercase();
+    body: Option<&str>,
+    languages: &mut LanguageCache,
+) -> Result<()> {
+    let path = display_path_text(&result.path);
+    let mut start_tag = format!(
+        "<document index=\"{index}\" path=\"{}\"",
+        escape_attribute(&path)
+    );
+    if let Some(language) = language_for(&result.path, languages) {
+        write!(start_tag, " language=\"{}\"", escape_attribute(&language))?;
+    }
+    write!(start_tag, " matches=\"{}\"", result.match_count())?;
+    if !matches!(result.content_state, ContentState::Loaded) {
+        write!(
+            start_tag,
+            " content_state=\"{}\"",
+            escape_attribute(&content_state_label(&result.content_state))
+        )?;
+    }
+    let Some(body) = body else {
+        writeln!(writer, "{start_tag}/>")?;
+        return Ok(());
+    };
+    let (text, replaced) = replace_non_xml_chars(body);
+    if replaced > 0 {
+        write!(start_tag, " replaced_chars=\"{replaced}\"")?;
+    }
+    write!(
+        start_tag,
+        " tokens=\"{}\"",
+        crate::tokens::estimate_tokens(&text)
+    )?;
+    writeln!(writer, "{start_tag}>")?;
+    writeln!(writer, "<content>{}</content>", cdata(&text))?;
+    writeln!(writer, "</document>")?;
+    Ok(())
+}
+
+/// Writes each of `notes` as a `<note>` element.
+pub(super) fn write_notes(writer: &mut impl Write, notes: &[String]) -> Result<()> {
+    for note in notes {
+        let (text, _) = replace_non_xml_chars(note);
+        writeln!(writer, "<note>{}</note>", escape_text(&text))?;
+    }
+    Ok(())
+}
+
+/// Lowercase language name for the result's extension, cached per extension.
+pub(crate) fn language_for(path: &std::path::Path, cache: &mut LanguageCache) -> Option<String> {
+    let extension = path.extension()?.to_str()?.to_lowercase();
     cache
         .entry(extension)
         .or_insert_with_key(|extension| {
@@ -95,7 +121,7 @@ fn is_xml_char(ch: char) -> bool {
 }
 
 /// Replaces every character XML 1.0 forbids with U+FFFD, returning the count replaced.
-fn replace_non_xml_chars(text: &str) -> (String, usize) {
+pub(crate) fn replace_non_xml_chars(text: &str) -> (String, usize) {
     let mut replaced = 0;
     let out = text
         .chars()
@@ -112,12 +138,12 @@ fn replace_non_xml_chars(text: &str) -> (String, usize) {
 }
 
 /// Wraps `text` in CDATA, splitting every `]]>` so the section cannot end early.
-fn cdata(text: &str) -> String {
+pub(crate) fn cdata(text: &str) -> String {
     format!("<![CDATA[{}]]>", text.replace("]]>", "]]]]><![CDATA[>"))
 }
 
 /// Escapes character data outside CDATA.
-fn escape_text(text: &str) -> String {
+pub(crate) fn escape_text(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -125,7 +151,7 @@ fn escape_text(text: &str) -> String {
 
 /// Escapes an attribute value; whitespace other than space is kept as character references
 /// so attribute-value normalization does not change it. Forbidden characters are replaced.
-fn escape_attribute(value: &str) -> String {
+pub(crate) fn escape_attribute(value: &str) -> String {
     let (value, _) = replace_non_xml_chars(value);
     let mut out = String::with_capacity(value.len());
     for ch in value.chars() {

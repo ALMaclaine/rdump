@@ -406,7 +406,11 @@ The primary command. Always name it: `rdump search "ext:rs"` (there is no defaul
 | `--line-numbers` | | Shows line numbers. |
 | `--token-budget <TOKENS>` | | Stops output once about `TOKENS` estimated tokens are written (bytes ÷ 4, measured on the rendered output; `--format json` counts the results' text). The first file is always shown; a cut is reported on stderr. |
 | `--fail-over-budget` | | Exits with status 3 when `--token-budget` cut the results. Requires `--token-budget`. |
-| `--outline-all` | | With `--format outline`, lists every definition in each matched file, not only those containing a match. |
+| `--outline-all` | | With `--format outline` (or `--format pack --pack-content outline`), lists every definition in each matched file, not only those containing a match. |
+| `--pack-style <STYLE>` | | With `--format pack`: `xml` (default) or `markdown`. |
+| `--pack-content <CONTENT>` | | With `--format pack`: what each document holds, `full` (default), `snippets` (`-C` sets context lines) or `outline`. |
+| `--pack-tree <TREE>` | | With `--format pack`: `matched` (default, a tree of the matched files) or `none`. |
+| `--pack-instructions <FILE>` | | With `--format pack`: appends `FILE`'s text as instructions. Must be a UTF-8 regular file of at most 1 MiB (a symlink to one is followed); anything else exits 2 before searching. |
 | `--color <WHEN>` | | When to use syntax highlighting. `always`, `never`, or `auto`. |
 | `--help` | `-h` | Displays help information. |
 | `--version` | `-V` | Displays version information. |
@@ -443,6 +447,7 @@ Manages saved query shortcuts in your global config file.
 | `json` | Machine-readable JSON output with file paths and content. |
 | `xml` | `<documents>` with one `<document>` per file (path, language, match count, estimated tokens) and the text in CDATA, laid out for LLM prompts. Always well-formed: a file cannot close its own `<content>`, and characters XML 1.0 forbids become U+FFFD (counted in `replaced_chars`). |
 | `outline` | Definition signatures without bodies, one `L<start>-<end>  <kind>  <signature>` line per definition under a `File:` header: the definitions that contain a match (a `func:` match lists that function and the class or `impl` around it), or every definition for a whole-file match or with `--outline-all`. Support per language is shown by `rdump lang describe` (`signatures`, `partial`, or `none`). |
+| `pack` | One prompt-ready document: a summary (query, root, file count, bytes, estimated tokens of the whole pack, status and truncation), a tree of the matched files, one document per result, notes, and `--pack-instructions` text, as XML (`<pack>`, default; documents as in `xml`) or Markdown (`--pack-style markdown`; fences are longer than any backtick run in the text). `--pack-content full|snippets|outline` picks what each document holds; `--pack-tree none` drops the tree. `--token-budget` covers the whole pack. |
 | `paths` | A simple, newline-separated list of matching file paths. Perfect for piping. |
 | `cat` | Concatenated content of all matching files, with optional highlighting. |
 | `find` | `ls -l`-style output with permissions, size, modified date, and path. |
