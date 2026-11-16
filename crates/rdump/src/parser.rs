@@ -407,11 +407,28 @@ fn parse_query_unclassified(query: &str) -> Result<AstNode> {
 
 /// Parse a query and render it in canonical form (see [`AstNode::to_canonical_string`]).
 ///
+/// The canonical form can be longer than the query (aliases expand, values gain quotes);
+/// it is returned only when it is itself a valid query.
+///
 /// # Errors
 ///
-/// Returns the same errors as [`parse_query`].
+/// Returns the same errors as [`parse_query`], and an `invalid query syntax` error when the
+/// canonical form would exceed [`MAX_QUERY_BYTES`].
 pub fn normalize_query(query: &str) -> Result<String> {
-    Ok(parse_query(query)?.to_canonical_string())
+    bounded_canonical_string(&parse_query(query)?)
+}
+
+/// `ast` in canonical form, or an `invalid query syntax` error when that form would exceed
+/// [`MAX_QUERY_BYTES`] and so would not parse again.
+pub(crate) fn bounded_canonical_string(ast: &AstNode) -> Result<String> {
+    let canonical = ast.to_canonical_string();
+    if canonical.len() > MAX_QUERY_BYTES {
+        return Err(anyhow!(
+            "invalid query syntax: normalized query is {} bytes; the maximum is {MAX_QUERY_BYTES} bytes",
+            canonical.len()
+        ));
+    }
+    Ok(canonical)
 }
 
 // This function is the heart of the parser, using the Pratt method. It consumes
@@ -1074,6 +1091,32 @@ mod tests {
                 && rejected.to_string().contains("predicates"),
             "unexpected error: {rejected}"
         );
+    }
+
+    /// Regression for a `rql_parse` fuzz finding: a query under the byte limit whose
+    /// canonical form is over it (aliases such as `c:` expand to `contains:`, and values
+    /// gain quotes) normalized to a query that no longer parsed.
+    #[test]
+    fn normalization_never_returns_a_query_that_does_not_parse() {
+        let predicate = format!("c:{}", "a".repeat(58));
+        let query = vec![predicate; MAX_QUERY_PREDICATES].join(" & ");
+        assert!(query.len() <= MAX_QUERY_BYTES, "fixture must parse");
+        assert!(parse_query(&query).is_ok(), "fixture must parse");
+        match normalize_query(&query) {
+            Ok(normalized) => {
+                let reparsed = parse_query(&normalized);
+                assert!(
+                    reparsed.is_ok(),
+                    "normalized query must parse: {reparsed:?}"
+                );
+            },
+            Err(error) => assert!(
+                error
+                    .to_string()
+                    .starts_with("invalid query syntax: normalized query is"),
+                "unexpected error: {error}"
+            ),
+        }
     }
 
     #[test]
