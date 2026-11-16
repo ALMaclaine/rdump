@@ -38,7 +38,9 @@ ValidateQueryResponse}` and `types::{OutputMode, LimitValue, SearchItem, SqlDial
 removed (use `rdump-contracts`); `rdump_mcp::search::format_search_text` and
 `RdumpServer::run_custom_stdio` removed; `rdump_mcp::types::SearchArgs` gained 20 fields
 (exhaustively constructible). Checked with cargo-semver-checks 0.51.0 against crates.io
-`rdump` 0.1.11, `rdump-contracts` 0.1.1 and `rdump-mcp` 0.1.0 (seventh pass).
+`rdump` 0.1.11, `rdump-contracts` 0.1.1 and `rdump-mcp` 0.1.0 (seventh pass). Eighth pass:
+additive only (`explain_query_with_runtime_and_cancellation`); MCP wire error codes changed as
+listed under Behavior changes.
 
 ### Behavior changes
 
@@ -196,6 +198,37 @@ removed (use `rdump-contracts`); `rdump_mcp::search::format_search_text` and
     READMEs no longer claim parallel evaluation; `# Errors` sections on every fallible public
     function; `stability.md` says which payloads are open and which strict. CI: the
     `platforms` lane runs clippy on macOS and Windows (Windows failed it).
+- **Eighth pass.**
+  - Cancelling a search stops semantic work on the file in progress (parse and query watch the
+    cancellation token, and a search waiting at the parse gate gives up): one 10 MiB file kept
+    a CPU busy for about 16 s after an MCP `notifications/cancelled`; now under 0.5 s.
+    `RDUMP_CANCEL_CHECK_INTERVAL` is applied (checked before every Nth candidate; default 1).
+  - A thread that already holds a parse-gate permit (for example a caller keeping two
+    `FileContext` trees) is admitted at once; it used to wait for itself, forever without a
+    deadline.
+  - The planner's preflight walk (`explain_query*`, MCP `validate_query`/`explain_query`) honours
+    `execution_budget_ms` and cancellation; the two MCP tools take a search slot and run under
+    the server's default budget (64 concurrent calls ran 64 unbounded walks that ignored
+    cancellation). New `explain_query_with_runtime_and_cancellation`.
+  - MCP errors keep rdump's error class instead of a guess from the message text (an undefined
+    preset was `search_execution`, a missing root whose path contained "query" was
+    `query_validation`, a broken config was not `config`); a continuation page that ran and
+    failed is a search failure, not an invalid `continuation_token`; panic text is no longer
+    sent to clients; unknown tools and prompts use JSON-RPC `-32602`.
+  - `validate_query` reports as invalid what `search` rejects (`size:abc`, `modified:E`, a bad
+    regex or glob, an unknown predicate); `rdump query validate|explain` exit 2 for them (was
+    1); `rdump query explain bogus:x` exits 2.
+  - A content predicate that skips a file over the 10 MiB limit makes the search
+    `partial_success` with a too-large diagnostic (it reported `full_success` and silently
+    matched nothing).
+  - The 512-byte bound on MCP continuation tokens is checked before parsing, and the token is
+    not echoed back.
+  - Stats: an unreadable directory is reported once, with its path (was twice, without);
+    `semaphore_wait_millis` is the wait for a search slot (it was the whole request, so any
+    search over 200 ms carried a false `queue_overload` warning).
+  - A missing root reads "… is not accessible: No such file …" (was "accessible.: No").
+  - Docs: the runtime guide no longer claims `RDUMP_LOG_DIAGNOSTICS` and
+    `RDUMP_SEARCH_CHANNEL_CAPACITY` apply to `rdump-mcp` (it reads neither).
 - **CLI (sixth pass).**
   - searched files are opened without following a symlink as the last path component, and a
     candidate whose re-resolved identity is outside the root is skipped with a root-boundary

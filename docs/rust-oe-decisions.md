@@ -476,6 +476,46 @@ Decisions recorded in this pass:
   an internal helper; it is kept because the identity check has no other seam, but it is the
   implementation-pinned kind of test the practice warns about.
 
+## Eighth pass: independent audit by angle (2026-11-16)
+
+Five reviewers: a regression review of the seventh pass; concurrency, cancellation and
+shutdown; hostile input and panic reachability (including 4 minutes of each fuzz target,
+1.36M runs, no crashes); the error model and observability; and mutation testing of the test
+suite (cargo-mutants 27.1.0). Each code fix has a test shown to fail with the fix removed.
+Three reviewers independently found the continuation-page misclassification; the merge keeps
+the typed-error version. Gate: `cargo xtask ci` 2,222 passed, 0 failed, 7 ignored.
+
+Records from earlier passes that were false or misleading: the coverage row's "cancellation is
+checked before every candidate" (true, but semantic work inside a file never checked it, so a
+cancel could take seconds); the runtime guide's claim that
+`RDUMP_LOG_DIAGNOSTICS` and `RDUMP_SEARCH_CHANNEL_CAPACITY` apply to `rdump-mcp`; "skipped files
+surface as typed diagnostics" (files over 10 MiB skipped by content predicates did not).
+
+| Finding | Rule | Fix |
+| --- | --- | --- |
+| Seventh-pass parse gate: a thread holding a permit waited for itself (forever without a deadline) | ASYNC | holders are admitted at once |
+| Cancel did not stop in-file semantic work (10 MiB file: ~16 s CPU, 1.5 GB, slot held); gate waiters ignored cancellation | ACTOR/ASYNC | token reaches gate, parse and query (< 0.5 s) |
+| Explain/validate preflight walk unbudgeted, outside search slots, uncancellable (64 calls → 64 walks for > 20 s after cancel) | §3, ASYNC | bounded by budget and cancellation; MCP tools take a slot |
+| `RDUMP_CANCEL_CHECK_INTERVAL` never applied | §9 | applied |
+| MCP error codes guessed from message text; failed continuation pages reported as bad tokens; panic text sent to clients; non-standard codes for unknown tools/prompts | API, OBS | `classify_error`; payload withheld; `-32602` |
+| `validate_query` accepted queries `search` rejects; `query validate/explain` exit 1 for bad values | INPUT-2, CLI-2 | same predicate checks; exit 2 |
+| Files over 10 MiB skipped silently by content predicates (`full_success`) | INPUT-1, OBS | too-large diagnostic, `partial_success` |
+| Continuation-token bound unchecked on the continuation path; 100 KB token echoed | INPUT-1 | bound first, no echo |
+| Unreadable directories reported twice without a path; `semaphore_wait_millis` measured the whole request (false `queue_overload`) | OBS | once with path; slot wait only |
+| Flaky session-eviction test (session-id width crossing a power of ten) | TEST | slack in the budget |
+| Mutation survivors in evaluator, safe_files, stdio transport, pager: 21 → 10 | TEST-2 | tests added (cosmetic `Debug`, non-Unix and off-by-one timer survivors left; 66 of 79 `request.rs` mutants not run) |
+
+Decisions recorded in this pass:
+
+- **Same-thread parse-gate admission:** a caller that deliberately holds several cached trees on
+  one thread can exceed the 10 MiB capacity; preferred to a self-deadlock.
+- **Parse errors keep two codes:** `validate_query` reports `query_syntax`, `search` reports
+  `query_validation`; unifying them changes the wire contract (owner decision).
+- **Unknown resources keep `-32004`** (turbomcp); `-32002` would misuse turbomcp's
+  tool-failure kind.
+- **Library error messages stay capitalised** (API guideline C-GOOD-ERR): changing them breaks
+  exact-text stderr tests and consumers; deferred to a deliberate message pass.
+
 ## Open gaps and accepted risks
 
 | Gap | Rule | Owner decision needed |
@@ -492,7 +532,11 @@ Decisions recorded in this pass:
 | Config and ignore files: on Unix targets not listed in `backend/safe_files.rs` (see `docs/cross-platform-semantics.md`), `O_NONBLOCK` is not set (no `libc` dependency; the flag is a per-platform ABI constant), so a FIFO swapped in between check and open can block | INPUT-5 | accepted |
 | Windows: a file swapped for a symlink between the check and the open is read (no stable file identity in `std`); a symlink already in place is rejected | INPUT-5 | accepted |
 | First-result latency target (≤ 150 ms under 50k files) not met: 2.9 s, discovery collects every file first | §4 | streaming discovery, or revise the target |
-| Explicit `query explain` and the MCP `explain_query` tool walk the tree for the planner's preflight without a budget | §3 | accepted for now (explain is interactive); bound it if agents call it on huge roots |
+| CLI `query explain`/`validate` walk the tree for the planner's preflight without a budget (the library and MCP tools are now bounded) | §3 | accepted (interactive) |
+| Cancellation is not seen during a single file's read or `contains:`/`matches:` scan (bounded by the 10 MiB limit; 0.5–4 s measured) | ASYNC | accepted |
+| Async stream backpressure is bounded by item count (100), not bytes: up to ~1 GB queued per slow consumer in the worst case (arithmetic, not measured) | §3 | accepted |
+| `rdump search` text output says `partial_success` without naming the oversized file (JSON does); an invalid 1 MiB `.rdump.toml` echoes ~2 MB to stderr | OBS | accepted |
+| `rdump-mcp` refuses to start on an invalid `RDUMP_MAX_CONCURRENT_SEARCHES` even when `RDUMP_MCP_MAX_CONCURRENT_SEARCHES` overrides it | §9 | accepted (fail closed) |
 | `crates/rdump/.claude/settings.local.json` is tracked in git and shipped in published 0.1.11 (excluded from 0.2.0) | §1, §8 | **owner**: untrack it; decide whether to yank 0.1.11 |
 | Hard link inside an MCP allowed root to an outside file is served (canonical-path check cannot see it) | INPUT-5 | accepted; needs write access under the root; OS confinement for stronger isolation |
 | A directory above a searched file swapped for a symlink during the walk is not confined (leaf swaps are refused) | INPUT-5 | accepted; needs a concurrent writer in the tree; descriptor-based walking would be needed |
