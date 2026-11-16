@@ -172,6 +172,9 @@ pub(crate) struct SearchRawIterator {
     query_cache_hits_before: usize,
     query_cache_misses_before: usize,
     cancellation: Option<SearchCancellationToken>,
+    /// Candidates between cancellation checks
+    /// ([`crate::SearchExecutionPolicy::cancellation_check_interval`]; at least 1).
+    cancel_check_interval: usize,
     cancelled: bool,
     remaining_candidate_bytes: usize,
     /// A budget error raised during discovery, returned as the first item.
@@ -343,6 +346,9 @@ impl SearchRawIterator {
             query_cache_hits_before,
             query_cache_misses_before,
             cancellation,
+            cancel_check_interval: crate::search_execution_policy()
+                .cancellation_check_interval
+                .max(1),
             cancelled: false,
             remaining_candidate_bytes,
             pending_budget_error,
@@ -432,10 +438,16 @@ impl SearchRawIterator {
         Some(candidate)
     }
 
+    /// Whether the search was cancelled, checked before every
+    /// `cancel_check_interval`-th candidate. (Semantic work inside a file checks the token
+    /// whatever the interval.)
     fn should_stop(&self) -> bool {
-        self.cancellation
-            .as_ref()
-            .is_some_and(SearchCancellationToken::is_cancelled)
+        self.next_candidate
+            .is_multiple_of(self.cancel_check_interval)
+            && self
+                .cancellation
+                .as_ref()
+                .is_some_and(SearchCancellationToken::is_cancelled)
     }
 }
 
@@ -755,6 +767,39 @@ fn is_semantic_key(key: &PredicateKey) -> bool {
 mod tests {
     use super::parse_budget_env;
     use std::time::Duration;
+
+    /// Eighth-pass audit: `RDUMP_CANCEL_CHECK_INTERVAL` was read, validated and reported by
+    /// `config doctor`, but the engine checked before every candidate whatever it said.
+    #[test]
+    fn cancellation_is_checked_every_configured_interval() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        for index in 0..6 {
+            std::fs::write(dir.path().join(format!("f{index}.txt")), "hello").expect("write");
+        }
+        let options = crate::SearchOptions {
+            root: dir.path().to_path_buf(),
+            ..Default::default()
+        };
+        for (interval, expected) in [(1, 1), (3, 3), (4, 4)] {
+            let token = crate::SearchCancellationToken::new();
+            let mut iter = super::SearchRawIterator::new(
+                std::sync::Arc::new(crate::backend::RealFsSearchBackend),
+                "contains:hello",
+                &options,
+                Some(token.clone()),
+            )
+            .expect("search");
+            iter.cancel_check_interval = interval;
+            let mut seen = 0;
+            for item in iter.by_ref() {
+                let _item = item.expect("result");
+                seen += 1;
+                token.cancel();
+            }
+            assert_eq!(seen, expected, "interval {interval}");
+            assert!(iter.cancelled, "interval {interval} stops as cancelled");
+        }
+    }
 
     /// Fifth-pass audit: `RDUMP_MAX_SEARCH_MILLIS=5s` was silently ignored, so the search
     /// ran with no budget at all.

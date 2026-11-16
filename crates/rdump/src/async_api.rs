@@ -11,9 +11,10 @@
 //!   [`SearchExecutionPolicy::async_channel_capacity`] items; the blocking producer
 //!   waits while the channel is full.
 //! - **Cancellation:** dropping the returned stream cancels the search token. The
-//!   blocking task observes it before the next candidate file (or on its next failed
-//!   send) and stops; a started blocking task cannot be aborted mid-file, and it keeps
-//!   its concurrency permit until it returns.
+//!   blocking task observes it during discovery, before the next candidate file, during
+//!   semantic parsing and querying, or on its next failed send, and stops; other per-file
+//!   work (reading, content scans) finishes first, and the task keeps its concurrency
+//!   permit until it returns.
 //! - **Stalled consumers:** the permit is process-wide and is held while the producer
 //!   waits on a full channel. A stream that is kept alive but never polled therefore
 //!   holds a permit indefinitely, and enough of them block every other search in the
