@@ -43,6 +43,7 @@ pub fn build_rql_reference() -> RqlReference {
             "Use backslashes inside quoted values when you need literal quote characters.",
             "Glob characters remain literal inside quoted predicate values unless the predicate itself is glob-aware.",
             "Unicode is preserved in quoted values; prefer exact quotes instead of shell escaping when possible.",
+            "Responses estimate tokens (`tokens_estimate` per item, `estimated_tokens` per page, estimator `bytes_div_4`); `limits.max_total_tokens` ends a page at that many estimated tokens and returns a `continuation_token` for the rest.",
         ]
         .into_iter()
         .map(String::from)
@@ -595,6 +596,7 @@ pub fn format_schema_examples_text() -> String {
             max_matches_per_file: LimitValue::Value(5),
             max_bytes_per_file: LimitValue::Unlimited,
             max_total_bytes: LimitValue::Value(50_000),
+            max_total_tokens: LimitValue::Value(12_000),
             max_match_bytes: LimitValue::Value(200),
             max_snippet_bytes: LimitValue::Value(2_000),
             max_errors: LimitValue::Value(5),
@@ -614,6 +616,8 @@ pub fn format_schema_examples_text() -> String {
         output: OutputMode::Summary,
         error_mode: ErrorMode::SkipErrors,
         results: Vec::new(),
+        estimated_tokens: 0,
+        token_estimator: rdump::tokens::TOKEN_ESTIMATOR.to_string(),
         stats: rdump_contracts::SearchStats::default(),
         diagnostics: Vec::new(),
         errors: Vec::new(),

@@ -42,6 +42,7 @@ fn cli_help_lists_every_exit_status() {
         "\n  1  any other failure",
         "\n  2  invalid input",
         "\n  3  a time budget",
+        "--fail-over-budget)",
         "\n  101  internal error",
     ] {
         assert!(help.contains(line), "missing {line:?} in {help}");
@@ -59,6 +60,8 @@ fn search_help_mentions_error_modes_and_budgets() {
         .stdout(predicate::str::contains("--fail-fast"))
         .stdout(predicate::str::contains("--execution-budget-ms"))
         .stdout(predicate::str::contains("--semantic-budget-ms"))
+        .stdout(predicate::str::contains("--token-budget <TOKENS>"))
+        .stdout(predicate::str::contains("--fail-over-budget"))
         .stdout(predicate::str::contains("--language-override"))
         .stdout(predicate::str::contains("--semantic-match-mode"));
 }

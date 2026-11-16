@@ -17,6 +17,10 @@ pub const SERVER_MAX_BYTES_PER_FILE: usize = 10 * 1024 * 1024;
 /// than the 10 MiB stdio message limit (control characters escape to six bytes);
 /// the stdio transport replaces any such response with an error naming the limit.
 pub const SERVER_MAX_TOTAL_BYTES: usize = 8 * 1024 * 1024;
+/// Server-side ceiling on estimated tokens of result text per response: the token
+/// estimate of [`SERVER_MAX_TOTAL_BYTES`] (`bytes_div_4`), so a `null` token budget is
+/// never looser than the byte ceiling.
+pub const SERVER_MAX_TOTAL_TOKENS: usize = SERVER_MAX_TOTAL_BYTES.div_ceil(4);
 /// Server-side ceiling on text bytes per match.
 pub const SERVER_MAX_MATCH_BYTES: usize = 64 * 1024;
 /// Server-side ceiling on text bytes per snippet.
@@ -37,6 +41,7 @@ pub fn cap_limits(limits: Option<Limits>) -> Option<Limits> {
         max_matches_per_file: cap_limit(limits.max_matches_per_file, SERVER_MAX_MATCHES_PER_FILE),
         max_bytes_per_file: cap_limit(limits.max_bytes_per_file, SERVER_MAX_BYTES_PER_FILE),
         max_total_bytes: cap_limit(limits.max_total_bytes, SERVER_MAX_TOTAL_BYTES),
+        max_total_tokens: cap_limit(limits.max_total_tokens, SERVER_MAX_TOTAL_TOKENS),
         max_match_bytes: cap_limit(limits.max_match_bytes, SERVER_MAX_MATCH_BYTES),
         max_snippet_bytes: cap_limit(limits.max_snippet_bytes, SERVER_MAX_SNIPPET_BYTES),
         max_errors: cap_limit(limits.max_errors, SERVER_MAX_ERRORS),
@@ -68,6 +73,7 @@ mod tests {
             max_matches_per_file: LimitValue::Value(SERVER_MAX_MATCHES_PER_FILE),
             max_bytes_per_file: LimitValue::Value(SERVER_MAX_BYTES_PER_FILE + 1),
             max_total_bytes: LimitValue::Unlimited,
+            max_total_tokens: LimitValue::Unset,
             max_match_bytes: LimitValue::Value(5),
             max_snippet_bytes: LimitValue::Unset,
             max_errors: LimitValue::Unlimited,
@@ -104,6 +110,35 @@ mod tests {
             "unset keeps rdump defaults"
         );
         assert_eq!(cap_limits(None), None, "absent limits stay absent");
+    }
+
+    /// A `null` token budget means the server maximum, like every other limit; a token
+    /// ceiling looser than the byte ceiling would never bind, so it is the byte ceiling's
+    /// estimate.
+    #[test]
+    fn cap_limits_bounds_the_token_budget() {
+        let capped = |requested| {
+            cap_limits(Some(Limits {
+                max_total_tokens: requested,
+                ..Limits::default()
+            }))
+            .expect("limits stay present")
+            .max_total_tokens
+        };
+        assert_eq!(
+            capped(LimitValue::Unlimited),
+            LimitValue::Value(SERVER_MAX_TOTAL_TOKENS)
+        );
+        assert_eq!(
+            capped(LimitValue::Value(usize::MAX)),
+            LimitValue::Value(SERVER_MAX_TOTAL_TOKENS)
+        );
+        assert_eq!(capped(LimitValue::Value(4_000)), LimitValue::Value(4_000));
+        assert_eq!(capped(LimitValue::Unset), LimitValue::Unset);
+        assert_eq!(
+            SERVER_MAX_TOTAL_TOKENS,
+            rdump::tokens::estimate_tokens_for_len(SERVER_MAX_TOTAL_BYTES)
+        );
     }
 
     #[test]

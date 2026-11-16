@@ -21,7 +21,8 @@
 //!   (`--execution-budget-ms`, a profile, or `RDUMP_MAX_SEARCH_MILLIS`) ran out, or the
 //!   semantic budget (`--semantic-budget-ms`, a profile) stopped code-aware evaluation of at
 //!   least one file. Path and JSON output contain the results found; content formats print
-//!   none after an execution-budget cut. stderr says so.
+//!   none after an execution-budget cut. stderr says so. With `--fail-over-budget`, also when
+//!   `--token-budget` cut the output (without it, that cut exits 0 with the stderr summary).
 //! - `1`: any other failure, including other stdout/output write failures such as
 //!   `ENOSPC`. The full context chain is reported on stderr.
 //!

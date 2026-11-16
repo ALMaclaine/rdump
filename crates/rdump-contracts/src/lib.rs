@@ -20,8 +20,19 @@ use std::collections::BTreeMap;
 /// `rdump.v2` (0.2.0): `null` MCP limits mean the server maximum rather than
 /// unlimited, result fingerprints use a stable byte encoding, error envelopes
 /// for searches that did not run report [`SearchStatus::Failed`], and limit
-/// fields left unset are omitted when serialized instead of written as `null`.
+/// fields left unset are omitted when serialized instead of written as `null`. It also
+/// adds token estimates (`tokens_estimate`, `estimated_tokens`, `token_estimator`) and the
+/// `max_total_tokens` limit.
 pub const SCHEMA_VERSION: &str = "rdump.v2";
+
+/// Name of the token estimator behind every token count in the contract.
+///
+/// `bytes_div_4`: a text's estimate is its UTF-8 length in bytes divided by four, rounded
+/// up. It is a cheap, tokenizer-independent approximation, not an exact count for any
+/// model; code with many symbols or non-ASCII text usually needs more tokens. A response
+/// names its estimator in [`SearchResponse::token_estimator`], so a later estimator is a
+/// visible change rather than a silent one.
+pub const TOKEN_ESTIMATOR: &str = "bytes_div_4";
 
 const fn default_true() -> bool {
     true
@@ -409,6 +420,11 @@ pub struct Limits {
     /// Maximum total bytes of content returned across all results.
     #[serde(default, skip_serializing_if = "LimitValue::is_unset")]
     pub max_total_bytes: LimitValue,
+    /// Maximum estimated tokens of result text per page: the sum of the items'
+    /// `tokens_estimate` (see [`TOKEN_ESTIMATOR`]). At least one item is always returned;
+    /// a page cut by it has `truncation_reason: "token_budget"`. Unset means unlimited.
+    #[serde(default, skip_serializing_if = "LimitValue::is_unset")]
+    pub max_total_tokens: LimitValue,
     /// Maximum bytes of text returned for a single match.
     #[serde(default, skip_serializing_if = "LimitValue::is_unset")]
     pub max_match_bytes: LimitValue,
@@ -433,6 +449,8 @@ struct StrictLimits {
     #[serde(default)]
     max_total_bytes: LimitValue,
     #[serde(default)]
+    max_total_tokens: LimitValue,
+    #[serde(default)]
     max_match_bytes: LimitValue,
     #[serde(default)]
     max_snippet_bytes: LimitValue,
@@ -447,6 +465,7 @@ impl From<StrictLimits> for Limits {
             max_matches_per_file: strict.max_matches_per_file,
             max_bytes_per_file: strict.max_bytes_per_file,
             max_total_bytes: strict.max_total_bytes,
+            max_total_tokens: strict.max_total_tokens,
             max_match_bytes: strict.max_match_bytes,
             max_snippet_bytes: strict.max_snippet_bytes,
             max_errors: strict.max_errors,
@@ -850,6 +869,15 @@ pub struct SearchResponse {
     pub error_mode: ErrorMode,
     /// Result items for this page.
     pub results: Vec<SearchItem>,
+    /// Estimated tokens of the page's result text: the sum of the items'
+    /// `tokens_estimate` (items without text count 0). This is what
+    /// [`Limits::max_total_tokens`] budgets.
+    #[serde(default)]
+    pub estimated_tokens: usize,
+    /// Name of the estimator behind every token count in this response; equals
+    /// [`TOKEN_ESTIMATOR`] for this version.
+    #[serde(default)]
+    pub token_estimator: String,
     /// Execution counters and timings.
     pub stats: SearchStats,
     /// Non-fatal diagnostics.
@@ -933,6 +961,10 @@ pub enum SearchItem {
         fingerprint: String,
         /// Matches in the file.
         matches: Vec<MatchInfo>,
+        /// Estimated tokens of the matches' `text` (see [`TOKEN_ESTIMATOR`]); `None` when
+        /// no match carries text (`include_match_text` is false or content is withheld).
+        #[serde(default)]
+        tokens_estimate: Option<usize>,
         /// Whether the file matched as a whole.
         whole_file_match: bool,
         /// Whole-file or ranged match.
@@ -958,6 +990,10 @@ pub enum SearchItem {
         fingerprint: String,
         /// Context snippets around matches.
         snippets: Vec<Snippet>,
+        /// Estimated tokens of the snippets' `text` (see [`TOKEN_ESTIMATOR`]); always
+        /// present for this kind.
+        #[serde(default)]
+        tokens_estimate: Option<usize>,
         /// Whether the file matched as a whole.
         whole_file_match: bool,
         /// Whole-file or ranged match.
@@ -983,6 +1019,10 @@ pub enum SearchItem {
         fingerprint: String,
         /// File content (possibly truncated; see `content_truncated`).
         content: String,
+        /// Estimated tokens of `content` (see [`TOKEN_ESTIMATOR`]); always present for this
+        /// kind, `Some(0)` when content is withheld.
+        #[serde(default)]
+        tokens_estimate: Option<usize>,
         /// Matches in the file.
         matches: Vec<MatchInfo>,
         /// Whether `content` was cut by byte limits.
@@ -1223,6 +1263,10 @@ pub struct CapabilityMetadata {
     /// profiles this version does not know are dropped.
     #[serde(deserialize_with = "deserialize_known_values")]
     pub execution_profiles: Vec<ExecutionProfile>,
+    /// Estimator behind every token count ([`TOKEN_ESTIMATOR`]); budget pages with
+    /// [`Limits::max_total_tokens`].
+    #[serde(default)]
+    pub token_estimator: String,
 }
 
 /// The result of [`deserialize_known_values`].

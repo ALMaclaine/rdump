@@ -23,6 +23,8 @@ const EXECUTION_BUDGET_REASON: &str = "execution_budget";
 /// semantic budget, so their code-aware matches are missing.
 const SEMANTIC_BUDGET_REASON: &str = "semantic_budget";
 
+use crate::request::TOKEN_BUDGET_REASON;
+
 /// Returned by [`run_search`] after complete output was rendered for a search that a budget
 /// cut short; `main` maps it to exit status 3 (Rust-OE CLI-2).
 ///
@@ -30,8 +32,9 @@ const SEMANTIC_BUDGET_REASON: &str = "semantic_budget";
 /// print it again.
 #[derive(Debug)]
 pub struct IncompleteSearch {
-    /// Why the results are incomplete: `execution_budget` (the search stopped) or
-    /// `semantic_budget` (some files' semantic matches were not all evaluated).
+    /// Why the results are incomplete: `execution_budget` (the search stopped),
+    /// `semantic_budget` (some files' semantic matches were not all evaluated), or
+    /// `token_budget` (`--token-budget` cut the output and `--fail-over-budget` was given).
     pub truncation_reason: String,
 }
 
@@ -60,6 +63,8 @@ struct Completeness {
     /// Entries beyond the default depth limit (not searched). Counted only when the caller
     /// did not choose `--max-depth`, where the cut-off is the request rather than a gap.
     depth_skipped: usize,
+    /// Estimated tokens of the output, when `--token-budget` was given.
+    estimated_tokens: Option<usize>,
 }
 
 /// Discovery and semantic counters shared by the response and report shapes.
@@ -85,7 +90,26 @@ impl Completeness {
             semantic_exhausted: 0,
             unreadable_entries: 0,
             depth_skipped: 0,
+            estimated_tokens: None,
         }
+    }
+
+    /// Records that `--token-budget` cut the output after `kept_tokens` estimated tokens.
+    fn cut_by_token_budget(mut self, kept_tokens: usize) -> Self {
+        self.truncation_reason = Some(TOKEN_BUDGET_REASON.to_string());
+        self.estimated_tokens = Some(kept_tokens);
+        if matches!(
+            self.status,
+            SearchStatus::FullSuccess | SearchStatus::PolicySuppressed
+        ) {
+            self.status = SearchStatus::TruncatedSuccess;
+        }
+        self
+    }
+
+    /// Whether `--fail-over-budget` applies: the token budget cut the results.
+    fn cut_by_tokens(&self) -> bool {
+        self.truncation_reason.as_deref() == Some(TOKEN_BUDGET_REASON)
     }
 
     fn with_gaps(mut self, gaps: Gaps) -> Self {
@@ -189,6 +213,9 @@ impl Completeness {
         }
         if let Some(reason) = &self.truncation_reason {
             let _infallible = write!(line, "; truncated by {reason}");
+            if let (true, Some(tokens)) = (self.cut_by_tokens(), self.estimated_tokens) {
+                let _tokens_written = write!(line, " after ~{tokens} estimated tokens");
+            }
         }
         if self.semantic_exhausted > 0 {
             let _infallible = write!(
@@ -256,6 +283,12 @@ impl Completeness {
 /// because of discovery gaps, still exit 0; a search cut short by its execution budget, or
 /// whose semantic budget left files' matches missing, returns [`IncompleteSearch`] (exit
 /// status 3) in every format.
+///
+/// `--token-budget N` stops the output once about `N` estimated tokens
+/// ([`crate::tokens::estimate_tokens`]) are written, always keeping the first file. Text
+/// formats count the rendered output, file by file; `--format json` budgets the results'
+/// `tokens_estimate`, as the library and MCP do. A cut is reported on stderr like any
+/// truncation and exits 0, or 3 with `--fail-over-budget`.
 ///
 /// # Errors
 /// Returns an error for an invalid query or request, a search failure, a failed
@@ -330,6 +363,12 @@ pub fn run_search(mut args: SearchArgs) -> Result<()> {
     if let Some(reason) = completeness.budget_reason() {
         return Err(IncompleteSearch {
             truncation_reason: reason.to_string(),
+        }
+        .into());
+    }
+    if args.fail_over_budget && completeness.cut_by_tokens() {
+        return Err(IncompleteSearch {
+            truncation_reason: TOKEN_BUDGET_REASON.to_string(),
         }
         .into());
     }
@@ -438,21 +477,45 @@ fn render_search(
         let response = crate::request::execute_search_request(&json_request)?;
         serde_json::to_writer_pretty(&mut writer, &response)?;
         writer.write_all(b"\n")?;
-        return Ok(Completeness::from_response(&response, depth_is_default));
+        let mut completeness = Completeness::from_response(&response, depth_is_default);
+        if args.token_budget.is_some() {
+            completeness.estimated_tokens = Some(response.estimated_tokens);
+        }
+        return Ok(completeness);
     }
 
     let completeness = match args.format {
         crate::Format::Paths | crate::Format::Find => {
             let response = crate::request::execute_search_request(&request)?;
+            let cut = match args.token_budget {
+                Some(budget) => Some(token_budget_prefix(
+                    &response.results,
+                    budget,
+                    |item, scratch| {
+                        formatter::print_contract_path_items(
+                            scratch,
+                            std::slice::from_ref(item),
+                            &args.format,
+                            args.time_format,
+                        )
+                    },
+                )?),
+                None => None,
+            };
+            let kept = cut.map_or(response.results.len(), |cut| cut.kept);
             formatter::print_contract_path_items(
                 &mut writer,
-                &response.results,
+                response.results.get(..kept).unwrap_or_default(),
                 &args.format,
                 args.time_format,
             )?;
             maybe_log_contract_diagnostics(&response.diagnostics);
             maybe_log_contract_errors(&response.errors);
-            Completeness::from_response(&response, depth_is_default)
+            apply_token_cut(
+                Completeness::from_response(&response, depth_is_default),
+                cut,
+                response.results.len(),
+            )
         },
         crate::Format::Summary => {
             let report = apply_cli_output_preferences(
@@ -460,6 +523,7 @@ fn render_search(
                 args,
                 settings,
             );
+            let (report, cut, total) = apply_report_token_budget(report, args)?;
             for result in &report.results {
                 let single = SearchReport {
                     results: vec![result.clone()],
@@ -479,7 +543,11 @@ fn render_search(
                 )?;
             }
             maybe_log_diagnostics(&report.diagnostics);
-            Completeness::from_report(&report, depth_is_default)
+            apply_token_cut(
+                Completeness::from_report(&report, depth_is_default),
+                cut,
+                total,
+            )
         },
         crate::Format::Json
         | crate::Format::Xml
@@ -494,6 +562,7 @@ fn render_search(
                 args,
                 settings,
             );
+            let (report, cut, total) = apply_report_token_budget(report, args)?;
             formatter::print_report_output(
                 &mut writer,
                 &report,
@@ -506,11 +575,106 @@ fn render_search(
                 args.time_format,
             )?;
             maybe_log_diagnostics(&report.diagnostics);
-            Completeness::from_report(&report, depth_is_default)
+            apply_token_cut(
+                Completeness::from_report(&report, depth_is_default),
+                cut,
+                total,
+            )
         },
     };
 
     Ok(completeness)
+}
+
+/// A report after `--token-budget`: the kept results, the cut (when a budget was given),
+/// and how many results there were before it.
+type BudgetedReport = (SearchReport, Option<TokenCut>, usize);
+
+/// How much of the output fit a `--token-budget`.
+#[derive(Debug, Clone, Copy)]
+struct TokenCut {
+    /// Leading items kept (at least one when any exist).
+    kept: usize,
+    /// Estimated tokens of the kept items' rendered output.
+    tokens: usize,
+}
+
+/// Measures each item's rendered output with `render` and keeps the longest prefix that
+/// fits `budget` estimated tokens. The first item is always kept, so a budget smaller
+/// than one file still shows that file.
+fn token_budget_prefix<T>(
+    items: &[T],
+    budget: usize,
+    mut render: impl FnMut(&T, &mut Vec<u8>) -> Result<()>,
+) -> Result<TokenCut> {
+    let mut scratch = Vec::new();
+    let mut tokens = 0usize;
+    for (index, item) in items.iter().enumerate() {
+        scratch.clear();
+        render(item, &mut scratch)?;
+        let next = tokens.saturating_add(crate::tokens::estimate_tokens_for_len(scratch.len()));
+        if index > 0 && next > budget {
+            return Ok(TokenCut {
+                kept: index,
+                tokens,
+            });
+        }
+        tokens = next;
+    }
+    Ok(TokenCut {
+        kept: items.len(),
+        tokens,
+    })
+}
+
+/// Applies `--token-budget` to a report rendered in `args.format`, measuring each result
+/// as it would be printed (without color). Returns the kept report, the cut, and how many
+/// results there were before it.
+fn apply_report_token_budget(
+    mut report: SearchReport,
+    args: &SearchArgs,
+) -> Result<BudgetedReport> {
+    let total = report.results.len();
+    let Some(budget) = args.token_budget else {
+        return Ok((report, None, total));
+    };
+    let cut = token_budget_prefix(&report.results, budget, |result, scratch| {
+        let single = SearchReport {
+            results: vec![result.clone()],
+            stats: SearchStats::default(),
+            diagnostics: Vec::new(),
+        };
+        formatter::print_report_output(
+            scratch,
+            &single,
+            &args.format,
+            args.line_numbers,
+            args.no_headers,
+            false,
+            args.context.unwrap_or(0),
+            args.show_suppressed_placeholders,
+            args.time_format,
+        )
+    })?;
+    report.results.truncate(cut.kept);
+    Ok((report, Some(cut), total))
+}
+
+/// Folds a `--token-budget` cut into `completeness`: a cut that dropped results marks the
+/// search truncated by `token_budget`; otherwise only the token total is recorded.
+fn apply_token_cut(
+    mut completeness: Completeness,
+    cut: Option<TokenCut>,
+    total: usize,
+) -> Completeness {
+    match cut {
+        Some(cut) if cut.kept < total => completeness.cut_by_token_budget(cut.tokens),
+        Some(cut) => {
+            completeness.estimated_tokens = Some(cut.tokens);
+            completeness
+        },
+        None => completeness,
+    }
 }
 
 /// Publishes `render`'s output at `destination` (Rust-OE CLI-4).
@@ -746,7 +910,12 @@ pub fn search_request_from_args(args: &SearchArgs) -> SearchRequest {
         sql_dialect: args.dialect.map(Into::into),
         sql_strict: args.sql_strict,
         output,
-        limits: Some(cli_unbounded_limits()),
+        limits: Some(Limits {
+            max_total_tokens: args
+                .token_budget
+                .map_or(LimitValue::Unlimited, LimitValue::Value),
+            ..cli_unbounded_limits()
+        }),
         context_lines: args.context,
         // Unset unless a flag was given, so `--execution-profile batch` can pick fail-fast.
         error_mode: if args.fail_fast {
@@ -783,6 +952,7 @@ fn cli_unbounded_limits() -> Limits {
         max_matches_per_file: LimitValue::Unlimited,
         max_bytes_per_file: LimitValue::Unlimited,
         max_total_bytes: LimitValue::Unlimited,
+        max_total_tokens: LimitValue::Unlimited,
         max_match_bytes: LimitValue::Unlimited,
         max_snippet_bytes: LimitValue::Unlimited,
         max_errors: LimitValue::Unlimited,

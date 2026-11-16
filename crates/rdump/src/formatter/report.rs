@@ -445,12 +445,13 @@ fn print_summary_results(
         }
         writeln!(
             writer,
-            "{}\tmatches={}\twhole_file_match={}\tcontent_state={}\tdiagnostics={}",
+            "{}\tmatches={}\twhole_file_match={}\tcontent_state={}\tdiagnostics={}\ttokens_estimate={}",
             display_path_text(&result.path),
             result.match_count(),
             result.is_whole_file_match(),
             content_state_label(&result.content_state),
-            result.diagnostics.len()
+            result.diagnostics.len(),
+            crate::tokens::estimate_tokens(&result.content)
         )?;
     }
     Ok(())

@@ -34,6 +34,8 @@
       "result_kind": "whole_file"
     }
   ],
+  "estimated_tokens": 0,
+  "token_estimator": "bytes_div_4",
   "root": "<FIXTURE_ROOT>",
   "schema_reference": "rdump://docs/sdk",
   "schema_version": "rdump.v2",

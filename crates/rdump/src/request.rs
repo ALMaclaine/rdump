@@ -17,6 +17,7 @@ use rdump_contracts::{
 };
 use std::path::PathBuf;
 
+use crate::tokens::estimate_tokens;
 use crate::{
     SearchCancellationToken, SearchDiagnostic, SearchOptions, SearchResult, SearchRuntime,
     materialize_raw_search_item,
@@ -38,6 +39,8 @@ pub const DEFAULT_MAX_SNIPPET_BYTES: usize = 2_000;
 pub const DEFAULT_MAX_ERRORS: usize = 10;
 /// Default context lines around each snippet match.
 pub const DEFAULT_CONTEXT_LINES: usize = 2;
+/// `truncation_reason` of a page cut by [`Limits::max_total_tokens`].
+pub const TOKEN_BUDGET_REASON: &str = "token_budget";
 
 /// Output limits after resolving `Unset` to defaults and `Unlimited` to `usize::MAX`.
 #[derive(Debug, Clone, Copy)]
@@ -50,6 +53,9 @@ pub struct ResolvedLimits {
     pub max_bytes_per_file: usize,
     /// Maximum estimated bytes per page (at least one result is always returned).
     pub max_total_bytes: usize,
+    /// Maximum estimated tokens of result text per page (at least one result is always
+    /// returned); `usize::MAX` when unbounded, the default.
+    pub max_total_tokens: usize,
     /// Maximum match-text bytes per match.
     pub max_match_bytes: usize,
     /// Maximum bytes per snippet.
@@ -66,6 +72,8 @@ pub fn default_limits() -> Limits {
         max_matches_per_file: LimitValue::Value(DEFAULT_MAX_MATCHES_PER_FILE),
         max_bytes_per_file: LimitValue::Value(DEFAULT_MAX_BYTES_PER_FILE),
         max_total_bytes: LimitValue::Value(DEFAULT_MAX_TOTAL_BYTES),
+        // No default token budget: `max_total_bytes` already bounds every page.
+        max_total_tokens: LimitValue::Unlimited,
         max_match_bytes: LimitValue::Value(DEFAULT_MAX_MATCH_BYTES),
         max_snippet_bytes: LimitValue::Value(DEFAULT_MAX_SNIPPET_BYTES),
         max_errors: LimitValue::Value(DEFAULT_MAX_ERRORS),
@@ -116,6 +124,7 @@ pub fn capability_metadata() -> CapabilityMetadata {
             ExecutionProfile::Batch,
             ExecutionProfile::Agent,
         ],
+        token_estimator: crate::tokens::TOKEN_ESTIMATOR.to_string(),
     }
 }
 
@@ -157,6 +166,8 @@ struct PendingSearchItem {
     diagnostics: Vec<ContractDiagnostic>,
     match_count: usize,
     approx_bytes: usize,
+    /// The item's `tokens_estimate`, or 0 for items without text.
+    approx_tokens: usize,
 }
 
 /// Incremental executor that returns a [`SearchRequest`]'s results as bounded pages.
@@ -330,6 +341,7 @@ impl SearchRequestPager {
         let mut truncation_reason = None;
         let mut returned_matches = 0usize;
         let mut returned_bytes = 0usize;
+        let mut returned_tokens = 0usize;
 
         progress(&ProgressEvent::Phase {
             session_id: self.session_id.clone(),
@@ -373,7 +385,16 @@ impl SearchRequestPager {
                 break;
             }
 
+            let next_tokens = returned_tokens.saturating_add(entry.approx_tokens);
+            if !results.is_empty() && next_tokens > self.limits.max_total_tokens {
+                self.pending = Some(entry);
+                truncated = true;
+                truncation_reason = Some(TOKEN_BUDGET_REASON.to_string());
+                break;
+            }
+
             returned_bytes = next_bytes;
+            returned_tokens = next_tokens;
             returned_matches += entry.match_count;
             page_diagnostics.extend(entry.diagnostics);
             results.push(entry.item);
@@ -501,6 +522,8 @@ impl SearchRequestPager {
             output: self.output,
             error_mode: resolved_error_mode(&self.request),
             results,
+            estimated_tokens: returned_tokens,
+            token_estimator: crate::tokens::TOKEN_ESTIMATOR.to_string(),
             stats,
             diagnostics,
             errors,
@@ -631,6 +654,7 @@ impl SearchRequestPager {
                     .collect::<Vec<_>>();
                 Ok(PendingSearchItem {
                     approx_bytes: estimate_search_item_bytes(&item),
+                    approx_tokens: item_tokens_estimate(&item).unwrap_or(0),
                     item,
                     path,
                     diagnostics,
@@ -660,6 +684,7 @@ impl SearchRequestPager {
                 )?;
                 Ok(PendingSearchItem {
                     approx_bytes: estimate_search_item_bytes(&item),
+                    approx_tokens: item_tokens_estimate(&item).unwrap_or(0),
                     item,
                     path,
                     diagnostics,
@@ -790,10 +815,12 @@ pub fn format_search_text(response: &SearchResponse) -> String {
         format!("Root: {}", response.root),
         format!("Output: {}", output_mode_label(response.output)),
         format!(
-            "Results: {} files, {} matches, {} bytes",
+            "Results: {} files, {} matches, {} bytes, ~{} tokens ({})",
             response.stats.returned_files,
             response.stats.returned_matches,
-            response.stats.returned_bytes
+            response.stats.returned_bytes,
+            response.estimated_tokens,
+            response.token_estimator
         ),
         format!(
             "Engine: {} candidates, {} prefiltered, {} evaluated, {} matched files",
@@ -976,12 +1003,14 @@ fn build_item(
         OutputMode::Matches => {
             let matches = shape_matches(result, limits, include_match_text);
             let match_count = matches.len();
+            let tokens_estimate = match_text_tokens(&matches);
             Ok((
                 SearchItem::Matches {
                     path,
                     file,
                     fingerprint,
                     matches,
+                    tokens_estimate,
                     whole_file_match: result.is_whole_file_match(),
                     result_kind,
                     matches_truncated: result.match_count() > limits.max_matches_per_file,
@@ -1002,6 +1031,12 @@ fn build_item(
                     path,
                     file,
                     fingerprint,
+                    tokens_estimate: Some(
+                        snippets
+                            .iter()
+                            .map(|snippet| estimate_tokens(&snippet.text))
+                            .sum(),
+                    ),
                     snippets,
                     whole_file_match: result.is_whole_file_match(),
                     result_kind,
@@ -1025,6 +1060,7 @@ fn build_item(
                     path,
                     file,
                     fingerprint,
+                    tokens_estimate: Some(estimate_tokens(&content)),
                     content,
                     matches,
                     content_truncated,
@@ -1054,6 +1090,32 @@ fn build_item(
             },
             0,
         )),
+    }
+}
+
+/// Estimated tokens of the matches' text, or `None` when no match carries text.
+fn match_text_tokens(matches: &[MatchInfo]) -> Option<usize> {
+    matches
+        .iter()
+        .filter_map(|matched| matched.text.as_deref())
+        .map(estimate_tokens)
+        .reduce(usize::saturating_add)
+}
+
+/// The `tokens_estimate` of a text-carrying item; `None` for other kinds.
+#[must_use]
+pub fn item_tokens_estimate(item: &SearchItem) -> Option<usize> {
+    match item {
+        SearchItem::Matches {
+            tokens_estimate, ..
+        }
+        | SearchItem::Snippets {
+            tokens_estimate, ..
+        }
+        | SearchItem::Full {
+            tokens_estimate, ..
+        } => *tokens_estimate,
+        SearchItem::Path { .. } | SearchItem::Summary { .. } | SearchItem::Unknown | _ => None,
     }
 }
 
@@ -1289,6 +1351,7 @@ fn resolve_limits(limits: Option<Limits>) -> ResolvedLimits {
         ),
         max_bytes_per_file: resolve_limit(limits.max_bytes_per_file, DEFAULT_MAX_BYTES_PER_FILE),
         max_total_bytes: resolve_limit(limits.max_total_bytes, DEFAULT_MAX_TOTAL_BYTES),
+        max_total_tokens: resolve_limit(limits.max_total_tokens, usize::MAX),
         max_match_bytes: resolve_limit(limits.max_match_bytes, DEFAULT_MAX_MATCH_BYTES),
         max_snippet_bytes: resolve_limit(limits.max_snippet_bytes, DEFAULT_MAX_SNIPPET_BYTES),
         max_errors: resolve_limit(limits.max_errors, DEFAULT_MAX_ERRORS),
