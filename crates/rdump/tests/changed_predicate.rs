@@ -215,6 +215,18 @@ fn a_subdirectory_root_sees_its_own_changed_files() {
 }
 
 #[test]
+fn repository_diff_relative_config_does_not_hide_a_subdirectory_s_changes() {
+    require_git!();
+    let dir = fixture();
+    // `diff.relative` makes `git diff` print paths relative to its working directory; they
+    // must still be read as relative to the work tree.
+    git(dir.path(), &["config", "diff.relative", "true"]);
+    let (code, paths, stderr) = search(&dir.path().join("sub"), "changed:worktree");
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(paths, ["nested.rs"]);
+}
+
+#[test]
 fn a_repository_without_commits_treats_every_file_as_changed() {
     require_git!();
     let dir = tempfile::tempdir().expect("create temp dir");

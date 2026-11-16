@@ -690,7 +690,7 @@ pub(crate) fn discovery_gap_message(stats: &SearchStats, default_depth: bool) ->
 /// # Errors
 /// An `RDUMP_MAX_SEARCH_MILLIS` that is not a whole number of milliseconds (for example
 /// `5s`) is an invalid request: ignoring it would silently run without a budget.
-fn search_time_budget(options: &SearchOptions) -> Result<Option<Duration>> {
+pub(crate) fn search_time_budget(options: &SearchOptions) -> Result<Option<Duration>> {
     if let Some(value) = options.execution_budget_ms.filter(|value| *value > 0) {
         return Ok(Some(Duration::from_millis(value)));
     }

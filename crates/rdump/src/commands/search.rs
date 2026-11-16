@@ -650,7 +650,16 @@ fn fold_outline_outcomes(report: &mut SearchReport, outlines: &[formatter::Outli
 /// # Errors
 /// An [`ErrorCode::InvalidRequest`] error naming the first such flag.
 fn validate_pack_flags(args: &SearchArgs) -> Result<()> {
+    let invalid = |message: String| {
+        Err(crate::request::classify_as(
+            ErrorCode::InvalidRequest,
+            anyhow::anyhow!(message),
+        ))
+    };
     if matches!(args.format, crate::Format::Pack) {
+        if args.pack_diff_base.is_some() && !args.pack_diff {
+            return invalid("--pack-diff-base requires --pack-diff".to_string());
+        }
         return Ok(());
     }
     let given = [
@@ -658,14 +667,43 @@ fn validate_pack_flags(args: &SearchArgs) -> Result<()> {
         ("--pack-content", args.pack_content.is_some()),
         ("--pack-tree", args.pack_tree.is_some()),
         ("--pack-instructions", args.pack_instructions.is_some()),
+        ("--pack-diff", args.pack_diff),
+        ("--pack-diff-base", args.pack_diff_base.is_some()),
     ];
     match given.iter().find(|(_, given)| *given) {
-        Some((flag, _)) => Err(crate::request::classify_as(
-            ErrorCode::InvalidRequest,
-            anyhow::anyhow!("{flag} requires --format pack"),
-        )),
+        Some((flag, _)) => invalid(format!("{flag} requires --format pack")),
         None => Ok(()),
     }
+}
+
+/// `--pack-diff`: each changed file's diff against the base [`pack_diff_base`] picks,
+/// from one `git diff` over the search root. git is bounded by the search's execution
+/// budget (when it has one) and the 30 s git timeout.
+///
+/// [`pack_diff_base`]: crate::predicates::changed::pack_diff_base
+///
+/// # Errors
+/// `query_validation` for an invalid base or outside a git work tree; `search_execution`
+/// when git cannot run or fails.
+fn collect_pack_diffs(
+    args: &SearchArgs,
+    query: &str,
+    options: &SearchOptions,
+) -> Result<Option<crate::predicates::changed::PackDiffs>> {
+    use crate::predicates::changed;
+    if !args.pack_diff {
+        return Ok(None);
+    }
+    let effective = crate::planner::resolve_effective_query(query, options)?;
+    let ast = crate::parser::parse_query(&effective)?;
+    let base = changed::pack_diff_base(&ast, args.pack_diff_base.as_deref())?;
+    let budget = crate::engine::search_time_budget(options)?;
+    let interrupt = changed::GitInterrupt {
+        deadline: budget.and_then(|budget| std::time::Instant::now().checked_add(budget)),
+        budget,
+        cancellation: None,
+    };
+    changed::collect_pack_diffs(&options.root, &base, &interrupt).map(Some)
 }
 
 /// Reads `--pack-instructions`: a regular file (a symlink to one is followed, since the
@@ -719,6 +757,8 @@ fn render_pack(
         .map(read_pack_instructions)
         .transpose()?;
     let content = args.pack_content.unwrap_or_default();
+    // git runs before searching too, so a bad base or a missing repository fails fast.
+    let diffs = collect_pack_diffs(args, query, options)?;
     let mut report = apply_cli_output_preferences(
         crate::search_with_stats(query, options.clone())?,
         args,
@@ -744,6 +784,7 @@ fn render_pack(
         query: Some(query),
         root: Some(args.root.as_path()),
         instructions: instructions.as_deref(),
+        diffs: diffs.as_ref(),
     };
     let total = report.results.len();
     let notes = formatter::pack_notes(&report, content);

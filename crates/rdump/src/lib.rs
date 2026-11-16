@@ -2098,6 +2098,23 @@ pub struct SearchArgs {
         feature = "cli",
         arg(
             long,
+            help = "With --format pack, add each changed file's git diff to its document"
+        )
+    )]
+    pub pack_diff: bool,
+    #[cfg_attr(
+        feature = "cli",
+        arg(
+            long,
+            value_name = "BASE",
+            help = "With --pack-diff, diff against BASE: worktree, staged, or a revision [default: the query's only changed: value, else worktree]"
+        )
+    )]
+    pub pack_diff_base: Option<String>,
+    #[cfg_attr(
+        feature = "cli",
+        arg(
+            long,
             short = 'C',
             value_name = "LINES",
             help = "Show LINES of context around matches for --format=hunks"

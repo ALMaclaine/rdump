@@ -14,6 +14,7 @@ use std::fmt::Write as _;
 use std::io::Write;
 
 use crate::formatter::shared::{content_state_label, display_path_text, print_plain_content};
+use crate::predicates::changed::FileChange;
 use crate::{ContentState, SearchResult};
 
 /// Writes `results` as a `<documents>` element; `notes` become trailing `<note>` children.
@@ -27,7 +28,16 @@ pub(super) fn print_xml_results(
     writeln!(writer, "<documents>")?;
     for (index, result) in results.iter().enumerate() {
         let body = full_body(result, with_line_numbers)?;
-        write_document(writer, index + 1, result, body.as_deref(), &mut languages)?;
+        write_document(
+            writer,
+            DocumentParts {
+                index: index + 1,
+                result,
+                body: body.as_deref(),
+                change: None,
+            },
+            &mut languages,
+        )?;
     }
     write_notes(writer, notes)?;
     writeln!(writer, "</documents>")?;
@@ -48,16 +58,43 @@ pub(super) fn full_body(result: &SearchResult, with_line_numbers: bool) -> Resul
     Ok(Some(String::from_utf8_lossy(&rendered).into_owned()))
 }
 
-/// Writes one `<document index path language matches [content_state] [replaced_chars]
-/// tokens>` element holding `body` in CDATA. `body` is `None` for withheld content, which
-/// is written as an empty element; `tokens` is the [`crate::tokens`] estimate of `body`.
+/// A pack document's change against its diff base (`--pack-diff`).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct DocumentChange<'a> {
+    /// The diff base as shown.
+    pub(super) base: &'a str,
+    /// The file's change.
+    pub(super) change: &'a FileChange,
+}
+
+/// One pack or `--format xml` document to write.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct DocumentParts<'a> {
+    /// 1-based position of the document.
+    pub(super) index: usize,
+    /// The result the document is for.
+    pub(super) result: &'a SearchResult,
+    /// The text the document holds; `None` when the content was withheld.
+    pub(super) body: Option<&'a str>,
+    /// The file's change against the pack's diff base (`--pack-diff`).
+    pub(super) change: Option<DocumentChange<'a>>,
+}
+
+/// Writes one `<document index path language matches [content_state] [status]
+/// [replaced_chars] tokens>` element holding the body in CDATA, then the file's `<diff>`
+/// when its change carries one. A withheld body is written as an empty element (unless a
+/// diff follows); `tokens` is the [`crate::tokens`] estimate of the body.
 pub(super) fn write_document(
     writer: &mut impl Write,
-    index: usize,
-    result: &SearchResult,
-    body: Option<&str>,
+    parts: DocumentParts<'_>,
     languages: &mut LanguageCache,
 ) -> Result<()> {
+    let DocumentParts {
+        index,
+        result,
+        body,
+        change,
+    } = parts;
     let path = display_path_text(&result.path);
     let mut start_tag = format!(
         "<document index=\"{index}\" path=\"{}\"",
@@ -74,8 +111,22 @@ pub(super) fn write_document(
             escape_attribute(&content_state_label(&result.content_state))
         )?;
     }
+    if let Some(change) = change {
+        write!(start_tag, " status=\"{}\"", change.change.status())?;
+    }
+    let diff = change.and_then(|change| match change.change {
+        FileChange::Modified { diff, truncated } => Some((change.base, diff.as_str(), *truncated)),
+        FileChange::Untracked | FileChange::Added => None,
+    });
     let Some(body) = body else {
-        writeln!(writer, "{start_tag}/>")?;
+        match diff {
+            Some(diff) => {
+                writeln!(writer, "{start_tag}>")?;
+                write_diff(writer, diff)?;
+                writeln!(writer, "</document>")?;
+            },
+            None => writeln!(writer, "{start_tag}/>")?,
+        }
         return Ok(());
     };
     let (text, replaced) = replace_non_xml_chars(body);
@@ -89,7 +140,35 @@ pub(super) fn write_document(
     )?;
     writeln!(writer, "{start_tag}>")?;
     writeln!(writer, "<content>{}</content>", cdata(&text))?;
+    if let Some(diff) = diff {
+        write_diff(writer, diff)?;
+    }
     writeln!(writer, "</document>")?;
+    Ok(())
+}
+
+/// Writes a `<diff base [truncated] [replaced_chars] tokens>` element holding `diff` in
+/// CDATA (an empty element when the diff is empty).
+fn write_diff(writer: &mut impl Write, (base, diff, truncated): (&str, &str, bool)) -> Result<()> {
+    let (base, _) = replace_non_xml_chars(base);
+    let mut start_tag = format!("<diff base=\"{}\"", escape_attribute(&base));
+    if truncated {
+        start_tag.push_str(" truncated=\"true\"");
+    }
+    let (text, replaced) = replace_non_xml_chars(diff);
+    if replaced > 0 {
+        write!(start_tag, " replaced_chars=\"{replaced}\"")?;
+    }
+    write!(
+        start_tag,
+        " tokens=\"{}\"",
+        crate::tokens::estimate_tokens(&text)
+    )?;
+    if text.is_empty() {
+        writeln!(writer, "{start_tag}/>")?;
+    } else {
+        writeln!(writer, "{start_tag}>{}</diff>", cdata(&text))?;
+    }
     Ok(())
 }
 

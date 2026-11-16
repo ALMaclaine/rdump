@@ -224,6 +224,7 @@ pub fn print_report_output(
                 query: None,
                 root: None,
                 instructions: None,
+                diffs: None,
             };
             let plan = super::pack::PackPlan::new(
                 report,

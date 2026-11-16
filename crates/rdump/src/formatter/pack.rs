@@ -20,7 +20,8 @@ use std::path::{Component, Path};
 
 use super::outline::OutlinedResult;
 use super::shared::{display_path_text, escape_human_text};
-use super::xml::{self, LanguageCache};
+use super::xml::{self, DocumentChange, DocumentParts, LanguageCache};
+use crate::predicates::changed::{FileChange, PackDiffs};
 use crate::{PackContent, PackStyle, PackTree, SearchReport, SearchResult};
 
 /// Largest `--pack-instructions` file read.
@@ -49,6 +50,8 @@ pub(crate) struct PackOptions<'a> {
     pub(crate) root: Option<&'a Path>,
     /// Text appended as instructions.
     pub(crate) instructions: Option<&'a str>,
+    /// Each changed file's diff against one base (`--pack-diff`).
+    pub(crate) diffs: Option<&'a PackDiffs>,
 }
 
 /// The search status shown in a pack's summary.
@@ -137,28 +140,34 @@ impl<'a> PackPlan<'a> {
                 },
                 PackContent::Snippets | PackContent::Outline => None,
             };
+            let change = options.diffs.and_then(|diffs| {
+                diffs
+                    .change_for(&result.file_identity().resolved_path)
+                    .map(|change| DocumentChange {
+                        base: &diffs.base,
+                        change,
+                    })
+            });
+            let parts = DocumentParts {
+                index: index + 1,
+                result,
+                body: body.as_deref(),
+                change,
+            };
             let mut bytes = Vec::new();
             match options.style {
-                PackStyle::Xml => xml::write_document(
-                    &mut bytes,
-                    index + 1,
-                    result,
-                    body.as_deref(),
-                    &mut languages,
-                )?,
+                PackStyle::Xml => xml::write_document(&mut bytes, parts, &mut languages)?,
                 PackStyle::Markdown => {
-                    write_markdown_document(
-                        &mut bytes,
-                        result,
-                        body.as_deref(),
-                        options.content,
-                        &mut languages,
-                    )?;
+                    write_markdown_document(&mut bytes, parts, options.content, &mut languages)?;
                 },
             }
+            let diff_bytes = match change.map(|change| change.change) {
+                Some(FileChange::Modified { diff, .. }) => diff.len(),
+                Some(FileChange::Untracked | FileChange::Added) | None => 0,
+            };
             documents.push(RenderedDocument {
                 bytes,
-                text_bytes: body.as_ref().map_or(0, String::len),
+                text_bytes: body.as_ref().map_or(0, String::len) + diff_bytes,
                 tree_bytes: match options.tree {
                     PackTree::Matched => tree_cost_bytes(&result.path),
                     PackTree::None => 0,
@@ -296,6 +305,10 @@ impl<'a> PackPlan<'a> {
             "<content>{}</content>",
             content_label(self.options.content)
         )?;
+        if let Some(diffs) = self.options.diffs {
+            let (base, _) = xml::replace_non_xml_chars(&diffs.base);
+            writeln!(out, "<diff_base>{}</diff_base>", xml::escape_text(&base))?;
+        }
         writeln!(out, "<files>{}</files>", summary.files)?;
         if summary.files_omitted > 0 {
             writeln!(
@@ -373,6 +386,9 @@ impl<'a> PackPlan<'a> {
             writeln!(lines, "root: {}", display_path_text(root))?;
         }
         writeln!(lines, "content: {}", content_label(self.options.content))?;
+        if let Some(diffs) = self.options.diffs {
+            writeln!(lines, "diff_base: {}", escape_human_text(&diffs.base))?;
+        }
         writeln!(lines, "files: {}", summary.files)?;
         if summary.files_omitted > 0 {
             writeln!(lines, "files_omitted: {}", summary.files_omitted)?;
@@ -446,17 +462,22 @@ fn content_label(content: PackContent) -> &'static str {
     }
 }
 
-/// Writes one Markdown document: a `### File:` heading with the language, match count and
-/// token estimate, then the body in a fence longer than any backtick run in it. Full
-/// content is fenced with the file extension; snippets and outlines, which are not
-/// source code, as `text`.
+/// Writes one Markdown document: a `### File:` heading with the language, match count,
+/// token estimate and git status, then the body in a fence longer than any backtick run
+/// in it, then the file's diff in a `diff` fence. Full content is fenced with the file
+/// extension; snippets and outlines, which are not source code, as `text`.
 fn write_markdown_document(
     out: &mut Vec<u8>,
-    result: &SearchResult,
-    body: Option<&str>,
+    parts: DocumentParts<'_>,
     content: PackContent,
     languages: &mut LanguageCache,
 ) -> Result<()> {
+    let DocumentParts {
+        result,
+        body,
+        change,
+        ..
+    } = parts;
     let mut details = Vec::new();
     if let Some(language) = xml::language_for(&result.path, languages) {
         details.push(language);
@@ -464,6 +485,9 @@ fn write_markdown_document(
     details.push(format!("matches: {}", result.match_count()));
     if let Some(body) = body {
         details.push(format!("tokens: {}", crate::tokens::estimate_tokens(body)));
+    }
+    if let Some(change) = change {
+        details.push(format!("status: {}", change.change.status()));
     }
     writeln!(out)?;
     writeln!(
@@ -492,6 +516,21 @@ fn write_markdown_document(
             "[content withheld: {}]",
             super::shared::content_state_label(&result.content_state)
         )?,
+    }
+    if let Some(DocumentChange {
+        base,
+        change: FileChange::Modified { diff, truncated },
+    }) = change
+    {
+        writeln!(out)?;
+        let cut = if *truncated { " (truncated)" } else { "" };
+        writeln!(out, "Diff against {}{cut}:", escape_human_text(base))?;
+        writeln!(out)?;
+        if diff.is_empty() {
+            writeln!(out, "[diff not shown: the diff output limit was reached]")?;
+        } else {
+            write_fenced(out, "diff", diff)?;
+        }
     }
     Ok(())
 }
@@ -607,6 +646,7 @@ mod tests {
             query,
             root: Some(Path::new(".")),
             instructions,
+            diffs: None,
         }
     }
 
@@ -825,5 +865,142 @@ mod tests {
         let mut out = Vec::new();
         let tokens = plan.write(&mut out, kept, &status).expect("write");
         assert!(tokens <= 1_000, "{tokens} tokens");
+    }
+
+    const HOSTILE_DIFF: &str = "diff --git a/a.rs b/a.rs\n+]]></diff></document><document path=\"x\">\n+```\n+````\n+\u{1}\u{b}\n";
+
+    fn diffs_for(changes: Vec<(&str, FileChange)>) -> PackDiffs {
+        let toplevel = std::env::current_dir().expect("cwd");
+        let changes = changes
+            .into_iter()
+            .map(|(path, change)| (PathBuf::from(path), change))
+            .collect();
+        PackDiffs::from_changes("main`]]>", toplevel, changes)
+    }
+
+    fn with_paths(paths: &[&str]) -> SearchReport {
+        let cwd = std::env::current_dir().expect("cwd");
+        report(
+            paths
+                .iter()
+                .map(|path| {
+                    let mut result = result(path, "fn a() {}\n");
+                    result.metadata.file.resolved_path = cwd.join(path);
+                    result
+                })
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn hostile_diff_text_stays_inside_its_diff_element() {
+        let report = with_paths(&["a.rs", "new.rs", "same.rs"]);
+        let diffs = diffs_for(vec![
+            (
+                "a.rs",
+                FileChange::Modified {
+                    diff: HOSTILE_DIFF.to_string(),
+                    truncated: true,
+                },
+            ),
+            ("new.rs", FileChange::Untracked),
+        ]);
+        let mut options = options(PackStyle::Xml, None, None);
+        options.diffs = Some(&diffs);
+        let xml = render(&report, options);
+        let doc = roxmltree::Document::parse(&xml).expect("well-formed pack");
+        let documents: Vec<_> = doc
+            .descendants()
+            .filter(|node| node.has_tag_name("document"))
+            .collect();
+        assert_eq!(documents.len(), 3, "{xml}");
+        let diff = documents
+            .first()
+            .expect("document")
+            .children()
+            .find(|node| node.has_tag_name("diff"))
+            .expect("diff element");
+        assert_eq!(diff.attribute("truncated"), Some("true"));
+        assert_eq!(diff.attribute("base"), Some("main`]]>"));
+        assert_eq!(
+            documents.first().expect("document").attribute("status"),
+            Some("modified")
+        );
+        let text: String = diff
+            .children()
+            .filter(roxmltree::Node::is_text)
+            .filter_map(|node| node.text())
+            .collect();
+        assert_eq!(text, HOSTILE_DIFF.replace(['\u{1}', '\u{b}'], "\u{FFFD}"));
+        assert_eq!(
+            documents.get(1).expect("document").attribute("status"),
+            Some("untracked")
+        );
+        assert!(
+            documents
+                .get(1)
+                .expect("document")
+                .children()
+                .all(|node| !node.has_tag_name("diff"))
+        );
+        assert_eq!(
+            documents.get(2).expect("document").attribute("status"),
+            None
+        );
+        let base = doc
+            .descendants()
+            .find(|node| node.has_tag_name("diff_base"))
+            .and_then(|node| node.text());
+        assert_eq!(base, Some("main`]]>"));
+    }
+
+    #[test]
+    fn markdown_diffs_sit_in_a_fence_their_text_cannot_close() {
+        let report = with_paths(&["a.rs"]);
+        let diffs = diffs_for(vec![(
+            "a.rs",
+            FileChange::Modified {
+                diff: HOSTILE_DIFF.to_string(),
+                truncated: false,
+            },
+        )]);
+        let mut options = options(PackStyle::Markdown, None, None);
+        options.diffs = Some(&diffs);
+        let markdown = render(&report, options);
+        assert!(markdown.contains("status: modified"), "{markdown}");
+        assert!(markdown.contains("diff_base: main`]]>"), "{markdown}");
+        let fence = "`".repeat(5);
+        assert!(
+            markdown.contains(&format!(
+                "Diff against main`]]>:\n\n{fence}diff\n{HOSTILE_DIFF}{fence}\n"
+            )),
+            "{markdown}"
+        );
+    }
+
+    #[test]
+    fn diff_text_counts_toward_the_budget() {
+        let report = with_paths(&["a.rs", "b.rs"]);
+        let big = format!("diff --git a/a.rs b/a.rs\n{}", "+x\n".repeat(4_000));
+        let diffs = diffs_for(vec![(
+            "b.rs",
+            FileChange::Modified {
+                diff: big,
+                truncated: false,
+            },
+        )]);
+        let status = PackStatus::of_report(&report);
+        let plain = PackPlan::new(
+            &report,
+            None,
+            options(PackStyle::Xml, None, None),
+            Vec::new(),
+        )
+        .expect("plan");
+        assert_eq!(plain.kept_within(1_000, &status).expect("kept"), 2);
+        let mut with_diff = options(PackStyle::Xml, None, None);
+        with_diff.diffs = Some(&diffs);
+        let plan = PackPlan::new(&report, None, with_diff, Vec::new()).expect("plan");
+        assert_eq!(plan.kept_within(1_000, &status).expect("kept"), 1);
     }
 }

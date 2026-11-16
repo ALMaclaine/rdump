@@ -12,6 +12,9 @@
 //!
 //! The changed sets are computed once per search, before any file is evaluated, by running
 //! `git` as a subprocess (see [`resolve_changed_sets`]). The evaluator only looks paths up.
+//!
+//! `--format pack --pack-diff` uses the same hardened runner to attach each changed file's
+//! diff to its document ([`collect_pack_diffs`]).
 
 use super::{PredicateEvaluator, PredicateRegistry};
 use crate::evaluator::{FileContext, MatchResult};
@@ -41,6 +44,12 @@ const MAX_GIT_STDERR_BYTES: u64 = 4 * 1024;
 
 /// How often a running `git` is polled for exit, cancellation and the deadline.
 const GIT_POLL_INTERVAL: Duration = Duration::from_millis(5);
+
+/// Most bytes of `git diff` output read for `--pack-diff`; files past it get truncated diffs.
+const MAX_PACK_DIFF_TOTAL_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Most bytes of one file's diff kept for `--pack-diff`; the rest is cut at a line boundary.
+pub(crate) const MAX_PACK_DIFF_FILE_BYTES: usize = 256 * 1024;
 
 /// What a `changed:` value selects.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,7 +188,7 @@ impl GitInterrupt {
         {
             return Err(anyhow::Error::new(ClassifiedError::new(
                 ErrorCode::SearchCancelled,
-                "search was cancelled while git listed changed files",
+                "search was cancelled while git was running",
             )));
         }
         if self
@@ -190,7 +199,7 @@ impl GitInterrupt {
             return Err(anyhow::Error::new(ClassifiedError::new(
                 ErrorCode::SearchBudgetExceeded,
                 format!(
-                    "search exceeded configured time budget of {budget}ms while git listed changed files"
+                    "search exceeded configured time budget of {budget}ms while git was running"
                 ),
             )));
         }
@@ -217,7 +226,11 @@ pub(crate) fn resolve_changed_sets(
     if values.is_empty() {
         return Ok(None);
     }
-    let git = Git { root, interrupt };
+    let git = Git {
+        root,
+        interrupt,
+        purpose: "changed:",
+    };
     let toplevel = git.toplevel()?;
     let has_head = git.has_head()?;
     let mut sets = ChangedSets::default();
@@ -252,6 +265,333 @@ pub(crate) fn resolve_changed_sets(
     Ok(Some(Arc::new(sets)))
 }
 
+/// One file's change against a pack's diff base (`--pack-diff`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum FileChange {
+    /// Tracked and changed: its unified diff, `truncated` when cut at the per-file or total
+    /// limit (an empty, truncated diff means the limit was reached before this file).
+    Modified {
+        /// The diff text (`diff --git` header included), lossily decoded.
+        diff: String,
+        /// Whether the diff was cut.
+        truncated: bool,
+    },
+    /// Not tracked by git and not ignored: the document's content is the whole change.
+    Untracked,
+    /// Tracked in a repository with no commits yet: the whole file is new.
+    Added,
+}
+
+impl FileChange {
+    /// The `status` name written on a pack document.
+    pub(crate) fn status(&self) -> &'static str {
+        match self {
+            Self::Modified { .. } => "modified",
+            Self::Untracked => "untracked",
+            Self::Added => "added",
+        }
+    }
+}
+
+/// The changes of every file under a search root against one diff base.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct PackDiffs {
+    /// The diff base as shown (`worktree`, `staged`, or the revision as given).
+    pub(crate) base: String,
+    /// Canonical work-tree root that the keys of `changes` are relative to.
+    toplevel: PathBuf,
+    /// Changes keyed by work-tree-relative path.
+    changes: HashMap<PathBuf, FileChange>,
+}
+
+impl PackDiffs {
+    /// The change of the file at `path` (canonical, or canonicalized here), if it changed.
+    pub(crate) fn change_for(&self, path: &Path) -> Option<&FileChange> {
+        let relative_change = |candidate: &Path| {
+            candidate
+                .strip_prefix(&self.toplevel)
+                .ok()
+                .and_then(|relative| self.changes.get(relative))
+        };
+        relative_change(path).or_else(|| {
+            std::fs::canonicalize(path)
+                .ok()
+                .and_then(|canonical| relative_change(&canonical))
+        })
+    }
+
+    /// Diffs built directly, for rendering tests.
+    #[cfg(test)]
+    pub(crate) fn from_changes(
+        base: &str,
+        toplevel: PathBuf,
+        changes: HashMap<PathBuf, FileChange>,
+    ) -> Self {
+        Self {
+            base: base.to_string(),
+            toplevel,
+            changes,
+        }
+    }
+}
+
+/// The diff base for `--pack-diff`: `explicit` (`--pack-diff-base`) when given, else the
+/// scope of the query's only `changed:` value, else `worktree`.
+///
+/// # Errors
+///
+/// `query_validation` for an `explicit` value `changed:` would reject.
+pub(crate) fn pack_diff_base(ast: &AstNode, explicit: Option<&str>) -> Result<String> {
+    let base = match explicit {
+        Some(value) => {
+            let _scope = parse_scope(value).map_err(|err| {
+                classified(
+                    ErrorCode::QueryValidation,
+                    format!("--pack-diff-base: {err}"),
+                )
+            })?;
+            value
+        },
+        None => {
+            let mut values = Vec::new();
+            collect_changed_values(ast, &mut values);
+            match values.as_slice() {
+                [only] => only,
+                _ => "worktree",
+            }
+        },
+    };
+    Ok(if base.is_empty() { "worktree" } else { base }.to_string())
+}
+
+/// Runs git once for the names and once for the patch of every file under `root` that
+/// differs from `base` (a [`pack_diff_base`] value), and lists untracked files.
+///
+/// # Errors
+///
+/// As [`resolve_changed_sets`]: `query_validation` outside a work tree or for a base that
+/// names no commit; `search_execution` when git cannot run or fails.
+pub(crate) fn collect_pack_diffs(
+    root: &Path,
+    base: &str,
+    interrupt: &GitInterrupt,
+) -> Result<PackDiffs> {
+    let git = Git {
+        root,
+        interrupt,
+        purpose: "--pack-diff",
+    };
+    let scope = parse_scope(base)
+        .map_err(|err| classified(ErrorCode::QueryValidation, format!("--pack-diff: {err}")))?;
+    let toplevel = git.toplevel()?;
+    let has_head = git.has_head()?;
+    let against: Option<String> = match scope {
+        ChangedScope::Worktree => has_head.then(|| "HEAD".to_string()),
+        ChangedScope::Staged => Some("--cached".to_string()),
+        ChangedScope::Revision(revision) => Some(git.resolve_commit(revision)?),
+    };
+    let mut changes = HashMap::new();
+    match against.as_deref() {
+        Some(against) => {
+            let names = git.ordered_paths(&[
+                "diff",
+                "--name-only",
+                "-z",
+                "--no-renames",
+                "--no-ext-diff",
+                "--no-textconv",
+                against,
+                "--",
+                ".",
+            ])?;
+            let patch = git.run_capped(
+                &[
+                    "diff",
+                    "--no-color",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--no-renames",
+                    "--submodule=short",
+                    "-U3",
+                    "--src-prefix=a/",
+                    "--dst-prefix=b/",
+                    against,
+                    "--",
+                    ".",
+                ],
+                MAX_PACK_DIFF_TOTAL_BYTES,
+            )?;
+            if !patch.success {
+                return Err(classified(
+                    ErrorCode::SearchExecution,
+                    format!("git diff failed: {}", patch.stderr),
+                ));
+            }
+            for (name, change) in
+                names
+                    .iter()
+                    .zip(split_patch(&patch.stdout, &names, patch.stdout_truncated))
+            {
+                let _previous = changes.insert(path_from_git_bytes(name), change);
+            }
+        },
+        None => {
+            // No commits yet: every tracked file is new.
+            for path in git.paths(&["ls-files", "-z", "--full-name", "--cached"])? {
+                let _previous = changes.insert(path, FileChange::Added);
+            }
+        },
+    }
+    for path in git.untracked()? {
+        let _previous = changes.insert(path, FileChange::Untracked);
+    }
+    Ok(PackDiffs {
+        base: base.to_string(),
+        toplevel,
+        changes,
+    })
+}
+
+/// Splits `patch` (a `git diff` with `a/`/`b/` prefixes) into one change per entry of
+/// `names` (the same diff's `--name-only -z` listing, in the same order). A section is
+/// matched to a name by its exact `diff --git` header; a second section for the same name
+/// (a type change prints a deletion and an addition) is appended to it. A name with no
+/// section, or after a header that matches no expected name, gets an empty truncated diff,
+/// so a diff is never attributed to the wrong file. `truncated` (output cut at the total
+/// limit) marks the last section's diff as truncated.
+fn split_patch(patch: &[u8], names: &[Vec<u8>], truncated: bool) -> Vec<FileChange> {
+    let mut sections: Vec<Option<Vec<u8>>> = vec![None; names.len()];
+    let mut next = 0usize;
+    let mut last = None;
+    for section in patch_sections(patch) {
+        let header = section
+            .split(|byte| *byte == b'\n')
+            .next()
+            .unwrap_or_default();
+        let index = if names
+            .get(next)
+            .is_some_and(|name| header == diff_header(name).as_slice())
+        {
+            next += 1;
+            next - 1
+        } else if next
+            .checked_sub(1)
+            .and_then(|previous| names.get(previous))
+            .is_some_and(|name| header == diff_header(name).as_slice())
+        {
+            next - 1
+        } else {
+            break;
+        };
+        if let Some(slot) = sections.get_mut(index) {
+            slot.get_or_insert_with(Vec::new).extend_from_slice(section);
+        }
+        last = Some(index);
+    }
+    sections
+        .into_iter()
+        .enumerate()
+        .map(|(index, section)| match section {
+            Some(bytes) => {
+                let (bytes, cut) = cap_diff(&bytes);
+                FileChange::Modified {
+                    diff: String::from_utf8_lossy(bytes).into_owned(),
+                    truncated: cut || (truncated && last == Some(index)),
+                }
+            },
+            None => FileChange::Modified {
+                diff: String::new(),
+                truncated: true,
+            },
+        })
+        .collect()
+}
+
+/// The sections of a patch: each starts at a line beginning with `diff --git `.
+fn patch_sections(patch: &[u8]) -> Vec<&[u8]> {
+    const HEADER: &[u8] = b"diff --git ";
+    let mut starts: Vec<usize> = Vec::new();
+    if patch.starts_with(HEADER) {
+        starts.push(0);
+    }
+    for (position, byte) in patch.iter().enumerate() {
+        if *byte == b'\n'
+            && patch
+                .get(position + 1..)
+                .is_some_and(|rest| rest.starts_with(HEADER))
+        {
+            starts.push(position + 1);
+        }
+    }
+    starts
+        .iter()
+        .enumerate()
+        .filter_map(|(index, start)| {
+            let end = starts.get(index + 1).copied().unwrap_or(patch.len());
+            patch.get(*start..end)
+        })
+        .collect()
+}
+
+/// The `diff --git` header git prints for `name` with `a/`/`b/` prefixes.
+fn diff_header(name: &[u8]) -> Vec<u8> {
+    let mut header = b"diff --git ".to_vec();
+    header.extend(quote_git_path(b"a/", name));
+    header.push(b' ');
+    header.extend(quote_git_path(b"b/", name));
+    header
+}
+
+/// `prefix` + `name` as git writes a path in a patch header with `core.quotePath=false`:
+/// unquoted, unless it holds a double quote, a backslash or a control character, in which
+/// case the whole path is C-quoted.
+fn quote_git_path(prefix: &[u8], name: &[u8]) -> Vec<u8> {
+    let needs_quoting = name
+        .iter()
+        .any(|byte| matches!(byte, b'"' | b'\\') || *byte < 0x20 || *byte == 0x7f);
+    let mut out = Vec::with_capacity(prefix.len() + name.len() + 2);
+    if !needs_quoting {
+        out.extend_from_slice(prefix);
+        out.extend_from_slice(name);
+        return out;
+    }
+    out.push(b'"');
+    out.extend_from_slice(prefix);
+    for byte in name {
+        match byte {
+            0x07 => out.extend_from_slice(b"\\a"),
+            0x08 => out.extend_from_slice(b"\\b"),
+            b'\t' => out.extend_from_slice(b"\\t"),
+            b'\n' => out.extend_from_slice(b"\\n"),
+            0x0b => out.extend_from_slice(b"\\v"),
+            0x0c => out.extend_from_slice(b"\\f"),
+            b'\r' => out.extend_from_slice(b"\\r"),
+            b'"' => out.extend_from_slice(b"\\\""),
+            b'\\' => out.extend_from_slice(b"\\\\"),
+            byte if *byte < 0x20 || *byte == 0x7f => {
+                out.extend_from_slice(format!("\\{byte:03o}").as_bytes());
+            },
+            byte => out.push(*byte),
+        }
+    }
+    out.push(b'"');
+    out
+}
+
+/// `diff` cut to [`MAX_PACK_DIFF_FILE_BYTES`] at the last line break within it, and
+/// whether it was cut.
+fn cap_diff(diff: &[u8]) -> (&[u8], bool) {
+    if diff.len() <= MAX_PACK_DIFF_FILE_BYTES {
+        return (diff, false);
+    }
+    let head = diff.get(..MAX_PACK_DIFF_FILE_BYTES).unwrap_or(diff);
+    let end = head
+        .iter()
+        .rposition(|byte| *byte == b'\n')
+        .map_or(head.len(), |newline| newline + 1);
+    (head.get(..end).unwrap_or(head), true)
+}
+
 /// Shorthand for a classified error.
 fn classified(code: ErrorCode, message: String) -> anyhow::Error {
     anyhow::Error::new(ClassifiedError::new(code, message))
@@ -261,6 +601,8 @@ fn classified(code: ErrorCode, message: String) -> anyhow::Error {
 struct GitOutput {
     success: bool,
     stdout: Vec<u8>,
+    /// Whether standard output was longer than the limit and cut there.
+    stdout_truncated: bool,
     stderr: String,
 }
 
@@ -268,6 +610,8 @@ struct GitOutput {
 struct Git<'a> {
     root: &'a Path,
     interrupt: &'a GitInterrupt,
+    /// What git runs for (`changed:`, `--pack-diff`), named in error messages.
+    purpose: &'static str,
 }
 
 impl Git<'_> {
@@ -278,7 +622,8 @@ impl Git<'_> {
             return Err(classified(
                 ErrorCode::QueryValidation,
                 format!(
-                    "changed: needs a git work tree, and {} is not inside one ({})",
+                    "{} needs a git work tree, and {} is not inside one ({})",
+                    self.purpose,
                     self.root.display(),
                     output.stderr
                 ),
@@ -310,7 +655,10 @@ impl Git<'_> {
         if !output.success || commit.is_empty() {
             return Err(classified(
                 ErrorCode::QueryValidation,
-                format!("changed: '{revision}' does not name a commit in this repository"),
+                format!(
+                    "{} '{revision}' does not name a commit in this repository",
+                    self.purpose
+                ),
             ));
         }
         // A commit id is hexadecimal; anything else means git printed something unexpected.
@@ -367,8 +715,44 @@ impl Git<'_> {
             .collect())
     }
 
-    /// Runs `git` with hardening options, bounded by the timeout, deadline and cancellation.
+    /// Runs `args` and splits its NUL-separated standard output into raw paths, in order.
+    fn ordered_paths(&self, args: &[&str]) -> Result<Vec<Vec<u8>>> {
+        let output = self.run(args)?;
+        let subcommand = args.first().copied().unwrap_or_default();
+        if !output.success {
+            return Err(classified(
+                ErrorCode::SearchExecution,
+                format!("git {subcommand} failed: {}", output.stderr),
+            ));
+        }
+        Ok(output
+            .stdout
+            .split(|byte| *byte == 0)
+            .filter(|path| !path.is_empty())
+            .map(<[u8]>::to_vec)
+            .collect())
+    }
+
+    /// Runs `git` with hardening options, bounded by the timeout, deadline and cancellation;
+    /// more than [`MAX_GIT_STDOUT_BYTES`] of output is an error.
     fn run(&self, args: &[&str]) -> Result<GitOutput> {
+        let output = self.run_capped(args, MAX_GIT_STDOUT_BYTES)?;
+        if output.stdout_truncated {
+            let subcommand = args.first().copied().unwrap_or_default();
+            return Err(classified(
+                ErrorCode::SearchExecution,
+                format!(
+                    "git {subcommand} printed more than {} MiB of paths",
+                    MAX_GIT_STDOUT_BYTES / (1024 * 1024)
+                ),
+            ));
+        }
+        Ok(output)
+    }
+
+    /// Runs `git` with hardening options, bounded by the timeout, deadline and cancellation,
+    /// keeping at most `stdout_limit` bytes of standard output (the rest is drained).
+    fn run_capped(&self, args: &[&str], stdout_limit: u64) -> Result<GitOutput> {
         self.interrupt.check()?;
         let subcommand = args.first().copied().unwrap_or_default();
         let mut command = Command::new("git");
@@ -392,6 +776,11 @@ impl Git<'_> {
             .args(["-c", "core.fsmonitor=false"])
             .args(["-c", "core.untrackedCache=false"])
             .args(["-c", "core.quotePath=false"])
+            // `diff.relative` would print paths relative to the search root, not the work
+            // tree, and `diff.noprefix`/`diff.mnemonicPrefix` would change patch headers.
+            .args(["-c", "diff.relative=false"])
+            .args(["-c", "diff.noprefix=false"])
+            .args(["-c", "diff.mnemonicPrefix=false"])
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -400,19 +789,19 @@ impl Git<'_> {
             if err.kind() == std::io::ErrorKind::NotFound {
                 classified(
                     ErrorCode::SearchExecution,
-                    "changed: needs git, which was not found on PATH".to_string(),
+                    format!("{} needs git, which was not found on PATH", self.purpose),
                 )
             } else {
                 classified(
                     ErrorCode::SearchExecution,
-                    format!("changed: failed to run git: {err}"),
+                    format!("{} failed to run git: {err}", self.purpose),
                 )
             }
         })?;
         let stdout = child
             .stdout
             .take()
-            .map(|pipe| std::thread::spawn(move || read_capped(pipe, MAX_GIT_STDOUT_BYTES + 1)));
+            .map(|pipe| std::thread::spawn(move || read_capped(pipe, stdout_limit + 1)));
         let stderr = child
             .stderr
             .take()
@@ -440,16 +829,11 @@ impl Git<'_> {
             }
             std::thread::sleep(GIT_POLL_INTERVAL);
         };
-        let stdout = join_reader(stdout)?;
+        let mut stdout = join_reader(stdout)?;
         let stderr = join_reader(stderr)?;
-        if u64::try_from(stdout.len()).unwrap_or(u64::MAX) > MAX_GIT_STDOUT_BYTES {
-            return Err(classified(
-                ErrorCode::SearchExecution,
-                format!(
-                    "git {subcommand} printed more than {} MiB of paths",
-                    MAX_GIT_STDOUT_BYTES / (1024 * 1024)
-                ),
-            ));
+        let stdout_truncated = u64::try_from(stdout.len()).unwrap_or(u64::MAX) > stdout_limit;
+        if stdout_truncated {
+            stdout.truncate(usize::try_from(stdout_limit).unwrap_or(usize::MAX));
         }
         let stderr =
             crate::formatter::neutralize_terminal_controls(String::from_utf8_lossy(&stderr).trim())
@@ -457,6 +841,7 @@ impl Git<'_> {
         Ok(GitOutput {
             success: status.success(),
             stdout,
+            stdout_truncated,
             stderr,
         })
     }
@@ -541,6 +926,7 @@ mod tests {
         let err = Git {
             root: &root,
             interrupt: &cancelled,
+            purpose: "changed:",
         }
         .run(&["--version"])
         .err()
@@ -558,6 +944,7 @@ mod tests {
         let expired_err = Git {
             root: &root,
             interrupt: &expired,
+            purpose: "changed:",
         }
         .run(&["--version"])
         .err()
@@ -573,5 +960,139 @@ mod tests {
         let data = vec![b'x'; 10_000];
         let read = read_capped(&data[..], 100).unwrap();
         assert_eq!(read.len(), 100);
+    }
+
+    fn section(name: &str, body: &str) -> String {
+        format!(
+            "diff --git a/{name} b/{name}\nindex 1..2 100644\n--- a/{name}\n+++ b/{name}\n{body}"
+        )
+    }
+
+    fn names(names: &[&str]) -> Vec<Vec<u8>> {
+        names.iter().map(|name| name.as_bytes().to_vec()).collect()
+    }
+
+    fn diff_of(change: &FileChange) -> (&str, bool) {
+        match change {
+            FileChange::Modified { diff, truncated } => (diff.as_str(), *truncated),
+            FileChange::Untracked | FileChange::Added => panic!("not modified: {change:?}"),
+        }
+    }
+
+    #[test]
+    fn each_section_goes_to_the_file_its_header_names() {
+        let patch = format!(
+            "{}{}",
+            section("a b.rs", "@@ -1 +1 @@\n-x\n+y\n"),
+            section("c.rs", "@@ -1 +1 @@\n-diff --git a/z b/z\n+q\n")
+        );
+        let changes = split_patch(patch.as_bytes(), &names(&["a b.rs", "c.rs"]), false);
+        assert_eq!(changes.len(), 2);
+        assert!(
+            diff_of(changes.first().expect("change"))
+                .0
+                .starts_with("diff --git a/a b.rs b/a b.rs\n")
+        );
+        assert!(
+            diff_of(changes.first().expect("change"))
+                .0
+                .ends_with("+y\n")
+        );
+        // A content line that looks like a header is prefixed (`-`/`+`/` `), so it stays in
+        // its section.
+        assert!(
+            diff_of(changes.get(1).expect("change"))
+                .0
+                .contains("-diff --git a/z b/z\n")
+        );
+        assert!(!diff_of(changes.get(1).expect("change")).1);
+    }
+
+    #[test]
+    fn a_second_section_for_the_same_file_is_appended() {
+        let patch = format!(
+            "{}{}",
+            section("t", "deleted file mode 100644\n"),
+            section("t", "new file mode 120000\n")
+        );
+        let changes = split_patch(patch.as_bytes(), &names(&["t"]), false);
+        let (diff, truncated) = diff_of(changes.first().expect("change"));
+        assert_eq!(diff.matches("diff --git a/t b/t").count(), 2);
+        assert!(!truncated);
+    }
+
+    #[test]
+    fn an_unexpected_header_never_lends_its_diff_to_another_file() {
+        let patch = format!(
+            "{}{}",
+            section("a.rs", "+a\n"),
+            section("other.rs", "+secret\n")
+        );
+        let changes = split_patch(patch.as_bytes(), &names(&["a.rs", "b.rs"]), false);
+        assert!(diff_of(changes.first().expect("change")).0.contains("+a\n"));
+        assert_eq!(diff_of(changes.get(1).expect("change")), ("", true));
+    }
+
+    #[test]
+    fn quoted_paths_match_the_header_git_writes() {
+        assert_eq!(
+            diff_header(b"tab\there\"q\\.rs"),
+            b"diff --git \"a/tab\\there\\\"q\\\\.rs\" \"b/tab\\there\\\"q\\\\.rs\"".to_vec()
+        );
+        assert_eq!(
+            quote_git_path(b"a/", b"x\x01\x7f"),
+            b"\"a/x\\001\\177\"".to_vec()
+        );
+        assert_eq!(
+            quote_git_path(b"b/", "é ü.rs".as_bytes()),
+            "b/é ü.rs".as_bytes()
+        );
+    }
+
+    #[test]
+    fn a_long_diff_is_cut_at_a_line_break_and_marked() {
+        let body = "+0123456789\n".repeat(MAX_PACK_DIFF_FILE_BYTES / 12 + 10);
+        let patch = section("big.rs", &body);
+        let changes = split_patch(patch.as_bytes(), &names(&["big.rs"]), false);
+        let (diff, truncated) = diff_of(changes.first().expect("change"));
+        assert!(truncated);
+        assert!(diff.len() <= MAX_PACK_DIFF_FILE_BYTES);
+        assert!(diff.ends_with('\n'));
+    }
+
+    #[test]
+    fn output_cut_at_the_total_limit_marks_the_last_and_missing_files() {
+        let patch = format!(
+            "{}{}",
+            section("a.rs", "+a\n"),
+            "diff --git a/b.rs b/b.rs\nind"
+        );
+        let changes = split_patch(patch.as_bytes(), &names(&["a.rs", "b.rs", "c.rs"]), true);
+        assert!(!diff_of(changes.first().expect("change")).1);
+        assert!(diff_of(changes.get(1).expect("change")).1);
+        assert_eq!(diff_of(changes.get(2).expect("change")), ("", true));
+    }
+
+    #[test]
+    fn the_diff_base_follows_the_query_unless_given() {
+        let ast = |query: &str| crate::parser::parse_query(query).expect("parse");
+        assert_eq!(pack_diff_base(&ast("ext:rs"), None).unwrap(), "worktree");
+        assert_eq!(
+            pack_diff_base(&ast("changed:staged & ext:rs"), None).unwrap(),
+            "staged"
+        );
+        assert_eq!(
+            pack_diff_base(&ast("changed:HEAD~1 | changed:staged"), None).unwrap(),
+            "worktree"
+        );
+        assert_eq!(
+            pack_diff_base(&ast("changed:staged"), Some("main")).unwrap(),
+            "main"
+        );
+        let err = pack_diff_base(&ast("ext:rs"), Some("--output=x")).unwrap_err();
+        assert_eq!(
+            crate::request::explicit_error_code(&err),
+            Some(ErrorCode::QueryValidation)
+        );
     }
 }

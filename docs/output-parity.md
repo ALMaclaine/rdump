@@ -58,7 +58,8 @@ This document defines the intended audience and safety behavior of each `rdump` 
 
 `pack`
 - Audience: LLM prompts (one document holding everything: summary, tree, documents, notes, instructions)
-- Truncation: `--token-budget` covers the whole pack, summary and tree included; a cut keeps a prefix of the documents, states `truncation_reason` and `files_omitted` in the summary, and is reported on stderr (exit 3 with `--fail-over-budget`)
+- Truncation: `--token-budget` covers the whole pack, summary, tree and diffs included; a cut keeps a prefix of the documents, states `truncation_reason` and `files_omitted` in the summary, and is reported on stderr (exit 3 with `--fail-over-budget`)
+- Diffs (`--pack-diff`): the summary states `diff_base`; a changed file's document has `status="modified"` and a `<diff base [truncated] tokens>` element (a `diff` fence in Markdown), an untracked one `status="untracked"` and no diff, and a tracked file in a repository with no commits `status="added"`. Each diff is capped at 256 KiB at a line break and all diffs at 16 MiB of `git diff` output; cut diffs are `truncated="true"` (an empty one means the total limit was reached first). The base is `--pack-diff-base`, else the query's only `changed:` value, else `worktree`
 - Content policy: `--pack-content full` (file text), `snippets` (as `--format snippets`), or `outline` (as `--format outline`); withheld files are empty documents with their content state; XML packs are always well-formed (file text, file names in the tree, the query and the instructions are in CDATA or escaped); Markdown fences are longer than any backtick run in the text
 - Scope: CLI only (library callers of `print_report_output` get the default XML pack without query, root or instructions; MCP has no pack mode)
 
