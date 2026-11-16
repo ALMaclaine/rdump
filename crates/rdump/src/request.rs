@@ -1609,6 +1609,7 @@ pub fn predicate_catalog() -> PredicateCatalog {
         "in",
         "size",
         "modified",
+        "changed",
     ] {
         predicates.push(PredicateDescriptor {
             name: name.to_string(),
@@ -1713,6 +1714,7 @@ pub fn language_capability_matrix() -> LanguageCapabilityMatrix {
                         "in".to_string(),
                         "size".to_string(),
                         "modified".to_string(),
+                        "changed".to_string(),
                     ],
                     content: vec!["contains".to_string(), "matches".to_string()],
                     semantic: {

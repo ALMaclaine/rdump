@@ -1,5 +1,6 @@
 //! Predicate evaluators and the registries that map [`PredicateKey`]s to them.
 
+pub(crate) mod changed;
 pub mod code_aware;
 pub mod contains;
 pub mod ext;
@@ -63,6 +64,7 @@ pub fn metadata_predicate_keys() -> Vec<PredicateKey> {
         PredicateKey::In,
         PredicateKey::Size,
         PredicateKey::Modified,
+        PredicateKey::Changed,
     ]
 }
 
@@ -162,6 +164,7 @@ pub fn validate_predicate_value(key: &PredicateKey, value: &str) -> Result<()> {
             let _matches = helpers::parse_and_compare_time(std::time::SystemTime::now(), value)?;
             Ok(())
         },
+        PredicateKey::Changed => changed::validate_changed_value(value),
         PredicateKey::Ext
         | PredicateKey::PathExact
         | PredicateKey::Contains
@@ -220,6 +223,12 @@ pub fn create_metadata_predicate_registry() -> PredicateRegistry {
         &mut registry,
         PredicateKey::Modified,
         Box::new(ModifiedEvaluator),
+    );
+    // Answers only after `changed::install_changed_sets` has run git for this search.
+    register(
+        &mut registry,
+        PredicateKey::Changed,
+        Box::new(changed::ChangedEvaluator::default()),
     );
 
     registry

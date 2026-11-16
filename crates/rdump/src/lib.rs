@@ -1909,6 +1909,7 @@ pub struct SearchArgs {
     /// in:<path>               - Directory path to search within
     /// size:[>|<]<num>[kb|mb]  - File size (e.g., ">10kb")
     /// modified:[>|<]<num>[h|d|w] - Modified time (e.g., "<2d")
+    /// changed:<scope>         - Changed in git: worktree, staged, or a revision (e.g., "main")
     /// ```
     ///
     /// CONTENT PREDICATES:

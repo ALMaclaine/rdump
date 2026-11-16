@@ -59,7 +59,7 @@ fn lang_describe_lists_predicate_sections_and_aliases() {
         .stdout(predicate::str::contains("Id: rs\n"))
         .stdout(predicate::str::contains("Support tier: "))
         .stdout(predicate::str::contains(
-            "\nMETADATA\n  ext, name, path, in, size, modified\n",
+            "\nMETADATA\n  ext, name, path, in, size, modified, changed\n",
         ))
         .stdout(predicate::str::contains("\nCONTENT\n  contains, matches\n"))
         .stdout(predicate::str::contains("\nSEMANTIC\n"))

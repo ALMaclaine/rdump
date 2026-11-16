@@ -80,7 +80,7 @@ pub fn format_language_text(info: &LanguageInfo) -> String {
 }
 
 fn language_info_from_profile(profile: CanonicalLanguageProfile) -> LanguageInfo {
-    let metadata = vec!["ext", "name", "path", "in", "size", "modified"]
+    let metadata = vec!["ext", "name", "path", "in", "size", "modified", "changed"]
         .into_iter()
         .map(String::from)
         .collect();

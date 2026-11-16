@@ -81,6 +81,8 @@ pub enum PredicateKey {
     Size,
     /// `modified:` — modification time comparison such as `<1d`.
     Modified,
+    /// `changed:` — files git reports as changed (`worktree`, `staged`, or a revision).
+    Changed,
     /// `in:` — restrict to files under a directory.
     In,
     // --- SEMANTIC PREDICATES ---
@@ -144,6 +146,7 @@ impl AsRef<str> for PredicateKey {
             PredicateKey::Matches => "matches",
             PredicateKey::Size => "size",
             PredicateKey::Modified => "modified",
+            PredicateKey::Changed => "changed",
             PredicateKey::In => "in",
             PredicateKey::Def => "def",
             PredicateKey::Func => "func",
@@ -185,6 +188,7 @@ impl From<&str> for PredicateKey {
             "m" => Self::Matches,
             "size" => Self::Size,
             "modified" => Self::Modified,
+            "changed" => Self::Changed,
             "in" => Self::In,
             // --- SEMANTIC ---
             "def" => Self::Def,

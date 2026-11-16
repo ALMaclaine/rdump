@@ -62,6 +62,7 @@ pub fn build_rql_reference() -> RqlReference {
             "import:serde & contains:derive",
             "ext:tsx & component:Button & hook:useState",
             "modified:<2d & size:>10kb",
+            "changed:main & ext:rs",
             "contains:\"literal * glob\"",
             "name:'unicode_名前.py'",
             "matches:'^fn\\\\s+main'",
