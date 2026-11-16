@@ -165,11 +165,16 @@ type SharedSessions = Arc<Mutex<SessionMap>>;
 type SharedProgressSinks = Arc<Mutex<HashMap<String, SearchProgressSink>>>;
 /// Cancellation state keyed by JSON-RPC request id.
 type SharedCancellations = Arc<Mutex<HashMap<String, RequestCancellation>>>;
-/// Result of running the first page of a new search on the blocking pool.
-type FirstPageOutcome = McpResult<(
-    rdump::contracts::SearchResponse,
-    Option<CachedSearchSession>,
-)>;
+/// Result of running the first page of a new search on the blocking pool. A failure
+/// keeps rdump's classification, so an invalid predicate value is `query_validation`
+/// rather than whatever its message text suggests.
+type FirstPageOutcome = Result<
+    (
+        rdump::contracts::SearchResponse,
+        Option<CachedSearchSession>,
+    ),
+    types::ContractError,
+>;
 
 /// The rdump MCP request handler.
 ///
@@ -318,14 +323,14 @@ impl RdumpServer {
                 pager_session_id,
                 Some(task_cancellation.clone()),
             )
-            .map_err(|err| McpError::tool_execution_failed("search", format!("{err:#}")))?;
+            .map_err(|err| rdump::request::classify_error(&err))?;
             let response = pager
                 .next_page(|event| {
                     if let Some(progress) = progress.as_ref() {
                         progress.emit(event);
                     }
                 })
-                .map_err(|err| McpError::tool_execution_failed("search", format!("{err:#}")))?;
+                .map_err(|err| rdump::request::classify_error(&err))?;
             let resumable = response.next_offset.is_some()
                 && !pager.is_finished()
                 && !task_cancellation.is_cancelled();
@@ -370,10 +375,7 @@ impl RdumpServer {
                 let text = format_search_response_text(&response);
                 tool_result(&response, text)
             },
-            Ok(Err(err)) => {
-                let error = rdump::request::classify_error_message(&err.to_string());
-                tool_error_result(&error, format!("Search failed: {}", error.message))
-            },
+            Ok(Err(error)) => tool_error_result(&error, format!("Search failed: {}", error.message)),
             Err(error) => tool_error_result(&error, format!("Search failed: {}", error.message)),
         }
     }
@@ -752,12 +754,24 @@ fn validate_query_blocking(
 ) -> McpResult<ToolResult> {
     let response = match rdump::parser::parse_query(&args.query) {
         Ok(_) => {
-            let explanation = rdump::explain_query_with_runtime(
+            let explanation = match rdump::explain_query_with_runtime(
                 search_runtime,
                 &args.query,
                 &rdump::SearchOptions::default(),
-            )
-            .ok();
+            ) {
+                Ok(explanation) => Some(explanation),
+                // A predicate a search would reject (unknown key, bad size/time/regex/glob
+                // value) makes the query invalid; other failures (e.g. configuration) do not.
+                Err(err)
+                    if rdump::request::explicit_error_code(&err)
+                        == Some(types::ErrorCode::QueryValidation) =>
+                {
+                    let error = rdump::request::classify_error(&err);
+                    let text = format!("Query is invalid: {}", error.message);
+                    return tool_error_result(&error, text);
+                },
+                Err(_) => None,
+            };
             ValidateQueryResponse {
                 schema_version: types::SCHEMA_VERSION.to_string(),
                 valid: true,
@@ -835,7 +849,7 @@ fn explain_query_blocking(
             tool_result(&response, text)
         },
         Err(err) => {
-            let error = rdump::request::classify_error_message(&err.to_string());
+            let error = rdump::request::classify_error(&err);
             tool_error_result(&error, format!("Explain failed: {}", error.message))
         },
     }
@@ -2062,6 +2076,67 @@ mod tests {
                 .load(Ordering::Relaxed),
             1
         );
+    }
+
+    /// The error code a failed tool result reports, if any.
+    fn tool_error_code(result: &ToolResult) -> Option<String> {
+        let value = serde_json::to_value(result).expect("serialize the result");
+        value["structuredContent"]["error"]["code"]
+            .as_str()
+            .map(str::to_owned)
+    }
+
+    /// Rust-OE CLI-2 / INPUT-7: `validate_query` called a query "valid" when a search
+    /// rejects it (an invalid size, time, regex, or glob value, or an unknown predicate),
+    /// and `search`/`explain_query` reported such values as `search_execution` failures
+    /// because they classified by message text instead of the error's explicit class.
+    #[tokio::test]
+    async fn queries_a_search_rejects_are_invalid_for_every_tool() {
+        let server = RdumpServer::default();
+        for query in ["size:abc", "modified:E", "matches:\"(\"", "name:\"[[\"", "bogus:x"] {
+            let validated = server
+                .validate_query_tool(ValidateQueryArgs {
+                    query: query.to_string(),
+                })
+                .await
+                .expect("a tool result");
+            assert_eq!(validated.is_error, Some(true), "validate_query {query}");
+            assert_eq!(
+                tool_error_code(&validated).as_deref(),
+                Some("query_validation"),
+                "validate_query {query}"
+            );
+
+            let explained = server
+                .explain_query_tool(ExplainQueryArgs {
+                    query: query.to_string(),
+                    presets: Vec::new(),
+                })
+                .await
+                .expect("a tool result");
+            assert_eq!(
+                tool_error_code(&explained).as_deref(),
+                Some("query_validation"),
+                "explain_query {query}"
+            );
+
+            let searched = server
+                .search_tool(
+                    SearchArgs {
+                        query: Some(query.to_string()),
+                        root: Some(env!("CARGO_MANIFEST_DIR").to_string()),
+                        ..SearchArgs::default()
+                    },
+                    None,
+                )
+                .await
+                .expect("a tool result");
+            assert_eq!(
+                tool_error_code(&searched).as_deref(),
+                Some("query_validation"),
+                "search {query}"
+            );
+        }
     }
 
     /// Rust-OE INPUT-1/INPUT-6: the continuation token was parsed, and its prefix echoed
