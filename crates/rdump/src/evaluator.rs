@@ -841,9 +841,9 @@ mod tests {
             "a future deadline does not stop the parse"
         );
 
-        let mut context = FileContext::new(file_path, dir.path().to_path_buf());
+        let mut stopped = FileContext::new(file_path, dir.path().to_path_buf());
         let passed = std::time::Instant::now();
-        let err = context
+        let err = stopped
             .get_tree_before("rust", language, Some(passed))
             .expect_err("a passed deadline stops the parse");
         let exceeded = err
@@ -853,7 +853,7 @@ mod tests {
             exceeded.to_string().contains("big.rs") && exceeded.to_string().contains("budget"),
             "{exceeded}"
         );
-        assert!(!context.has_tree_for("rust"), "nothing is cached");
+        assert!(!stopped.has_tree_for("rust"), "nothing is cached");
     }
 
     /// Diagnostics produced while loading content (here, lossy UTF-8 decoding) are returned.
@@ -867,7 +867,7 @@ mod tests {
         assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
         let clean = dir.path().join("clean.txt");
         fs::write(&clean, "plain").unwrap();
-        let mut context = FileContext::new(clean, dir.path().to_path_buf());
-        assert!(context.content_diagnostics().unwrap().is_empty());
+        let mut clean_context = FileContext::new(clean, dir.path().to_path_buf());
+        assert!(clean_context.content_diagnostics().unwrap().is_empty());
     }
 }

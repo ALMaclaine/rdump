@@ -1748,22 +1748,22 @@ mod tests {
             .expect("reject");
         assert_eq!(transport.pending.len(), 1, "one byte more is overloaded");
 
-        let mut transport = Transport::new();
-        transport.handle_message(&server, INIT).expect("initialize");
+        let mut by_count = Transport::new();
+        by_count.handle_message(&server, INIT).expect("initialize");
         for id in 1..u64::try_from(MAX_QUEUED_REQUESTS).expect("small") {
-            transport
+            by_count
                 .handle_message(&server, &list_line(id, 0))
                 .expect("queue");
         }
-        assert_eq!(transport.queued.len(), MAX_QUEUED_REQUESTS);
+        assert_eq!(by_count.queued.len(), MAX_QUEUED_REQUESTS);
         assert!(
-            transport.pending.is_empty(),
+            by_count.pending.is_empty(),
             "the request bound is inclusive"
         );
-        transport
+        by_count
             .handle_message(&server, &list_line(100_000, 0))
             .expect("reject");
-        assert_eq!(transport.pending.len(), 1);
+        assert_eq!(by_count.pending.len(), 1);
     }
 
     /// Eighth-pass mutation testing: the transport-error backlog keeps exactly

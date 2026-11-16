@@ -270,3 +270,37 @@ fn matched_files_report_why_semantic_predicates_were_skipped() {
         Some(vec![rdump::SemanticSkipReason::UnsupportedLanguage])
     );
 }
+
+/// `current_offset` counts results skipped by `offset` and returned by pages; hosts build
+/// continuation tokens from it (eighth-pass mutation testing: a constant passed).
+#[test]
+fn the_pager_offset_counts_skipped_and_returned_results() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    for name in ["a", "b", "c", "d", "e"] {
+        std::fs::write(temp.path().join(format!("{name}.txt")), "x").expect("fixture");
+    }
+    let mut paged = request(temp.path(), "ext:txt");
+    paged.offset = 2;
+    paged.limits = Some(Limits {
+        max_results: LimitValue::Value(2),
+        ..Default::default()
+    });
+    let mut pager = SearchRequestPager::with_runtime(SearchRuntime::real_fs(), &paged, "s", None)
+        .expect("pager");
+    assert_eq!(pager.current_offset(), 2, "skipped by offset");
+    // Hosts budget cached sessions with this estimate; it covers at least the retained
+    // request text (the MCP session cache relies on it being nonzero).
+    let root_len = temp.path().display().to_string().len();
+    assert!(
+        pager.estimated_state_bytes() >= "ext:txt".len() + root_len,
+        "{}",
+        pager.estimated_state_bytes()
+    );
+    let page = pager.next_page(|_| {}).expect("page");
+    assert_eq!(page.results.len(), 2);
+    assert_eq!(pager.current_offset(), 4);
+    assert!(!pager.is_finished());
+    let last = pager.next_page(|_| {}).expect("last page");
+    assert_eq!(last.results.len(), 1);
+    assert_eq!(pager.current_offset(), 5);
+}
