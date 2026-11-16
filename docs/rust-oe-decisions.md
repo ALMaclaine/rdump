@@ -302,6 +302,12 @@ Decisions recorded in this pass:
     stripped keeps its text and is marked; a budget miss is a warning, not exit 3, because the
     output is complete. Full-content formats only: snippets, hunks and outlines carry ranges
     into the original text. Repomix's flag names are reused for familiarity.
+  - **Pack over MCP:** a separate tool because a pack is one document, not a page of items.
+    Continuation is stateless (offset plus argument fingerprint, no cached session): each page
+    reruns the search but the server holds no memory, and each pack's tree covers its own
+    files. `max_total_bytes` is capped at 4 MiB, half the stdio message limit, so JSON escaping
+    cannot push the reply over it. The library request carries explicit limits; the CLI passes
+    only `--token-budget`, so its output is unchanged (a test compares them byte for byte).
   - **Fuzzing:** `prompt_output` covers xml, pack, markdown and `XmlRenderer` (outline items
     through `XmlRenderer`; `Format::Outline` itself is not fuzzed because it parses with
     tree-sitter on every input). Its first run found nothing; `rql_parse`, extended for

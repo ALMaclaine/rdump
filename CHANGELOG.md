@@ -53,7 +53,10 @@ name the new fields; matches on `OutputMode` and `Format` need the new arms. Pac
 pack_content, pack_tree, pack_instructions}`; `rdump::render` and the `SearchItem::{path,
 tokens_estimate}` accessors are additive. Pack diffs and content shaping add
 `SearchArgs::{pack_diff, pack_diff_base, remove_comments, remove_empty_lines}`;
-`DiagnosticKind::CommentRemoval` and the `rdump::content` additions are additive.
+`DiagnosticKind::CommentRemoval` and the `rdump::content` additions are additive. MCP pack is
+additive: `rdump::pack`, `rdump::request::resolve_limits` (now public), and in rdump-mcp
+`types::{PackArgs, PackResponse, PackStyleOption, PackContentOption, PackTreeOption}`;
+`capability_metadata().stability` gains `mcp.pack` (provisional).
 `--format summary` lines gain a trailing `tokens_estimate=` column. Also reported:
 `rdump::request::ResolvedLimits::max_total_tokens`; `rdump_mcp::types::SearchArgs::outline_all`;
 and `Format::{Paths, Cat, Find}` change discriminant (`as isize` casts) because the new formats
@@ -119,6 +122,18 @@ every reported major change is listed here.
 - **Fixed:** `changed:` under a subdirectory root missed every change in a repository with
   `diff.relative=true`; git now runs with `diff.relative`, `diff.noprefix` and
   `diff.mnemonicPrefix` overridden.
+- **Pack over MCP and as a library call.** `rdump::pack::render_pack` (`PackRequest`,
+  `PackOutput`, `PackSummary`) renders a search as a pack; `--format pack` uses it, byte for byte
+  unchanged. The MCP `pack` tool returns the pack as text content and a `PackResponse` summary
+  (files, files_omitted, total_files, offset, next_offset, continuation_token, bytes, pack_bytes,
+  estimated_tokens, token_estimator, status, truncation_reason, diff_base, comments_kept,
+  warnings) as structured content. Inputs are the search inputs plus style, content, tree,
+  outline_all, line_numbers, inline `instructions` (≤ 64 KiB; the server never reads a
+  client-named file), remove_comments, remove_empty_lines, diff and diff_base. Packs are cut to
+  `limits.max_results` documents, `max_total_bytes` (≤ 4 MiB) and `max_total_tokens` for the
+  whole pack; each body is cut at a line to `max_bytes_per_file` and marked `truncated`. The
+  continuation token is stateless (offset plus argument fingerprint) and refused for other
+  arguments.
 - **`cargo binstall rdump rdump-mcp`** installs the release archives (`[package.metadata.binstall]`,
   tied to the release workflow's archive names by `tests/binstall_metadata.rs`).
 - **Fixed:** `--format markdown` used a fixed three-backtick fence, so a file containing a
