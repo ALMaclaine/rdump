@@ -118,6 +118,15 @@ fn max_execution_budget_from(value: Option<&str>) -> u64 {
         .unwrap_or(SERVER_MAX_EXECUTION_BUDGET_MS)
 }
 
+/// The budget a search that sets none and names no budget-carrying profile runs with:
+/// [`DEFAULT_EXECUTION_BUDGET_MS`], its [`DEFAULT_EXECUTION_BUDGET_ENV`] override, or
+/// `None` when the operator disabled it. Also bounds the repository walk of
+/// `validate_query` and `explain_query`.
+#[must_use]
+pub fn server_default_execution_budget_ms() -> Option<u64> {
+    default_execution_budget_ms(None)
+}
+
 /// The budget to use when the client gave none: `None` when the profile
 /// supplies its own, otherwise [`DEFAULT_EXECUTION_BUDGET_MS`] or its
 /// [`DEFAULT_EXECUTION_BUDGET_ENV`] override.

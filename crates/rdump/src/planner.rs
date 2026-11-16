@@ -184,6 +184,9 @@ pub fn explain_query(query: &str, options: &SearchOptions) -> Result<QueryExplan
 
 /// Explain `query`, using `runtime`'s backend for the repository preflight.
 ///
+/// The preflight walks `options.root` and stops when `options.execution_budget_ms` runs out;
+/// it then reports a note instead of file counts.
+///
 /// # Errors
 ///
 /// Same as [`explain_query`].
@@ -191,6 +194,21 @@ pub fn explain_query_with_runtime(
     runtime: &SearchRuntime,
     query: &str,
     options: &SearchOptions,
+) -> Result<QueryExplanation> {
+    explain_query_with_runtime_and_cancellation(runtime, query, options, None)
+}
+
+/// [`explain_query_with_runtime`] whose repository preflight also stops when `cancellation`
+/// is cancelled, so a server can bound and cancel the walk like a search's discovery.
+///
+/// # Errors
+///
+/// Same as [`explain_query`]. A stopped preflight is not an error.
+pub fn explain_query_with_runtime_and_cancellation(
+    runtime: &SearchRuntime,
+    query: &str,
+    options: &SearchOptions,
+    cancellation: Option<crate::SearchCancellationToken>,
 ) -> Result<QueryExplanation> {
     let effective = resolve_effective_query_details(query, options)?;
     let ast = parser::parse_query(&effective.effective_query)?;
@@ -252,7 +270,16 @@ pub fn explain_query_with_runtime(
     notes.sort();
     notes.dedup();
 
-    let preflight = repo_preflight(runtime, &optimized_ast, options);
+    let budget = options
+        .execution_budget_ms
+        .filter(|budget| *budget > 0)
+        .map(std::time::Duration::from_millis);
+    let interrupt = crate::backend::DiscoveryInterrupt::new(
+        budget.and_then(|budget| std::time::Instant::now().checked_add(budget)),
+        budget,
+        cancellation,
+    );
+    let preflight = repo_preflight(runtime, &optimized_ast, options, &interrupt);
     if !preflight.warnings.is_empty() {
         notes.extend(preflight.warnings.clone());
         notes.sort();
@@ -469,21 +496,40 @@ pub fn repo_language_inventory_with_runtime(
     runtime: &SearchRuntime,
     options: &SearchOptions,
 ) -> Vec<RepoLanguageCount> {
+    language_inventory(
+        runtime,
+        options,
+        &crate::backend::DiscoveryInterrupt::default(),
+    )
+    .unwrap_or_default()
+}
+
+/// [`repo_language_inventory_with_runtime`] whose walk stops when `interrupt` fires.
+///
+/// `Ok(empty)` when the root cannot be normalized or discovered; `Err` only when the
+/// interrupt stopped the walk.
+fn language_inventory(
+    runtime: &SearchRuntime,
+    options: &SearchOptions,
+    interrupt: &crate::backend::DiscoveryInterrupt,
+) -> Result<Vec<RepoLanguageCount>> {
     let Ok(root) = runtime.backend().normalize_root(&options.root) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
-    let Ok(discovery) = runtime
-        .backend()
-        .discover(&crate::backend::DiscoveryRequest {
+    let discovery = match runtime.backend().discover_with_interrupt(
+        &crate::backend::DiscoveryRequest {
             root,
             display_root: options.root.clone(),
             no_ignore: options.no_ignore,
             hidden: options.hidden,
             max_depth: options.max_depth,
             ignore_debug: false,
-        })
-    else {
-        return Vec::new();
+        },
+        interrupt,
+    ) {
+        Ok(discovery) => discovery,
+        Err(err) if interrupt.check().is_err() => return Err(err),
+        Err(_) => return Ok(Vec::new()),
     };
     let mut counts = BTreeMap::<String, usize>::new();
     for candidate in discovery.candidates {
@@ -497,7 +543,7 @@ pub fn repo_language_inventory_with_runtime(
         *count = count.saturating_add(1);
     }
 
-    counts
+    Ok(counts
         .into_iter()
         .map(|(extension, files)| {
             let semantic_profile =
@@ -511,7 +557,7 @@ pub fn repo_language_inventory_with_runtime(
                 semantic_profile,
             }
         })
-        .collect()
+        .collect())
 }
 
 fn predicate_plans(ast: &AstNode) -> Result<Vec<PredicatePlan>> {
@@ -832,18 +878,27 @@ fn repo_preflight(
     runtime: &SearchRuntime,
     ast: &AstNode,
     options: &SearchOptions,
+    interrupt: &crate::backend::DiscoveryInterrupt,
 ) -> QueryPreflight {
     let semantic_predicates_present = contains_semantic_predicates(ast);
-    let inventory = repo_language_inventory_with_runtime(runtime, options);
+    let mut warnings = Vec::new();
+    let (inventory, stopped) = match language_inventory(runtime, options, interrupt) {
+        Ok(inventory) => (inventory, false),
+        Err(err) => {
+            warnings.push(format!(
+                "Repository preflight stopped before the walk finished ({err:#}); file counts are unavailable."
+            ));
+            (Vec::new(), true)
+        },
+    };
     let semantic_candidate_files = inventory
         .iter()
         .filter(|entry| entry.semantic_profile.is_some())
         .map(|entry| entry.files)
         .sum();
     let dominant_extensions = inventory.into_iter().take(10).collect::<Vec<_>>();
-    let mut warnings = Vec::new();
 
-    if semantic_predicates_present && semantic_candidate_files == 0 {
+    if semantic_predicates_present && semantic_candidate_files == 0 && !stopped {
         warnings.push(
             "Semantic predicates are present but the current root contains zero plausible semantic target files after ignore filtering."
                 .to_string(),
@@ -1093,5 +1148,50 @@ mod tests {
             ErrorCode::Config,
             "a preset's invalid query is a config error, not an invalid request"
         );
+    }
+
+    /// Eighth-pass audit: the preflight walk used `discover`, which no budget or
+    /// cancellation reaches, so a cancelled MCP `explain_query` walked the whole tree.
+    #[test]
+    fn a_cancelled_explanation_stops_its_preflight_walk() {
+        let root = PathBuf::from("/virtual");
+        let runtime = SearchRuntime::with_backend(Arc::new(FakeBackend::new(
+            root.clone(),
+            [PathBuf::from("src/lib.rs")],
+        )));
+        let options = SearchOptions {
+            root,
+            ..Default::default()
+        };
+        let token = crate::SearchCancellationToken::new();
+        token.cancel();
+        let explanation = explain_query_with_runtime_and_cancellation(
+            &runtime,
+            "func:main",
+            &options,
+            Some(token),
+        )
+        .expect("a stopped preflight is not an error");
+        assert!(explanation.preflight.dominant_extensions.is_empty());
+        assert!(
+            explanation
+                .preflight
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("preflight stopped")),
+            "{:?}",
+            explanation.preflight.warnings
+        );
+        assert!(
+            !explanation
+                .preflight
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("zero plausible")),
+            "an unfinished walk does not claim the root has no semantic files"
+        );
+
+        let full = explain_query_with_runtime(&runtime, "func:main", &options).expect("explain");
+        assert_eq!(full.preflight.semantic_candidate_files, 1);
     }
 }

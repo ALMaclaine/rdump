@@ -125,8 +125,9 @@ use std::sync::Arc;
 
 pub use crate::planner::{
     PredicatePlan, QueryExplanation, QueryPreflight, QueryStage, RepoLanguageCount, StableAstNode,
-    explain_query, explain_query_with_runtime, repo_language_inventory,
-    repo_language_inventory_with_runtime, serialize_query_ast, simplify_query,
+    explain_query, explain_query_with_runtime, explain_query_with_runtime_and_cancellation,
+    repo_language_inventory, repo_language_inventory_with_runtime, serialize_query_ast,
+    simplify_query,
 };
 /// SQL dialect used for SQL-aware searches (each has its own tree-sitter query profile).
 ///

@@ -720,42 +720,101 @@ impl RdumpServer {
         tool_result(&response, text)
     }
 
-    /// Runs `validate_query` on the blocking pool: explaining a valid query
-    /// loads rdump configuration from disk.
-    async fn validate_query_tool(&self, args: ValidateQueryArgs) -> McpResult<ToolResult> {
+    /// Runs `validate_query`: explaining a valid query loads configuration and walks the
+    /// server's working directory (see [`Self::run_walking_tool`]).
+    async fn validate_query_tool(
+        &self,
+        args: ValidateQueryArgs,
+        request_id: Option<&str>,
+    ) -> McpResult<ToolResult> {
         let runtime = self.search_runtime.clone();
-        tokio::task::spawn_blocking(move || validate_query_blocking(&runtime, &args))
-            .await
-            .map_err(|err| {
-                McpError::internal(format!("validate_query task {}", join_failure(&err)))
-            })?
+        self.run_walking_tool("validate_query", request_id, move |bounds| {
+            validate_query_blocking(&runtime, &args, bounds)
+        })
+        .await
     }
 
-    /// Runs `explain_query` on the blocking pool after bounding the preset list:
-    /// expansion loads configuration from disk.
-    async fn explain_query_tool(&self, args: ExplainQueryArgs) -> McpResult<ToolResult> {
+    /// Runs `explain_query` after bounding the preset list: expansion loads configuration
+    /// and the preflight walks the server's working directory (see
+    /// [`Self::run_walking_tool`]).
+    async fn explain_query_tool(
+        &self,
+        args: ExplainQueryArgs,
+        request_id: Option<&str>,
+    ) -> McpResult<ToolResult> {
         if let Err(err) = search::check_preset_bounds(&args.presets) {
             return invalid_arguments(&err, "Request at most 64 presets with short names.");
         }
         let runtime = self.search_runtime.clone();
-        tokio::task::spawn_blocking(move || explain_query_blocking(&runtime, args))
-            .await
-            .map_err(|err| {
-                McpError::internal(format!("explain_query task {}", join_failure(&err)))
-            })?
+        self.run_walking_tool("explain_query", request_id, move |bounds| {
+            explain_query_blocking(&runtime, args, bounds)
+        })
+        .await
+    }
+
+    /// Runs a tool whose query explanation walks the repository (`validate_query`,
+    /// `explain_query`) the way a search runs: on the blocking pool, in a search slot,
+    /// under the server's default execution budget, and cancelled with its request.
+    /// Unbounded, 64 concurrent calls ran 64 full walks at once, past the search
+    /// concurrency limit, and kept running after `notifications/cancelled`.
+    async fn run_walking_tool<F>(
+        &self,
+        tool: &'static str,
+        request_id: Option<&str>,
+        work: F,
+    ) -> McpResult<ToolResult>
+    where
+        F: FnOnce(WalkBounds) -> McpResult<ToolResult> + Send + 'static,
+    {
+        let cancellation = rdump::SearchCancellationToken::new();
+        self.link_cancellation(request_id, &cancellation);
+        let mut cancel_on_drop = rdump::CancelOnDrop::new(cancellation.clone());
+        let Some(permit) = self.acquire_search_permit(request_id).await? else {
+            cancel_on_drop.disarm();
+            return search_cancelled_result();
+        };
+        let bounds = WalkBounds {
+            cancellation,
+            execution_budget_ms: search::server_default_execution_budget_ms(),
+        };
+        let outcome = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            work(bounds)
+        })
+        .await;
+        cancel_on_drop.disarm();
+        outcome.map_err(|err| McpError::internal(format!("{tool} task {}", join_failure(&err))))?
+    }
+}
+
+/// The budget and cancellation that bound a tool's repository walk.
+struct WalkBounds {
+    cancellation: rdump::SearchCancellationToken,
+    execution_budget_ms: Option<u64>,
+}
+
+impl WalkBounds {
+    fn options(&self, presets: Vec<String>) -> rdump::SearchOptions {
+        rdump::SearchOptions {
+            presets,
+            execution_budget_ms: self.execution_budget_ms,
+            ..Default::default()
+        }
     }
 }
 
 fn validate_query_blocking(
     search_runtime: &rdump::SearchRuntime,
     args: &ValidateQueryArgs,
+    bounds: WalkBounds,
 ) -> McpResult<ToolResult> {
     let response = match rdump::parser::parse_query(&args.query) {
         Ok(_) => {
-            let explanation = rdump::explain_query_with_runtime(
+            let explanation = rdump::explain_query_with_runtime_and_cancellation(
                 search_runtime,
                 &args.query,
-                &rdump::SearchOptions::default(),
+                &bounds.options(Vec::new()),
+                Some(bounds.cancellation.clone()),
             )
             .ok();
             ValidateQueryResponse {
@@ -814,12 +873,15 @@ fn validate_query_blocking(
 fn explain_query_blocking(
     search_runtime: &rdump::SearchRuntime,
     args: ExplainQueryArgs,
+    bounds: WalkBounds,
 ) -> McpResult<ToolResult> {
-    let options = rdump::SearchOptions {
-        presets: args.presets,
-        ..Default::default()
-    };
-    match rdump::explain_query_with_runtime(search_runtime, &args.query, &options) {
+    let options = bounds.options(args.presets);
+    match rdump::explain_query_with_runtime_and_cancellation(
+        search_runtime,
+        &args.query,
+        &options,
+        Some(bounds.cancellation),
+    ) {
         Ok(response) => {
             let text = format!(
                 "Effective query: {}\nEstimated cost: {}\nStages: {}",
@@ -1285,13 +1347,19 @@ impl McpHandler for RdumpServer {
                 },
                 "list_languages" => self.list_languages_tool(),
                 "validate_query" => match parse_args(args) {
-                    Ok(args) => self.validate_query_tool(args).await,
+                    Ok(args) => {
+                        self.validate_query_tool(args, Some(ctx.request_id.as_str()))
+                            .await
+                    },
                     Err(err) => {
                         invalid_arguments(&err, "Provide a JSON object with a `query` string.")
                     },
                 },
                 "explain_query" => match parse_args(args) {
-                    Ok(args) => self.explain_query_tool(args).await,
+                    Ok(args) => {
+                        self.explain_query_tool(args, Some(ctx.request_id.as_str()))
+                            .await
+                    },
                     Err(err) => invalid_arguments(
                         &err,
                         "Provide a JSON object with `query` and optional `presets`.",
@@ -2201,10 +2269,13 @@ mod tests {
     async fn explain_query_expands_the_requested_presets() {
         let server = RdumpServer::default();
         let result = server
-            .explain_query_tool(ExplainQueryArgs {
-                query: "ext:rs".to_string(),
-                presets: vec!["rdump-test-preset-that-does-not-exist".to_string()],
-            })
+            .explain_query_tool(
+                ExplainQueryArgs {
+                    query: "ext:rs".to_string(),
+                    presets: vec!["rdump-test-preset-that-does-not-exist".to_string()],
+                },
+                None,
+            )
             .await
             .expect("tool result");
         assert_eq!(
@@ -2283,10 +2354,13 @@ mod tests {
             .map(|index| format!("p{index}"))
             .collect();
         let result = server
-            .explain_query_tool(ExplainQueryArgs {
-                query: "ext:rs".to_string(),
-                presets,
-            })
+            .explain_query_tool(
+                ExplainQueryArgs {
+                    query: "ext:rs".to_string(),
+                    presets,
+                },
+                None,
+            )
             .await
             .expect("tool result");
         assert_eq!(result.is_error, Some(true), "65 presets must be rejected");
@@ -2698,5 +2772,115 @@ mod tests {
             assert_ne!(error.field.as_deref(), Some("continuation_token"), "{text}");
         }
         assert_eq!(server.search_semaphore.available_permits(), 1);
+    }
+
+    /// A backend whose discovery takes `walk` unless its interrupt fires first.
+    #[derive(Debug)]
+    struct SlowWalkBackend {
+        walk: Duration,
+    }
+
+    impl SearchBackend for SlowWalkBackend {
+        fn normalize_root(&self, root: &Path) -> Result<PathBuf> {
+            Ok(root.to_path_buf())
+        }
+
+        fn discover(&self, request: &DiscoveryRequest) -> Result<DiscoveryReport> {
+            self.discover_with_interrupt(request, &rdump::backend::DiscoveryInterrupt::default())
+        }
+
+        fn discover_with_interrupt(
+            &self,
+            _request: &DiscoveryRequest,
+            interrupt: &rdump::backend::DiscoveryInterrupt,
+        ) -> Result<DiscoveryReport> {
+            let started = Instant::now();
+            while started.elapsed() < self.walk {
+                interrupt.check()?;
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Ok(DiscoveryReport::default())
+        }
+
+        fn normalize_path(
+            &self,
+            _root: &Path,
+            _display_root: &Path,
+            path: &Path,
+        ) -> Result<BackendPathIdentity> {
+            Err(anyhow!("no files: {}", path.display()))
+        }
+
+        fn stat(&self, path: &Path) -> Result<BackendMetadata> {
+            Err(anyhow!("no files: {}", path.display()))
+        }
+
+        fn read_bytes(&self, path: &Path) -> Result<Vec<u8>> {
+            Err(anyhow!("no files: {}", path.display()))
+        }
+    }
+
+    /// Calls `validate_query` or `explain_query` as request `request_id`.
+    async fn call_walking_tool(
+        server: Arc<RdumpServer>,
+        tool: &str,
+        request_id: String,
+    ) -> McpResult<ToolResult> {
+        let args = serde_json::json!({ "query": "func:main" });
+        if tool == "validate_query" {
+            server
+                .validate_query_tool(parse_args(args)?, Some(&request_id))
+                .await
+        } else {
+            server
+                .explain_query_tool(parse_args(args)?, Some(&request_id))
+                .await
+        }
+    }
+
+    /// Eighth-pass audit: `validate_query` and `explain_query` walk the working directory
+    /// for their preflight outside any search slot, with no budget, and ignoring
+    /// cancellation: 64 concurrent calls over a 50,000-file tree kept 64 threads busy for
+    /// over 20 s after every one of them was cancelled. They now take a search slot and stop
+    /// when cancelled.
+    #[tokio::test]
+    async fn query_explanation_walks_take_a_search_slot_and_stop_when_cancelled() {
+        let backend = Arc::new(SlowWalkBackend {
+            walk: Duration::from_secs(5),
+        });
+        let mut server =
+            RdumpServer::with_search_runtime(rdump::SearchRuntime::with_backend(backend));
+        server.search_semaphore = Arc::new(Semaphore::new(1));
+        let server = Arc::new(server);
+
+        for (index, tool) in ["validate_query", "explain_query"].into_iter().enumerate() {
+            let request_id = format!("walk-{index}");
+            server.begin_request(request_id.clone());
+            let started = Instant::now();
+            let call = tokio::spawn(call_walking_tool(
+                Arc::clone(&server),
+                tool,
+                request_id.clone(),
+            ));
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert_eq!(
+                server.search_semaphore.available_permits(),
+                0,
+                "{tool} runs its walk in a search slot"
+            );
+            assert!(server.cancel_request(&request_id));
+            let _result = tokio::time::timeout(Duration::from_secs(10), call)
+                .await
+                .expect("the tool returns")
+                .expect("join")
+                .expect("tool result");
+            assert!(
+                started.elapsed() < Duration::from_secs(3),
+                "{tool} stopped its walk when cancelled ({:?})",
+                started.elapsed()
+            );
+            server.end_request(&request_id);
+            assert_eq!(server.search_semaphore.available_permits(), 1);
+        }
     }
 }
