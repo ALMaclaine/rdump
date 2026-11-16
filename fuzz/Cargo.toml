@@ -11,6 +11,8 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 rdump = { path = "../crates/rdump", default-features = false }
+# Well-formedness oracle for prompt_output (same version as rdump's dev-dependency).
+roxmltree = "0.21.2"
 
 [lints.rust]
 unsafe_code = "forbid"
@@ -29,6 +31,13 @@ bench = false
 [[bin]]
 name = "preset_expansion"
 path = "fuzz_targets/preset_expansion.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "prompt_output"
+path = "fuzz_targets/prompt_output.rs"
 test = false
 doc = false
 bench = false
