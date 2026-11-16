@@ -20,6 +20,7 @@
 - Start with `validate_query`, then `explain_query`, then `search`.
 - Prefer `output=summary` or `output=paths` first.
 - Use `output=outline` to see a file's definitions (signatures without bodies) before reading it in full; `outline_all=true` lists every definition, not only those containing a match.
+- Use the `pack` tool to get the results as one prompt-ready document (`style` xml or markdown; `content` full, snippets or outline; `diff`, `remove_comments`, inline `instructions` up to 64 KiB). The pack is the text content; the structured content is its summary.
 - Keep default limits unless a host explicitly needs more output.
 - Treat `schema_version` as the contract key for structured payloads.
 - Follow `continuation_token` exactly as returned; tokens are versioned and carry a staleness checksum (not tamper protection: they only name sessions cached in this process).
@@ -33,6 +34,7 @@
 - `execution_budget_ms` bounds total search runtime. When a search sets neither it nor a `batch`/`agent` `execution_profile` (which carry their own budgets), the server applies 60000 ms; override with `RDUMP_MCP_DEFAULT_EXECUTION_BUDGET_MS` (`0` disables the default). A client `execution_budget_ms` of `0` means "no preference" (the default or profile budget applies), and larger values are capped at 600000 ms (`RDUMP_MCP_MAX_EXECUTION_BUDGET_MS`).
 - A `null` output limit means the server maximum (see `rdump://docs/capabilities`), not unlimited. For `max_total_tokens` (no default) that is 2097152, the token estimate of the 8 MiB `max_total_bytes` ceiling.
 - `semantic_budget_ms` and `max_semantic_matches_per_file` bound semantic evaluation.
+- `pack` is bounded by `limits.max_results` (documents), `limits.max_bytes_per_file` (each document body, cut at a line and marked `truncated`), and `limits.max_total_bytes` and `limits.max_total_tokens` for the whole pack, with the `search` defaults. `max_total_bytes` is capped at 4 MiB (half the stdio message limit, so the pack fits after JSON escaping). The first document is always kept. Its `continuation_token` is stateless (an offset plus a fingerprint of the arguments, refused for other arguments; no session is cached): the next call runs the search again and packs the files after the previous pack, with a tree of its own files.
 - `error_mode` chooses `skip_errors` vs `fail_fast`.
 
 ## Integration notes

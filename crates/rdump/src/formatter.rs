@@ -19,7 +19,8 @@ mod xml;
 
 pub(crate) use outline::{OutlinedResult, outline_report, print_outline_results};
 pub(crate) use pack::{
-    MAX_PACK_INSTRUCTIONS_BYTES, PackOptions, PackPlan, PackStatus, status_label,
+    KeptDocuments, MAX_PACK_INSTRUCTIONS_BYTES, PackOptions, PackPlan, PackStatus, PackWritten,
+    status_label,
 };
 pub use raw::{print_output, print_output_with_backend};
 pub(crate) use report::{pack_notes, print_outline_report};

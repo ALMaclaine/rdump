@@ -27,6 +27,10 @@ searched; see `docs/runtime-guide.md` for every `RDUMP_MCP_*` setting.
 ## Tools
 
 - `search`
+- `pack`: one prompt-ready document (XML or Markdown) from a search: summary, tree of
+  the packed files, documents (full text, snippets or outline; optional git diffs and
+  comment removal) and inline instructions, cut to `limits` and paged with
+  `continuation_token`
 - `validate_query`
 - `explain_query`
 - `list_languages`

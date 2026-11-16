@@ -116,6 +116,13 @@ pub fn capability_metadata() -> CapabilityMetadata {
                     "Structured payloads are versioned by schema_version. Hosts should gate behavior on that field."
                         .to_string(),
             },
+            SurfaceStability {
+                surface: "mcp.pack".to_string(),
+                tier: StabilityTier::Provisional,
+                semver_notes:
+                    "The pack tool's text follows `rdump search --format pack`; its structured summary is versioned by schema_version."
+                        .to_string(),
+            },
         ],
         default_limits: default_limits(),
         coordinate_semantics: coordinate_semantics(),
@@ -1408,7 +1415,10 @@ fn validate_request_limits(limits: Option<&Limits>) -> Result<()> {
     Ok(())
 }
 
-fn resolve_limits(limits: Option<Limits>) -> ResolvedLimits {
+/// Resolves `limits`: `Unset` fields (or absent limits) take the `DEFAULT_*` values and
+/// `Unlimited` becomes `usize::MAX`.
+#[must_use]
+pub fn resolve_limits(limits: Option<Limits>) -> ResolvedLimits {
     let limits = limits.unwrap_or_else(default_limits);
     ResolvedLimits {
         max_results: resolve_limit(limits.max_results, DEFAULT_MAX_RESULTS),

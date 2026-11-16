@@ -52,6 +52,30 @@ pub(crate) struct PackOptions<'a> {
     pub(crate) instructions: Option<&'a str>,
     /// Each changed file's diff against one base (`--pack-diff`).
     pub(crate) diffs: Option<&'a PackDiffs>,
+    /// Longest body a document holds, in bytes; longer bodies are cut at a line break (or
+    /// a character boundary) and the document is marked `truncated`. `None` keeps every
+    /// body whole (the CLI).
+    pub(crate) max_body_bytes: Option<usize>,
+}
+
+/// How many documents a pack keeps, and which limit cut the rest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct KeptDocuments {
+    /// Leading documents kept (at least one when any exist).
+    pub(crate) kept: usize,
+    /// The `truncation_reason` of the limit that cut the rest, when one did.
+    pub(crate) reason: Option<&'static str>,
+}
+
+/// What [`PackPlan::write`] wrote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PackWritten {
+    /// Estimated tokens of the whole pack as written.
+    pub(crate) tokens: usize,
+    /// Bytes of the documents' text (bodies and diffs), as the summary states.
+    pub(crate) text_bytes: usize,
+    /// Bytes of the whole pack as written.
+    pub(crate) pack_bytes: usize,
 }
 
 /// The search status shown in a pack's summary.
@@ -140,6 +164,12 @@ impl<'a> PackPlan<'a> {
                 },
                 PackContent::Snippets | PackContent::Outline => None,
             };
+            let (body, body_truncated) = match (body, options.max_body_bytes) {
+                (Some(body), Some(limit)) if body.len() > limit => {
+                    (Some(cut_body(&body, limit).to_string()), true)
+                },
+                (body, _) => (body, false),
+            };
             let change = options.diffs.and_then(|diffs| {
                 diffs
                     .change_for(&result.file_identity().resolved_path)
@@ -152,6 +182,7 @@ impl<'a> PackPlan<'a> {
                 index: index + 1,
                 result,
                 body: body.as_deref(),
+                body_truncated,
                 change,
             };
             let mut bytes = Vec::new();
@@ -182,13 +213,77 @@ impl<'a> PackPlan<'a> {
         })
     }
 
-    /// How many leading documents fit `budget` estimated tokens for the whole pack. The
-    /// first document is always kept.
+    /// How many leading documents fit every given limit for the whole pack: at most
+    /// `max_documents` documents, `token_budget` estimated tokens and `byte_budget` bytes.
+    /// The first document is always kept. The reason names the first limit that cut.
     ///
     /// # Errors
     ///
     /// Returns rendering failures of the fixed parts.
-    pub(crate) fn kept_within(&self, budget: usize, status: &PackStatus) -> Result<usize> {
+    pub(crate) fn kept_within_limits(
+        &self,
+        token_budget: Option<usize>,
+        byte_budget: Option<usize>,
+        max_documents: Option<usize>,
+        status: &PackStatus,
+    ) -> Result<KeptDocuments> {
+        let total = self.documents.len();
+        let mut kept = KeptDocuments {
+            kept: total,
+            reason: None,
+        };
+        let mut narrow = |limit: usize, reason: &'static str| {
+            if limit < kept.kept {
+                kept = KeptDocuments {
+                    kept: limit,
+                    reason: Some(reason),
+                };
+            }
+        };
+        if let Some(max_documents) = max_documents {
+            narrow(max_documents.max(1), "max_results");
+        }
+        if token_budget.is_none() && byte_budget.is_none() {
+            return Ok(kept);
+        }
+        let fixed = self.fixed_part_bytes(status)?;
+        if let Some(budget) = token_budget {
+            let budget = budget.saturating_sub(crate::tokens::estimate_tokens_for_len(fixed));
+            narrow(
+                self.prefix_within(budget, |bytes| {
+                    crate::tokens::estimate_tokens_for_len(bytes)
+                }),
+                crate::request::TOKEN_BUDGET_REASON,
+            );
+        }
+        if let Some(budget) = byte_budget {
+            narrow(
+                self.prefix_within(budget.saturating_sub(fixed), |bytes| bytes),
+                "max_total_bytes",
+            );
+        }
+        Ok(kept)
+    }
+
+    /// The longest prefix of documents whose costs (each document's bytes plus its tree
+    /// lines, measured by `cost`) sum to at most `budget`; at least one.
+    fn prefix_within(&self, budget: usize, cost: impl Fn(usize) -> usize) -> usize {
+        let mut spent = 0usize;
+        for (index, document) in self.documents.iter().enumerate() {
+            let next = spent.saturating_add(cost(
+                document.bytes.len().saturating_add(document.tree_bytes),
+            ));
+            if index > 0 && next > budget {
+                return index;
+            }
+            spent = next;
+        }
+        self.documents.len()
+    }
+
+    /// Bytes of the fixed parts (summary, wrappers, notes, instructions) measured with the
+    /// largest values the summary can hold, plus slack.
+    fn fixed_part_bytes(&self, status: &PackStatus) -> Result<usize> {
         let placeholder = Summary {
             files: usize::MAX,
             files_omitted: usize::MAX,
@@ -209,21 +304,7 @@ impl<'a> PackPlan<'a> {
                 .to_string(),
             ),
         };
-        let fixed = self.render(0, &placeholder)?.len() + FIXED_PART_SLACK_BYTES;
-        let fixed_tokens = crate::tokens::estimate_tokens_for_len(fixed);
-        let budget = budget.saturating_sub(fixed_tokens);
-        let mut tokens = 0usize;
-        for (index, document) in self.documents.iter().enumerate() {
-            let cost = crate::tokens::estimate_tokens_for_len(
-                document.bytes.len().saturating_add(document.tree_bytes),
-            );
-            let next = tokens.saturating_add(cost);
-            if index > 0 && next > budget {
-                return Ok(index);
-            }
-            tokens = next;
-        }
-        Ok(self.documents.len())
+        Ok(self.render(0, &placeholder)?.len() + FIXED_PART_SLACK_BYTES)
     }
 
     /// Writes the pack with its first `kept` documents and returns the estimated tokens of
@@ -238,6 +319,20 @@ impl<'a> PackPlan<'a> {
         kept: usize,
         status: &PackStatus,
     ) -> Result<usize> {
+        Ok(self.write_measured(writer, kept, status)?.tokens)
+    }
+
+    /// [`write`](Self::write), also returning the text and pack sizes.
+    ///
+    /// # Errors
+    ///
+    /// Returns write failures.
+    pub(crate) fn write_measured(
+        &self,
+        writer: &mut impl Write,
+        kept: usize,
+        status: &PackStatus,
+    ) -> Result<PackWritten> {
         let kept = kept.min(self.documents.len());
         let bytes = self
             .documents
@@ -262,7 +357,11 @@ impl<'a> PackPlan<'a> {
         summary.estimated_tokens = crate::tokens::estimate_tokens_for_len(first.len());
         let rendered = self.render(kept, &summary)?;
         writer.write_all(&rendered)?;
-        Ok(crate::tokens::estimate_tokens_for_len(rendered.len()))
+        Ok(PackWritten {
+            tokens: crate::tokens::estimate_tokens_for_len(rendered.len()),
+            text_bytes: summary.bytes,
+            pack_bytes: rendered.len(),
+        })
     }
 
     /// The whole pack with the first `kept` documents and `summary`.
@@ -475,6 +574,7 @@ fn write_markdown_document(
     let DocumentParts {
         result,
         body,
+        body_truncated,
         change,
         ..
     } = parts;
@@ -491,6 +591,9 @@ fn write_markdown_document(
     }
     if let Some(comments) = xml::comment_removal_label(result) {
         details.push(format!("comments: {comments}"));
+    }
+    if body_truncated {
+        details.push("truncated".to_string());
     }
     writeln!(out)?;
     writeln!(
@@ -549,6 +652,20 @@ fn write_fenced(out: &mut Vec<u8>, info: &str, text: &str) -> Result<()> {
     }
     writeln!(out, "{fence}")?;
     Ok(())
+}
+
+/// The longest prefix of `body` of at most `limit` bytes that ends at a line break, or at
+/// a character boundary when no line break fits.
+fn cut_body(body: &str, limit: usize) -> &str {
+    let mut end = limit.min(body.len());
+    while !body.is_char_boundary(end) {
+        end -= 1;
+    }
+    let prefix = body.get(..end).unwrap_or_default();
+    match prefix.rfind('\n') {
+        Some(newline) => body.get(..=newline).unwrap_or(prefix),
+        None => prefix,
+    }
 }
 
 /// A directory in the tree of matched files.
@@ -650,6 +767,7 @@ mod tests {
             root: Some(Path::new(".")),
             instructions,
             diffs: None,
+            max_body_bytes: None,
         }
     }
 
@@ -801,7 +919,10 @@ mod tests {
             .expect("plan");
             let status = PackStatus::of_report(&report);
             for budget in [600, 1_000, 2_000] {
-                let kept = plan.kept_within(budget, &status).expect("kept");
+                let kept = plan
+                    .kept_within_limits(Some(budget), None, None, &status)
+                    .expect("kept")
+                    .kept;
                 assert!(kept > 1 && kept < 20, "{style:?} {budget}: kept {kept}");
                 let mut out = Vec::new();
                 let tokens = plan.write(&mut out, kept, &status).expect("write");
@@ -815,7 +936,12 @@ mod tests {
                     0
                 );
             }
-            assert_eq!(plan.kept_within(1, &status).expect("kept"), 1);
+            assert_eq!(
+                plan.kept_within_limits(Some(1), None, None, &status)
+                    .expect("kept")
+                    .kept,
+                1
+            );
         }
     }
 
@@ -863,7 +989,10 @@ mod tests {
         )
         .expect("plan");
         let status = PackStatus::of_report(&report);
-        let kept = plan.kept_within(1_000, &status).expect("kept");
+        let kept = plan
+            .kept_within_limits(Some(1_000), None, None, &status)
+            .expect("kept")
+            .kept;
         assert!(kept > 1 && kept < 40, "kept {kept}");
         let mut out = Vec::new();
         let tokens = plan.write(&mut out, kept, &status).expect("write");
@@ -1000,10 +1129,21 @@ mod tests {
             Vec::new(),
         )
         .expect("plan");
-        assert_eq!(plain.kept_within(1_000, &status).expect("kept"), 2);
+        assert_eq!(
+            plain
+                .kept_within_limits(Some(1_000), None, None, &status)
+                .expect("kept")
+                .kept,
+            2
+        );
         let mut with_diff = options(PackStyle::Xml, None, None);
         with_diff.diffs = Some(&diffs);
         let plan = PackPlan::new(&report, None, with_diff, Vec::new()).expect("plan");
-        assert_eq!(plan.kept_within(1_000, &status).expect("kept"), 1);
+        assert_eq!(
+            plan.kept_within_limits(Some(1_000), None, None, &status)
+                .expect("kept")
+                .kept,
+            1
+        );
     }
 }
