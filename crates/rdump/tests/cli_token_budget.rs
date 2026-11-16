@@ -159,11 +159,22 @@ fn json_output_budgets_the_result_text_like_the_library() {
         .stdout
         .clone();
     let json: serde_json::Value = serde_json::from_slice(&output).expect("JSON output");
-    assert_eq!(json["truncation_reason"], "token_budget");
-    assert_eq!(json["estimated_tokens"], 20);
-    assert_eq!(json["token_estimator"], "bytes_div_4");
-    assert_eq!(json["results"].as_array().map(Vec::len), Some(2));
-    assert_eq!(json["results"][0]["tokens_estimate"], 10);
+    assert_eq!(
+        json.pointer("/truncation_reason"),
+        Some(&"token_budget".into())
+    );
+    assert_eq!(json.pointer("/estimated_tokens"), Some(&20.into()));
+    assert_eq!(
+        json.pointer("/token_estimator"),
+        Some(&"bytes_div_4".into())
+    );
+    assert_eq!(
+        json.pointer("/results")
+            .and_then(serde_json::Value::as_array)
+            .map(Vec::len),
+        Some(2)
+    );
+    assert_eq!(json.pointer("/results/0/tokens_estimate"), Some(&10.into()));
 
     let _assert = search(
         &temp,

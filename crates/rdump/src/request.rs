@@ -1115,7 +1115,7 @@ pub fn item_tokens_estimate(item: &SearchItem) -> Option<usize> {
         | SearchItem::Full {
             tokens_estimate, ..
         } => *tokens_estimate,
-        _ => None,
+        SearchItem::Path { .. } | SearchItem::Summary { .. } | SearchItem::Unknown | _ => None,
     }
 }
 

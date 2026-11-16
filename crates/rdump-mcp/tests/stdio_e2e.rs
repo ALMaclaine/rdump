@@ -498,8 +498,9 @@ async fn e2e_search_token_budget_pages_by_estimated_tokens() -> anyhow::Result<(
         .context("results")?;
     ensure!(first_results.len() == 1, "first page: {first}");
     ensure!(
-        first_results[0]
-            .get("tokens_estimate")
+        first_results
+            .first()
+            .and_then(|item| item.get("tokens_estimate"))
             .and_then(|v| v.as_u64())
             == Some(10),
         "first page: {first}"

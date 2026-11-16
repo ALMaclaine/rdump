@@ -214,7 +214,7 @@ impl Completeness {
         if let Some(reason) = &self.truncation_reason {
             let _infallible = write!(line, "; truncated by {reason}");
             if let (true, Some(tokens)) = (self.cut_by_tokens(), self.estimated_tokens) {
-                let _infallible = write!(line, " after ~{tokens} estimated tokens");
+                let _tokens_written = write!(line, " after ~{tokens} estimated tokens");
             }
         }
         if self.semantic_exhausted > 0 {
@@ -585,6 +585,10 @@ fn render_search(
     Ok(completeness)
 }
 
+/// A report after `--token-budget`: the kept results, the cut (when a budget was given),
+/// and how many results there were before it.
+type BudgetedReport = (SearchReport, Option<TokenCut>, usize);
+
 /// How much of the output fit a `--token-budget`.
 #[derive(Debug, Clone, Copy)]
 struct TokenCut {
@@ -628,7 +632,7 @@ fn token_budget_prefix<T>(
 fn apply_report_token_budget(
     mut report: SearchReport,
     args: &SearchArgs,
-) -> Result<(SearchReport, Option<TokenCut>, usize)> {
+) -> Result<BudgetedReport> {
     let total = report.results.len();
     let Some(budget) = args.token_budget else {
         return Ok((report, None, total));

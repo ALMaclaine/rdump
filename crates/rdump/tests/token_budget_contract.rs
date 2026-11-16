@@ -1,5 +1,6 @@
 //! Token estimates and the `max_total_tokens` budget: what each item and page reports, how
 //! a budget ends a page, and that the next page resumes exactly where it stopped.
+#![cfg(test)]
 
 #[path = "support/linked_deps.rs"]
 mod linked_deps;
@@ -40,15 +41,22 @@ fn full_request(root: &Path, max_total_tokens: LimitValue) -> SearchRequest {
 fn names(results: &[SearchItem]) -> Vec<String> {
     results
         .iter()
-        .map(|item| match item {
-            SearchItem::Full { path, .. } => Path::new(path)
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or_default()
-                .to_string(),
-            other => panic!("expected a full item, got {other:?}"),
+        .map(|item| {
+            if let SearchItem::Full { path, .. } = item {
+                Path::new(path)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or_default()
+                    .to_string()
+            } else {
+                format!("<not a full item: {item:?}>")
+            }
         })
         .collect()
+}
+
+fn first(response: &rdump::contracts::SearchResponse) -> &SearchItem {
+    response.results.first().expect("at least one result")
 }
 
 #[test]
@@ -124,7 +132,7 @@ fn items_estimate_the_text_they_carry() {
 
     let with_text = execute_search_request(&request).expect("matches");
     assert_eq!(with_text.results.len(), 1);
-    let SearchItem::Matches { matches, .. } = &with_text.results[0] else {
+    let SearchItem::Matches { matches, .. } = first(&with_text) else {
         panic!("expected matches");
     };
     let text_tokens: usize = matches
@@ -133,16 +141,13 @@ fn items_estimate_the_text_they_carry() {
         .map(|text| text.len().div_ceil(4))
         .sum();
     assert!(text_tokens > 0, "the match carries text");
-    assert_eq!(
-        item_tokens_estimate(&with_text.results[0]),
-        Some(text_tokens)
-    );
+    assert_eq!(item_tokens_estimate(first(&with_text)), Some(text_tokens));
     assert_eq!(with_text.estimated_tokens, text_tokens);
 
     request.include_match_text = false;
     let without_text = execute_search_request(&request).expect("matches without text");
     assert_eq!(
-        item_tokens_estimate(&without_text.results[0]),
+        item_tokens_estimate(first(&without_text)),
         None,
         "no text, no estimate"
     );
@@ -156,7 +161,7 @@ fn items_estimate_the_text_they_carry() {
         snippets: blocks,
         tokens_estimate,
         ..
-    } = &snippets.results[0]
+    } = first(&snippets)
     else {
         panic!("expected snippets");
     };
@@ -165,7 +170,7 @@ fn items_estimate_the_text_they_carry() {
 
     request.output = Some(OutputMode::Paths);
     let paths = execute_search_request(&request).expect("paths");
-    assert_eq!(item_tokens_estimate(&paths.results[0]), None);
+    assert_eq!(item_tokens_estimate(first(&paths)), None);
     assert_eq!(paths.estimated_tokens, 0);
 }
 
