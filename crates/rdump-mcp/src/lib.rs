@@ -236,7 +236,16 @@ impl RdumpServer {
         request_id: Option<&str>,
     ) -> McpResult<ToolResult> {
         if let Some(token) = args.continuation_token.as_deref() {
-            match parse_session_token(token) {
+            // Bound the token before parsing it: parse errors quote parts of it.
+            let parsed = if token.len() > search::MAX_TOKEN_BYTES {
+                Err(format!(
+                    "continuation_token exceeds the maximum of {} bytes",
+                    search::MAX_TOKEN_BYTES
+                ))
+            } else {
+                parse_session_token(token)
+            };
+            match parsed {
                 Ok((session_id, offset)) => {
                     return self
                         .search_session_page(&session_id, offset, request_id)
@@ -2052,6 +2061,35 @@ mod tests {
                 .invalid_tokens
                 .load(Ordering::Relaxed),
             1
+        );
+    }
+
+    /// Rust-OE INPUT-1/INPUT-6: the continuation token was parsed, and its prefix echoed
+    /// into the error, before the field bound ran, so a 100 KB token came back in the
+    /// reply. Over-long tokens are rejected by the bound without being parsed or echoed.
+    #[tokio::test]
+    async fn an_over_long_continuation_token_is_rejected_by_its_bound() {
+        let server = RdumpServer::default();
+        let result = server
+            .search_tool(
+                SearchArgs {
+                    continuation_token: Some("A".repeat(search::MAX_TOKEN_BYTES + 1)),
+                    ..SearchArgs::default()
+                },
+                None,
+            )
+            .await
+            .expect("a tool result, not a protocol error");
+        assert_eq!(result.is_error, Some(true));
+        let text = serde_json::to_string(&result).expect("serialize the result");
+        assert!(
+            text.contains("continuation_token exceeds the maximum of 512 bytes"),
+            "{text}"
+        );
+        assert!(
+            !text.contains(&"A".repeat(64)),
+            "the token is not echoed: {}",
+            text.len()
         );
     }
 
