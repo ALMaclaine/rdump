@@ -255,6 +255,26 @@ Decisions recorded in this pass:
   (XML, outline and `changed:` add diagnostics), so they are `#[non_exhaustive]`. New
   `Format`/`OutputMode` variants and `Limits`/`SearchItem` fields must therefore land before
   0.2.0 is tagged.
+- **Context packing (Repomix comparison, 2026-11-16).** Adopted on rdump's terms (applied to
+  query results, not whole-repo dumps): token estimates and budgets, `--format xml`, `changed:`,
+  then outline, pack and a library `Renderer` trait. Not adopted: remote cloning, per-file
+  processor commands, configs written as code, `--watch`, `--copy`, split output. CLI templates
+  are deferred to an owner decision.
+  - **Token estimates:** `bytes_div_4` only, with no tokenizer dependency (Claude's tokenizer is
+    not available offline; tiktoken tables add megabytes and vet work). Responses name the
+    estimator, so a later one is visible. The library and MCP budget the result text; the CLI
+    budgets its rendered output, since that is what lands in a prompt (JSON follows the
+    library). A token cut exits 0 by default, because the caller chose the budget, and 3 with
+    `--fail-over-budget`, keeping "a budget made the results incomplete" as one status.
+  - **XML:** replacement counts are a per-document `replaced_chars` attribute, not a
+    `DiagnosticKind`, because renderers receive `&SearchReport` and diagnostics are logged
+    before rendering. Parsers normalise CR to LF inside XML content, so the contract is
+    well-formed output, not byte fidelity.
+  - **`changed:`:** untracked, non-ignored files count ("what I am working on" includes new
+    files). Bare `changed:` is not valid RQL (every value needs a character), so the worktree
+    scope is `changed:worktree` or `changed:""`; a branch named `staged` or `worktree` is
+    written `refs/heads/staged`. git is a subprocess, not `git2`, to keep the dependency graph
+    small; hardening and the accepted filter-driver residual are in the threat model (B9).
 - **Dependency types:** `rdump::evaluator` and `rdump::predicates` expose tree-sitter types and
   are `#[doc(hidden)]`, outside semver. `anyhow::Error` in the public API and `schemars`
   `JsonSchema` impls are accepted.

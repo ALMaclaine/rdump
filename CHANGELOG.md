@@ -42,7 +42,32 @@ removed (use `rdump-contracts`); `rdump_mcp::search::format_search_text` and
 `rdump` 0.1.11, `rdump-contracts` 0.1.1 and `rdump-mcp` 0.1.0 (seventh pass). Eighth pass:
 additive only (`explain_query_with_runtime_and_cancellation`); MCP wire error codes and every
 error message's casing changed as listed under Behavior changes (breaking for callers that
-match message text).
+match message text). Context-packing work (Added, below) adds `Limits::max_total_tokens`,
+`tokens_estimate` on `SearchItem::{Matches, Snippets, Full}`, `SearchResponse::{estimated_tokens,
+token_estimator}`, `CapabilityMetadata::token_estimator`, `Format::Xml`, `PredicateKey::Changed`
+and `SearchArgs::{token_budget, fail_over_budget}`; struct literals must name the new fields.
+`--format summary` lines gain a trailing `tokens_estimate=` column.
+
+### Added: context for LLM prompts
+
+- **Token estimates and budgets.** Text-carrying results report `tokens_estimate`, and every
+  response `estimated_tokens` and `token_estimator` (`bytes_div_4`: UTF-8 bytes ÷ 4, rounded up;
+  an estimate, not a tokenizer count). `limits.max_total_tokens` ends a page at that many
+  estimated tokens (`truncation_reason: "token_budget"`, at least one result per page), resumable
+  by `continuation_token` or `offset`. MCP caps a `null` token budget at 2097152, the estimate of
+  the byte ceiling. CLI: `--token-budget N` stops output at about N estimated tokens of rendered
+  output (JSON budgets the results' text), reports the cut on stderr and exits 0;
+  `--fail-over-budget` exits 3 instead.
+- **`--format xml`:** one `<document>` per result (index, path, language, match count, estimated
+  tokens) under `<documents>`, with the file text in CDATA, laid out for LLM prompts. Always
+  well-formed: attributes are escaped, `]]>` is split across CDATA sections, characters XML 1.0
+  forbids become U+FFFD (counted in `replaced_chars`), withheld files are empty `<document/>`
+  elements with `content_state`, and footer notes are `<note>` elements inside the root.
+- **`changed:` predicate:** `changed:worktree` (or `changed:""`) selects files that differ from
+  `HEAD` in the index or working tree plus untracked, non-ignored files; `changed:staged` the
+  index; `changed:<rev>` the working tree against that commit plus untracked files. git runs
+  once per search and only for queries that use `changed:`. Not a work tree, an unknown
+  revision, or a value starting with `-` is `query_validation` (exit 2).
 
 ### Behavior changes
 
