@@ -237,6 +237,21 @@ impl FileContext {
         language: tree_sitter::Language,
         deadline: Option<std::time::Instant>,
     ) -> Result<&Tree> {
+        self.get_tree_unless_cancelled(language_key, language, deadline, None)
+    }
+
+    /// [`get_tree_before`](Self::get_tree_before) that also stops, with the same
+    /// [`ParseDeadlineExceeded`] error, once `cancellation` is cancelled: while waiting for
+    /// the parse gate and during the parse itself, so a cancelled search does not keep a
+    /// CPU (and the parse's memory) busy for the rest of a large file.
+    pub(crate) fn get_tree_unless_cancelled(
+        &mut self,
+        language_key: &str,
+        language: tree_sitter::Language,
+        deadline: Option<std::time::Instant>,
+        cancellation: Option<&crate::SearchCancellationToken>,
+    ) -> Result<&Tree> {
+        let cancelled = || cancellation.is_some_and(crate::SearchCancellationToken::is_cancelled);
         if self.tree.is_none() || self.tree_language_key.as_deref() != Some(language_key) {
             // Release any tree (and its permit) cached for another language before waiting,
             // so a reparse never waits on this file's own share of the gate.
@@ -251,14 +266,20 @@ impl FileContext {
             })?;
             let bytes = content.as_bytes();
             let weight = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-            let Some(permit) = crate::parse_gate::global().acquire(weight, deadline) else {
+            let Some(permit) = crate::parse_gate::global().acquire_unless_cancelled(
+                weight,
+                deadline,
+                cancellation,
+            ) else {
                 return Err(anyhow::Error::new(ParseDeadlineExceeded {
                     path: self.path.clone(),
                 }));
             };
             let mut timed_out = false;
             let mut progress = |_state: &tree_sitter::ParseState| {
-                if deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline) {
+                if deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline)
+                    || cancelled()
+                {
                     timed_out = true;
                     std::ops::ControlFlow::Break(())
                 } else {
@@ -805,5 +826,33 @@ mod tests {
         // Parse again with different key - should reparse
         let _ = context.get_tree("other", language).unwrap();
         assert_eq!(context.tree_language_key, Some("other".to_string()));
+    }
+
+    /// Eighth-pass audit: a parse watched only its deadline, so a cancelled MCP search kept
+    /// parsing a large file (one 10 MiB file: about 16 s of CPU and 1.5 GB) after the client
+    /// cancelled it. A cancelled search's parse now stops and caches nothing.
+    #[test]
+    fn a_parse_stops_once_its_search_is_cancelled() {
+        let dir = tempdir().unwrap();
+        let file_path = dir.path().join("large.rs");
+        fs::write(&file_path, "fn f() { let x = [1, 2, 3]; }\n".repeat(40_000)).unwrap();
+        let mut context = FileContext::new(file_path, dir.path().to_path_buf());
+        let token = crate::SearchCancellationToken::new();
+        token.cancel();
+
+        let parsed = context.get_tree_unless_cancelled("rust", LANGUAGE.into(), None, Some(&token));
+        let err = parsed.expect_err("a cancelled search's parse stops");
+        assert!(
+            err.downcast_ref::<ParseDeadlineExceeded>().is_some(),
+            "{err:#}"
+        );
+        assert!(context.tree.is_none(), "nothing is cached");
+        assert!(context.parse_permit.is_none(), "the gate share is released");
+
+        let reparsed = context.get_tree_unless_cancelled("rust", LANGUAGE.into(), None, None);
+        assert!(
+            reparsed.is_ok(),
+            "an uncancelled parse of the same file completes"
+        );
     }
 }

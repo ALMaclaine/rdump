@@ -142,13 +142,17 @@ pub(super) fn resolve_execution_plan(
             telemetry.record_tree_cache_miss();
         }
     }
-    match context.get_tree_before(
+    match context.get_tree_unless_cancelled(
         &profile_key,
         profile.language.clone(),
         settings.semantic_deadline(),
+        settings.cancellation.as_ref(),
     ) {
         Err(err) if is_parse_deadline(&err) => {
-            record_budget_exhaustion(context, settings, "parsing");
+            // A cancelled search ends after this file; its parse did not run out of budget.
+            if !settings.is_cancelled() {
+                record_budget_exhaustion(context, settings, "parsing");
+            }
             Ok(None)
         },
         Ok(tree) => {
@@ -201,9 +205,11 @@ pub(super) fn execute_captures(
     let source = content.as_bytes();
     let deadline = settings.semantic_deadline();
     let past_deadline = || deadline.is_some_and(|deadline| Instant::now() >= deadline);
+    // Cancellation stops the query too, without counting as an exhausted budget.
+    let stop = || past_deadline() || settings.is_cancelled();
     let mut timed_out = false;
     let mut progress = |_state: &tree_sitter::QueryCursorState| {
-        if past_deadline() {
+        if stop() {
             ControlFlow::Break(())
         } else {
             ControlFlow::Continue(())
@@ -217,7 +223,7 @@ pub(super) fn execute_captures(
     );
 
     while let Some(matched) = captures.next() {
-        if past_deadline() {
+        if stop() {
             timed_out = true;
             break;
         }
@@ -237,7 +243,7 @@ pub(super) fn execute_captures(
         }
     }
     // A progress-callback stop ends the iteration without a final check above.
-    if timed_out || past_deadline() {
+    if (timed_out || past_deadline()) && !settings.is_cancelled() {
         record_budget_exhaustion(context, settings, "query evaluation");
     }
 
@@ -281,13 +287,16 @@ fn fallback_execution_plan(
                     telemetry.record_tree_cache_miss();
                 }
             }
-            match context.get_tree_before(
+            match context.get_tree_unless_cancelled(
                 SqlDialect::Generic.key(),
                 generic_profile.language.clone(),
                 settings.semantic_deadline(),
+                settings.cancellation.as_ref(),
             ) {
                 Err(fallback_err) if is_parse_deadline(&fallback_err) => {
-                    record_budget_exhaustion(context, settings, "parsing");
+                    if !settings.is_cancelled() {
+                        record_budget_exhaustion(context, settings, "parsing");
+                    }
                     return Ok(None);
                 },
                 Ok(tree) => {

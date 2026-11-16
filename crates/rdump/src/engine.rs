@@ -314,6 +314,7 @@ impl SearchRawIterator {
         code_settings.sql_trace = options.sql_trace;
         code_settings.telemetry = Some(Arc::clone(&semantic_telemetry));
         code_settings.search_clock = Some(Arc::clone(&clock));
+        code_settings.cancellation.clone_from(&cancellation);
         let full_evaluator = Evaluator::new(
             ast,
             predicates::create_predicate_registry_with_settings(code_settings),
