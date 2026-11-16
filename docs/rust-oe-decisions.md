@@ -289,6 +289,19 @@ Decisions recorded in this pass:
     stays within `--token-budget` apart from the always-kept first document. Instructions
     follow symlinks because the user names the path, unlike repository-controlled files. The
     tree lists matched files only; a full-repo tree walk was not adopted. CLI only for now.
+  - **Pack diffs:** one names run and one patch run per pack (not per file), matched by exact
+    header, so a misparse can only blank a diff, never misattribute it. The base follows the
+    query's `changed:` scope, so `changed:staged` packs show staged diffs. Untracked files carry
+    no diff, because their content is the change. Not fuzzed: diffs exist only after running
+    git; hostile diff text is covered by unit tests that parse the XML and check fences.
+  - **Comment removal:** node kinds enumerated from every bundled grammar, not taken from the
+    `comment:` queries (JavaScript's includes regex literals). Comment nodes inside strings,
+    attribute values or raw text are kept (tree-sitter-html lexes `<!--` inside quoted
+    attributes). Line breaks are kept so `--line-numbers` stays true, so `--remove-empty-lines`
+    is rejected with it. Python docstrings are strings and are kept. A file that cannot be
+    stripped keeps its text and is marked; a budget miss is a warning, not exit 3, because the
+    output is complete. Full-content formats only: snippets, hunks and outlines carry ranges
+    into the original text. Repomix's flag names are reused for familiarity.
   - **Fuzzing:** `prompt_output` covers xml, pack, markdown and `XmlRenderer` (outline items
     through `XmlRenderer`; `Format::Outline` itself is not fuzzed because it parses with
     tree-sitter on every input). Its first run found nothing; `rql_parse`, extended for
@@ -602,3 +615,4 @@ Decisions recorded in this pass:
 | OCaml `import:` and `call:` queries use `(identifier)`, which tree-sitter-ocaml 0.24.2 lacks, so they error on `.ml` files | standards §4 | fix the queries (found during the outline work) |
 | Elixir, Haskell and Zig have no outline: their `def`/`func` queries match any identifier | standards §4 | rewrite those profiles' definition queries, or accept |
 | CLI templates (`--template`, minijinja) for custom rendering | API | deferred past 0.2.0 (2026-11-16): pack + `--pack-instructions`, `--format json \| jq` and `rdump::render::Renderer` cover the uses; templates would freeze contract field names a second time and add a dependency. Additive, so it can land in a minor release if users ask |
+| Zig `comment:` query is `(line_comment) @match`, but tree-sitter-zig names the node `comment`, so `comment:` on `.zig` files likely fails to compile | standards §4 | fix the query (found during comment removal) |

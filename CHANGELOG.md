@@ -51,7 +51,9 @@ and `SearchArgs::{token_budget, fail_over_budget}`; outline adds `OutputMode::Ou
 name the new fields; matches on `OutputMode` and `Format` need the new arms. Pack adds
 `Format::Pack`, `PackStyle`, `PackContent`, `PackTree` and `SearchArgs::{pack_style,
 pack_content, pack_tree, pack_instructions}`; `rdump::render` and the `SearchItem::{path,
-tokens_estimate}` accessors are additive.
+tokens_estimate}` accessors are additive. Pack diffs and content shaping add
+`SearchArgs::{pack_diff, pack_diff_base, remove_comments, remove_empty_lines}`;
+`DiagnosticKind::CommentRemoval` and the `rdump::content` additions are additive.
 `--format summary` lines gain a trailing `tokens_estimate=` column. Also reported:
 `rdump::request::ResolvedLimits::max_total_tokens`; `rdump_mcp::types::SearchArgs::outline_all`;
 and `Format::{Paths, Cat, Find}` change discriminant (`as isize` casts) because the new formats
@@ -100,6 +102,23 @@ every reported major change is listed here.
   anyhow::Result<()>`, object safe and not sealed, with built-in `JsonRenderer` and
   `XmlRenderer`; `SearchItem::path()` and `SearchItem::tokens_estimate()` accessors in
   `rdump-contracts`.
+- **`--pack-diff`** (with `--format pack`): each changed file's document carries its `git diff`
+  (`<diff base truncated tokens>` in XML, a `diff` fence in Markdown) and a `status`
+  (`modified`, `untracked`, `added`); the summary states `diff_base`. `--pack-diff-base
+  worktree|staged|<rev>` overrides the base, which defaults to the query's only `changed:`
+  value, else `worktree`, and is validated like `changed:` values. Each diff is capped at
+  256 KiB and all diffs at 16 MiB (cut diffs are `truncated="true"`); `--token-budget` counts
+  diff text. Outside a work tree, an unknown base or an option-shaped value is
+  `query_validation` (exit 2).
+- **`--remove-comments` / `--remove-empty-lines`** (with `--format xml`, `markdown`, or `pack` full
+  content): comments are removed with each file's tree-sitter grammar, keeping strings, line
+  breaks and a `#!` line; a file that cannot be stripped keeps its text, is marked
+  `comments="kept"` and is counted on stderr. Empty-line removal is rejected with
+  `--line-numbers`; other formats exit 2. Library: `rdump::content::{strip_comments,
+  remove_empty_lines, CommentRemoval, StrippedText}`.
+- **Fixed:** `changed:` under a subdirectory root missed every change in a repository with
+  `diff.relative=true`; git now runs with `diff.relative`, `diff.noprefix` and
+  `diff.mnemonicPrefix` overridden.
 - **`cargo binstall rdump rdump-mcp`** installs the release archives (`[package.metadata.binstall]`,
   tied to the release workflow's archive names by `tests/binstall_metadata.rs`).
 - **Fixed:** `--format markdown` used a fixed three-backtick fence, so a file containing a
