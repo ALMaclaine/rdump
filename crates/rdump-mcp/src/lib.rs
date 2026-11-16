@@ -2671,6 +2671,7 @@ mod tests {
                         line_endings: None,
                         include_match_text: None,
                         outline_all: None,
+                        token_estimator: None,
                     },
                     None,
                 )
@@ -2732,6 +2733,7 @@ mod tests {
                         line_endings: None,
                         include_match_text: None,
                         outline_all: None,
+                        token_estimator: None,
                     },
                     None,
                 )
@@ -2791,6 +2793,7 @@ mod tests {
                         line_endings: None,
                         include_match_text: None,
                         outline_all: None,
+                        token_estimator: None,
                     },
                     None,
                 )

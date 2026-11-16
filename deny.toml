@@ -63,6 +63,8 @@ skip-tree = []
 allow-build-scripts = [
     { name = "ahash", version = "=0.8.12" },
     { name = "anyhow", version = "=1.0.104" },
+    # Optional `tokenizer` feature: serializes the bundled o200k_base table into OUT_DIR.
+    { name = "bpe-openai", version = "=0.3.2" },
     { name = "crc32fast", version = "=1.5.0" },
     { name = "crossbeam-epoch", version = "=0.9.21" },
     { name = "crossbeam-utils", version = "=0.8.21" },

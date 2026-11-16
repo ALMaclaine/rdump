@@ -92,11 +92,11 @@ impl FileOutline {
                 .any(|definition| definition.signature_truncated)
     }
 
-    /// The token estimate of the signatures an outline renders.
-    pub(crate) fn tokens_estimate(&self) -> usize {
+    /// Tokens of the signatures an outline renders, under `tokens`.
+    pub(crate) fn tokens_estimate(&self, tokens: crate::tokens::TokenCounter) -> usize {
         self.definitions
             .iter()
-            .map(|definition| crate::tokens::estimate_tokens(&definition.signature))
+            .map(|definition| tokens.count(&definition.signature))
             .sum()
     }
 }

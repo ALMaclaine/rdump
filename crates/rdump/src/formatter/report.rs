@@ -12,6 +12,7 @@ use crate::formatter::shared::{
     format_size, format_timestamp, get_contextual_line_ranges_from_matches,
     print_content_with_style, print_markdown_fenced_content, snippet_range_for_match,
 };
+use crate::tokens::TokenCounter;
 use crate::{Format, SearchDiagnostic, SearchReport, SearchResult, SearchStats, TimeFormat};
 
 #[derive(Serialize)]
@@ -137,6 +138,9 @@ pub fn print_contract_path_items(
 /// `context_lines` applies to hunks/snippets; `show_suppressed_placeholders`
 /// prints a notice for results whose content was not loaded.
 ///
+/// Token counts in the output (summary, XML, pack) use `bytes_div_4`; the CLI's
+/// `--token-estimator` uses a crate-internal variant that takes the counter.
+///
 /// # Errors
 /// Returns an error if find-format metadata cannot be read, JSON serialization
 /// fails, or a write to `writer` fails (Rust-OE CLI-1).
@@ -155,6 +159,54 @@ pub fn print_report_output(
     show_suppressed_placeholders: bool,
     time_format: TimeFormat,
 ) -> Result<()> {
+    print_report_with(
+        writer,
+        report,
+        format,
+        &ReportRendering {
+            with_line_numbers,
+            no_headers,
+            use_color,
+            context_lines,
+            show_suppressed_placeholders,
+            time_format,
+            tokens: TokenCounter::BYTES,
+        },
+    )
+}
+
+/// How [`print_report_with`] renders a report: [`print_report_output`]'s settings plus
+/// the token counter.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ReportRendering {
+    pub(crate) with_line_numbers: bool,
+    pub(crate) no_headers: bool,
+    pub(crate) use_color: bool,
+    pub(crate) context_lines: usize,
+    pub(crate) show_suppressed_placeholders: bool,
+    pub(crate) time_format: TimeFormat,
+    pub(crate) tokens: TokenCounter,
+}
+
+/// [`print_report_output`] with an explicit token counter.
+///
+/// # Errors
+/// As [`print_report_output`].
+pub(crate) fn print_report_with(
+    writer: &mut impl Write,
+    report: &SearchReport,
+    format: &Format,
+    rendering: &ReportRendering,
+) -> Result<()> {
+    let ReportRendering {
+        with_line_numbers,
+        no_headers,
+        use_color,
+        context_lines,
+        show_suppressed_placeholders,
+        time_format,
+        tokens,
+    } = *rendering;
     let style = ContentStyle {
         with_line_numbers,
         use_color,
@@ -187,9 +239,12 @@ pub fn print_report_output(
             show_suppressed_placeholders,
         )?,
         Format::Hunks => print_hunks_results(writer, &report.results, layout)?,
-        Format::Summary => {
-            print_summary_results(writer, &report.results, show_suppressed_placeholders)?
-        },
+        Format::Summary => print_summary_results(
+            writer,
+            &report.results,
+            show_suppressed_placeholders,
+            tokens,
+        )?,
         Format::Diagnostics => print_diagnostics_results(
             writer,
             &report.results,
@@ -226,6 +281,7 @@ pub fn print_report_output(
                 instructions: None,
                 diffs: None,
                 max_body_bytes: None,
+                tokens,
             };
             let plan = super::pack::PackPlan::new(
                 report,
@@ -243,7 +299,13 @@ pub fn print_report_output(
         Format::Xml => {
             // The footer goes inside `<documents>` so the output stays one XML document.
             let notes = report_footer_segments(report, format);
-            super::xml::print_xml_results(writer, &report.results, with_line_numbers, &notes)?;
+            super::xml::print_xml_results(
+                writer,
+                &report.results,
+                with_line_numbers,
+                &notes,
+                tokens,
+            )?;
             return Ok(());
         },
     }
@@ -479,6 +541,7 @@ fn print_summary_results(
     writer: &mut impl Write,
     results: &[SearchResult],
     show_suppressed_placeholders: bool,
+    tokens: TokenCounter,
 ) -> Result<()> {
     for result in results {
         if !show_suppressed_placeholders && !result.content_available() {
@@ -492,7 +555,7 @@ fn print_summary_results(
             result.is_whole_file_match(),
             content_state_label(&result.content_state),
             result.diagnostics.len(),
-            crate::tokens::estimate_tokens(&result.content)
+            tokens.count(&result.content)
         )?;
     }
     Ok(())

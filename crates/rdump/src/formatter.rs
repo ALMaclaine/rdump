@@ -31,6 +31,7 @@ pub(crate) mod xml_support {
         LanguageCache, cdata, escape_attribute, escape_text, language_for, replace_non_xml_chars,
     };
 }
+pub(crate) use report::{ReportRendering, print_report_with};
 pub use report::{
     print_contract_path_items, print_path_output, print_path_output_with_backend,
     print_report_output,

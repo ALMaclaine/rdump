@@ -31,8 +31,39 @@ pub const SCHEMA_VERSION: &str = "rdump.v2";
 /// up. It is a cheap, tokenizer-independent approximation, not an exact count for any
 /// model; code with many symbols or non-ASCII text usually needs more tokens. A response
 /// names its estimator in [`SearchResponse::token_estimator`], so a later estimator is a
-/// visible change rather than a silent one.
+/// visible change rather than a silent one. This is the default; a request can select
+/// another with [`SearchRequest::token_estimator`].
 pub const TOKEN_ESTIMATOR: &str = "bytes_div_4";
+
+/// Which estimator produces a response's token counts ([`SearchRequest::token_estimator`]).
+///
+/// The wire name ([`TokenEstimatorKind::as_str`]) is what responses report in
+/// [`SearchResponse::token_estimator`]. Marked `#[non_exhaustive]` because more tokenizers
+/// may be added; requests only construct it, so the attribute costs callers nothing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[non_exhaustive]
+pub enum TokenEstimatorKind {
+    /// UTF-8 bytes divided by four, rounded up ([`TOKEN_ESTIMATOR`]); always available.
+    #[default]
+    #[serde(rename = "bytes_div_4")]
+    BytesDiv4,
+    /// Exact token counts with OpenAI's `o200k_base` BPE encoding. Available only when
+    /// rdump is built with its `tokenizer` feature; requesting it otherwise is an
+    /// `invalid_request` error.
+    #[serde(rename = "o200k_base")]
+    O200kBase,
+}
+
+impl TokenEstimatorKind {
+    /// The wire name: `bytes_div_4` or `o200k_base`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::BytesDiv4 => TOKEN_ESTIMATOR,
+            Self::O200kBase => "o200k_base",
+        }
+    }
+}
 
 const fn default_true() -> bool {
     true
@@ -655,6 +686,11 @@ pub struct SearchRequest {
     /// only the definitions that contain a match.
     #[serde(default)]
     pub outline_all: bool,
+    /// Estimator for every token count and for [`Limits::max_total_tokens`]; omitted means
+    /// [`TokenEstimatorKind::BytesDiv4`]. An estimator this build does not include (see
+    /// [`CapabilityMetadata::token_estimators`]) is an `invalid_request` error.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_estimator: Option<TokenEstimatorKind>,
 }
 
 impl Default for SearchRequest {
@@ -691,6 +727,7 @@ impl Default for SearchRequest {
             line_endings: None,
             include_match_text: default_true(),
             outline_all: false,
+            token_estimator: None,
         }
     }
 }
@@ -1363,10 +1400,14 @@ pub struct CapabilityMetadata {
     /// profiles this version does not know are dropped.
     #[serde(deserialize_with = "deserialize_known_values")]
     pub execution_profiles: Vec<ExecutionProfile>,
-    /// Estimator behind every token count ([`TOKEN_ESTIMATOR`]); budget pages with
+    /// Default estimator behind every token count ([`TOKEN_ESTIMATOR`]); budget pages with
     /// [`Limits::max_total_tokens`].
     #[serde(default)]
     pub token_estimator: String,
+    /// Every estimator this build accepts in [`SearchRequest::token_estimator`], by wire
+    /// name; `o200k_base` appears only in builds with the `tokenizer` feature.
+    #[serde(default)]
+    pub token_estimators: Vec<String>,
 }
 
 /// The result of [`deserialize_known_values`].

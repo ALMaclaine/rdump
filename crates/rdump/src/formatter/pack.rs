@@ -56,6 +56,8 @@ pub(crate) struct PackOptions<'a> {
     /// a character boundary) and the document is marked `truncated`. `None` keeps every
     /// body whole (the CLI).
     pub(crate) max_body_bytes: Option<usize>,
+    /// How the summary, each document, each diff and the token budget count tokens.
+    pub(crate) tokens: crate::tokens::TokenCounter,
 }
 
 /// How many documents a pack keeps, and which limit cut the rest.
@@ -118,6 +120,8 @@ struct RenderedDocument {
     text_bytes: usize,
     /// Upper bound of the bytes the result adds to the tree.
     tree_bytes: usize,
+    /// Upper bound of the tokens the document and its tree lines add to the pack.
+    cost_tokens: usize,
 }
 
 /// A pack with every document rendered, ready to be cut to a budget and written.
@@ -184,6 +188,7 @@ impl<'a> PackPlan<'a> {
                 body: body.as_deref(),
                 body_truncated,
                 change,
+                tokens: options.tokens,
             };
             let mut bytes = Vec::new();
             match options.style {
@@ -196,13 +201,20 @@ impl<'a> PackPlan<'a> {
                 Some(FileChange::Modified { diff, .. }) => diff.len(),
                 Some(FileChange::Untracked | FileChange::Added) | None => 0,
             };
+            let tree_bytes = match options.tree {
+                PackTree::Matched => tree_cost_bytes(&result.path),
+                PackTree::None => 0,
+            };
             documents.push(RenderedDocument {
+                cost_tokens: document_cost_tokens(
+                    options.tokens,
+                    &bytes,
+                    &result.path,
+                    options.tree,
+                ),
                 bytes,
                 text_bytes: body.as_ref().map_or(0, String::len) + diff_bytes,
-                tree_bytes: match options.tree {
-                    PackTree::Matched => tree_cost_bytes(&result.path),
-                    PackTree::None => 0,
-                },
+                tree_bytes,
             });
         }
         Ok(Self {
@@ -246,33 +258,37 @@ impl<'a> PackPlan<'a> {
         if token_budget.is_none() && byte_budget.is_none() {
             return Ok(kept);
         }
-        let fixed = self.fixed_part_bytes(status)?;
+        let fixed = self.fixed_parts(status)?;
         if let Some(budget) = token_budget {
-            let budget = budget.saturating_sub(crate::tokens::estimate_tokens_for_len(fixed));
+            let fixed_tokens = self
+                .options
+                .tokens
+                .count_with_extra_bytes(&fixed, FIXED_PART_SLACK_BYTES);
             narrow(
-                self.prefix_within(budget, |bytes| {
-                    crate::tokens::estimate_tokens_for_len(bytes)
+                self.prefix_within(budget.saturating_sub(fixed_tokens), |document| {
+                    document.cost_tokens
                 }),
                 crate::request::TOKEN_BUDGET_REASON,
             );
         }
         if let Some(budget) = byte_budget {
+            let fixed_bytes = fixed.len() + FIXED_PART_SLACK_BYTES;
             narrow(
-                self.prefix_within(budget.saturating_sub(fixed), |bytes| bytes),
+                self.prefix_within(budget.saturating_sub(fixed_bytes), |document| {
+                    document.bytes.len().saturating_add(document.tree_bytes)
+                }),
                 "max_total_bytes",
             );
         }
         Ok(kept)
     }
 
-    /// The longest prefix of documents whose costs (each document's bytes plus its tree
-    /// lines, measured by `cost`) sum to at most `budget`; at least one.
-    fn prefix_within(&self, budget: usize, cost: impl Fn(usize) -> usize) -> usize {
+    /// The longest prefix of documents whose costs (each document plus its tree lines,
+    /// measured by `cost`) sum to at most `budget`; at least one.
+    fn prefix_within(&self, budget: usize, cost: impl Fn(&RenderedDocument) -> usize) -> usize {
         let mut spent = 0usize;
         for (index, document) in self.documents.iter().enumerate() {
-            let next = spent.saturating_add(cost(
-                document.bytes.len().saturating_add(document.tree_bytes),
-            ));
+            let next = spent.saturating_add(cost(document));
             if index > 0 && next > budget {
                 return index;
             }
@@ -281,9 +297,9 @@ impl<'a> PackPlan<'a> {
         self.documents.len()
     }
 
-    /// Bytes of the fixed parts (summary, wrappers, notes, instructions) measured with the
-    /// largest values the summary can hold, plus slack.
-    fn fixed_part_bytes(&self, status: &PackStatus) -> Result<usize> {
+    /// The fixed parts (summary, wrappers, notes, instructions) rendered with the largest
+    /// values the summary can hold; budgets add [`FIXED_PART_SLACK_BYTES`].
+    fn fixed_parts(&self, status: &PackStatus) -> Result<Vec<u8>> {
         let placeholder = Summary {
             files: usize::MAX,
             files_omitted: usize::MAX,
@@ -304,7 +320,7 @@ impl<'a> PackPlan<'a> {
                 .to_string(),
             ),
         };
-        Ok(self.render(0, &placeholder)?.len() + FIXED_PART_SLACK_BYTES)
+        self.render(0, &placeholder)
     }
 
     /// Writes the pack with its first `kept` documents and returns the estimated tokens of
@@ -354,11 +370,11 @@ impl<'a> PackPlan<'a> {
         // The summary states the estimate of the whole pack, itself included: measure the
         // pack once with the estimate of the rest, then state the total.
         let first = self.render(kept, &summary)?;
-        summary.estimated_tokens = crate::tokens::estimate_tokens_for_len(first.len());
+        summary.estimated_tokens = self.options.tokens.count_with_extra_bytes(&first, 0);
         let rendered = self.render(kept, &summary)?;
         writer.write_all(&rendered)?;
         Ok(PackWritten {
-            tokens: crate::tokens::estimate_tokens_for_len(rendered.len()),
+            tokens: self.options.tokens.count_with_extra_bytes(&rendered, 0),
             text_bytes: summary.bytes,
             pack_bytes: rendered.len(),
         })
@@ -420,7 +436,7 @@ impl<'a> PackPlan<'a> {
         writeln!(
             out,
             "<estimated_tokens estimator=\"{}\">{}</estimated_tokens>",
-            crate::tokens::TOKEN_ESTIMATOR,
+            self.options.tokens.name(),
             summary.estimated_tokens
         )?;
         writeln!(
@@ -497,7 +513,7 @@ impl<'a> PackPlan<'a> {
             lines,
             "estimated_tokens: {} ({})",
             summary.estimated_tokens,
-            crate::tokens::TOKEN_ESTIMATOR
+            self.options.tokens.name()
         )?;
         writeln!(lines, "status: {}", summary.status)?;
         if let Some(reason) = &summary.truncation_reason {
@@ -584,7 +600,7 @@ fn write_markdown_document(
     }
     details.push(format!("matches: {}", result.match_count()));
     if let Some(body) = body {
-        details.push(format!("tokens: {}", crate::tokens::estimate_tokens(body)));
+        details.push(format!("tokens: {}", parts.tokens.count(body)));
     }
     if let Some(change) = change {
         details.push(format!("status: {}", change.change.status()));
@@ -727,6 +743,44 @@ fn tree_cost_bytes(path: &Path) -> usize {
         .sum()
 }
 
+/// The lines `path` adds to the tree if it shares no directory with another path, each
+/// with a trailing `/` (the widest form a line takes): the text a real tokenizer counts
+/// for [`document_cost_tokens`].
+fn tree_cost_text(path: &Path) -> String {
+    let mut text = String::new();
+    for (depth, name) in tree_components(path).iter().enumerate() {
+        text.push_str(&"  ".repeat(depth));
+        text.push_str(name);
+        text.push_str("/\n");
+    }
+    text
+}
+
+/// Upper bound of the tokens a rendered document and its tree lines add to a pack.
+/// `bytes_div_4` divides their combined length by four; a real tokenizer counts the
+/// document and the tree lines (see [`tree_cost_text`]) separately.
+fn document_cost_tokens(
+    tokens: crate::tokens::TokenCounter,
+    rendered: &[u8],
+    path: &Path,
+    tree: PackTree,
+) -> usize {
+    let tree_bytes = match tree {
+        PackTree::Matched => tree_cost_bytes(path),
+        PackTree::None => 0,
+    };
+    if tokens.kind() == crate::tokens::TokenEstimatorKind::BytesDiv4 {
+        return tokens.count_with_extra_bytes(rendered, tree_bytes);
+    }
+    let tree_tokens = match tree {
+        PackTree::Matched => tokens.count(&tree_cost_text(path)),
+        PackTree::None => 0,
+    };
+    tokens
+        .count_with_extra_bytes(rendered, 0)
+        .saturating_add(tree_tokens)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -768,6 +822,7 @@ mod tests {
             instructions,
             diffs: None,
             max_body_bytes: None,
+            tokens: crate::tokens::TokenCounter::BYTES,
         }
     }
 

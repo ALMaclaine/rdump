@@ -57,6 +57,8 @@ use std::fmt::Write as _;
 use std::io::Write;
 use std::path::Path;
 
+use crate::tokens::TokenCounter;
+
 use crate::formatter::xml_support::{
     LanguageCache, cdata, escape_attribute, escape_text, language_for, replace_non_xml_chars,
 };
@@ -98,6 +100,9 @@ impl Renderer for JsonRenderer {
 /// items whose content was withheld, are empty elements. Contract errors follow as
 /// `<error code>` elements.
 ///
+/// Each document's `tokens` counts its rendered text with the estimator the response
+/// names in `token_estimator` (`bytes_div_4` when this build does not include it).
+///
 /// The output is always well-formed XML 1.0: attribute values are escaped, `]]>` is split
 /// across CDATA sections, and characters XML 1.0 forbids become U+FFFD.
 #[derive(Debug, Clone, Copy, Default)]
@@ -115,6 +120,7 @@ impl Renderer for XmlRenderer {
             write!(root, " truncation_reason=\"{}\"", escape_attribute(reason))?;
         }
         writeln!(out, "{root}>")?;
+        let tokens = TokenCounter::for_name(&response.token_estimator).unwrap_or_default();
         let mut languages = LanguageCache::default();
         let mut index = 0usize;
         for item in &response.results {
@@ -122,7 +128,7 @@ impl Renderer for XmlRenderer {
                 continue;
             };
             index += 1;
-            document.write(out, index, &mut languages)?;
+            document.write(out, index, &mut languages, tokens)?;
         }
         for error in &response.errors {
             let code = serde_json::to_value(error.code)
@@ -295,6 +301,7 @@ impl<'a> Document<'a> {
         out: &mut dyn Write,
         index: usize,
         languages: &mut LanguageCache,
+        tokens: TokenCounter,
     ) -> Result<()> {
         let mut tag = format!(
             "<document index=\"{index}\" path=\"{}\"",
@@ -321,7 +328,7 @@ impl<'a> Document<'a> {
         if replaced > 0 {
             write!(tag, " replaced_chars=\"{replaced}\"")?;
         }
-        write!(tag, " tokens=\"{}\"", crate::tokens::estimate_tokens(&text))?;
+        write!(tag, " tokens=\"{}\"", tokens.count(&text))?;
         writeln!(out, "{tag}>")?;
         writeln!(out, "<content>{}</content>", cdata(&text))?;
         writeln!(out, "</document>")?;

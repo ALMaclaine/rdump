@@ -271,3 +271,87 @@ fn comment_removal_is_counted_in_the_summary() {
     assert!(!packed.text.contains("// gone"), "{}", packed.text);
     assert_eq!(packed.summary.comments_kept, 1, "{:?}", packed.summary);
 }
+
+/// Five files of 2,000 `a`s: 500 tokens each under `bytes_div_4`, 250 under `o200k_base`.
+fn five_runs_of_a() -> tempfile::TempDir {
+    let dir = tempdir().expect("create temp dir");
+    for name in ["a", "b", "c", "d", "e"] {
+        fs::write(dir.path().join(format!("{name}.txt")), "a".repeat(2_000)).expect("write");
+    }
+    dir
+}
+
+#[cfg(not(feature = "tokenizer"))]
+#[test]
+fn o200k_is_an_invalid_request_without_the_tokenizer_feature() {
+    let dir = five_runs_of_a();
+    assert_eq!(
+        error_code(&PackRequest {
+            token_estimator: Some(rdump::contracts::TokenEstimatorKind::O200kBase),
+            ..request(dir.path(), "ext:txt")
+        }),
+        Some(ErrorCode::InvalidRequest)
+    );
+}
+
+#[cfg(feature = "tokenizer")]
+#[test]
+fn the_pack_counts_and_budgets_with_the_selected_estimator() {
+    let dir = five_runs_of_a();
+    let o200k = Some(rdump::contracts::TokenEstimatorKind::O200kBase);
+    let counter = rdump::tokens::TokenCounter::new(rdump::contracts::TokenEstimatorKind::O200kBase)
+        .expect("tokenizer feature");
+
+    let bytes = pack(&request(dir.path(), "ext:txt"));
+    assert_eq!(bytes.summary.token_estimator, "bytes_div_4");
+    let exact = pack(&PackRequest {
+        token_estimator: o200k,
+        ..request(dir.path(), "ext:txt")
+    });
+    assert_eq!(exact.summary.token_estimator, "o200k_base");
+    assert_eq!(exact.summary.estimated_tokens, counter.count(&exact.text));
+    assert!(
+        exact
+            .text
+            .contains("<estimated_tokens estimator=\"o200k_base\">"),
+        "{}",
+        exact.text
+    );
+    assert_eq!(
+        exact.text.matches(" tokens=\"250\">").count(),
+        5,
+        "{}",
+        exact.text
+    );
+
+    // A budget with room for every document counted exactly (the budget charges each
+    // document its tree lines as if no directory were shared, hence the margin), but
+    // well under the bytes estimate of the same pack, keeps everything only when
+    // counting exactly.
+    let budget = exact.summary.estimated_tokens + 600;
+    assert!(
+        bytes.summary.estimated_tokens > budget + 300,
+        "{:?}",
+        bytes.summary
+    );
+    let cut = pack(&PackRequest {
+        max_total_tokens: Some(budget),
+        ..request(dir.path(), "ext:txt")
+    });
+    assert!(cut.summary.files < 5, "{:?}", cut.summary);
+    assert_eq!(
+        cut.summary.truncation_reason.as_deref(),
+        Some("token_budget")
+    );
+    let kept = pack(&PackRequest {
+        max_total_tokens: Some(budget),
+        token_estimator: o200k,
+        ..request(dir.path(), "ext:txt")
+    });
+    assert_eq!(kept.summary.files, 5, "{:?}", kept.summary);
+    assert!(
+        kept.summary.estimated_tokens <= budget,
+        "{:?}",
+        kept.summary
+    );
+}

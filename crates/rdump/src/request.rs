@@ -17,7 +17,7 @@ use rdump_contracts::{
 };
 use std::path::PathBuf;
 
-use crate::tokens::estimate_tokens;
+use crate::tokens::TokenCounter;
 use crate::{
     SearchCancellationToken, SearchDiagnostic, SearchOptions, SearchResult, SearchRuntime,
     materialize_raw_search_item,
@@ -92,6 +92,7 @@ pub fn capability_metadata() -> CapabilityMetadata {
             OutputMode::Snippets,
             OutputMode::Full,
             OutputMode::Summary,
+            OutputMode::Outline,
         ],
         default_context_lines: DEFAULT_CONTEXT_LINES,
         stability: vec![
@@ -132,6 +133,10 @@ pub fn capability_metadata() -> CapabilityMetadata {
             ExecutionProfile::Agent,
         ],
         token_estimator: crate::tokens::TOKEN_ESTIMATOR.to_string(),
+        token_estimators: TokenCounter::available()
+            .iter()
+            .map(|kind| kind.as_str().to_string())
+            .collect(),
     }
 }
 
@@ -192,6 +197,8 @@ pub struct SearchRequestPager {
     root: String,
     effective_query: String,
     line_endings: LineEndingMode,
+    /// The request's token estimator, resolved before any search work.
+    tokens: TokenCounter,
     raw_iter: crate::engine::SearchRawIterator,
     pending: Option<PendingSearchItem>,
     current_offset: usize,
@@ -225,7 +232,8 @@ impl SearchRequestPager {
     /// read from the host filesystem even when `runtime` has a custom backend.
     ///
     /// # Errors
-    /// Fails on invalid queries or presets, a `max_results` of 0, an inaccessible root,
+    /// Fails on invalid queries or presets, a `max_results` of 0, a `token_estimator` this
+    /// build does not include, an inaccessible root,
     /// an invalid `RDUMP_MAX_SEARCH_MILLIS`, cancellation during discovery, or a per-file
     /// error while skipping to the offset under the request's error mode.
     pub fn with_runtime(
@@ -235,6 +243,7 @@ impl SearchRequestPager {
         cancellation: Option<SearchCancellationToken>,
     ) -> Result<Self> {
         validate_request_limits(request.limits.as_ref())?;
+        let tokens = TokenCounter::for_request(request.token_estimator)?;
         let output = request.output.unwrap_or(OutputMode::Snippets);
         let limits = resolve_limits(request.limits);
         let context_lines = request.context_lines.unwrap_or(DEFAULT_CONTEXT_LINES);
@@ -260,6 +269,7 @@ impl SearchRequestPager {
             root,
             effective_query,
             line_endings: request.line_endings.unwrap_or(LineEndingMode::Preserve),
+            tokens,
             raw_iter,
             pending: None,
             current_offset: 0,
@@ -530,7 +540,7 @@ impl SearchRequestPager {
             error_mode: resolved_error_mode(&self.request),
             results,
             estimated_tokens: returned_tokens,
-            token_estimator: crate::tokens::TOKEN_ESTIMATOR.to_string(),
+            token_estimator: self.tokens.name().to_string(),
             stats,
             diagnostics,
             errors,
@@ -710,6 +720,7 @@ impl SearchRequestPager {
                         path_display: self.request.path_display,
                         line_endings: self.line_endings,
                         include_match_text: self.request.include_match_text,
+                        tokens: self.tokens,
                     },
                 )?;
                 Ok(PendingSearchItem {
@@ -986,6 +997,7 @@ struct ItemShaping {
     path_display: Option<PathDisplayMode>,
     line_endings: LineEndingMode,
     include_match_text: bool,
+    tokens: TokenCounter,
 }
 
 /// Shapes `result` as an `output` item. `outline` is the result's outline, required for
@@ -1004,6 +1016,7 @@ fn build_item(
         path_display,
         line_endings,
         include_match_text,
+        tokens,
     } = *shaping;
     let limits = &limits;
     let file = map_file_identity(result.file_identity());
@@ -1036,7 +1049,7 @@ fn build_item(
         OutputMode::Matches => {
             let matches = shape_matches(result, limits, include_match_text);
             let match_count = matches.len();
-            let tokens_estimate = match_text_tokens(&matches);
+            let tokens_estimate = match_text_tokens(&matches, tokens);
             Ok((
                 SearchItem::Matches {
                     path,
@@ -1067,7 +1080,7 @@ fn build_item(
                     tokens_estimate: Some(
                         snippets
                             .iter()
-                            .map(|snippet| estimate_tokens(&snippet.text))
+                            .map(|snippet| tokens.count(&snippet.text))
                             .sum(),
                     ),
                     snippets,
@@ -1093,7 +1106,7 @@ fn build_item(
                     path,
                     file,
                     fingerprint,
-                    tokens_estimate: Some(estimate_tokens(&content)),
+                    tokens_estimate: Some(tokens.count(&content)),
                     content,
                     matches,
                     content_truncated,
@@ -1129,7 +1142,7 @@ fn build_item(
                     path,
                     file,
                     fingerprint,
-                    tokens_estimate: Some(outline.tokens_estimate()),
+                    tokens_estimate: Some(outline.tokens_estimate(tokens)),
                     definitions,
                     whole_file_match: result.is_whole_file_match(),
                     result_kind,
@@ -1159,12 +1172,12 @@ fn build_item(
     }
 }
 
-/// Estimated tokens of the matches' text, or `None` when no match carries text.
-fn match_text_tokens(matches: &[MatchInfo]) -> Option<usize> {
+/// Tokens of the matches' text under `tokens`, or `None` when no match carries text.
+fn match_text_tokens(matches: &[MatchInfo], tokens: TokenCounter) -> Option<usize> {
     matches
         .iter()
         .filter_map(|matched| matched.text.as_deref())
-        .map(estimate_tokens)
+        .map(|text| tokens.count(text))
         .reduce(usize::saturating_add)
 }
 

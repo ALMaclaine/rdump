@@ -29,7 +29,7 @@ rdump config show
 
 - Use `--skip-errors` or `--fail-fast` to choose partial-failure behavior explicitly.
 - Use `--execution-budget-ms` and `--semantic-budget-ms` to make time limits part of the supported contract.
-- Use `--token-budget N` to stop output at about `N` estimated tokens (bytes ÷ 4; the first file is always shown). The cut is reported on stderr; add `--fail-over-budget` to exit 3 instead of 0.
+- Use `--token-budget N` to stop output at about `N` estimated tokens (bytes ÷ 4; the first file is always shown). The cut is reported on stderr; add `--fail-over-budget` to exit 3 instead of 0. Builds with the `tokenizer` feature (`cargo install rdump --features tokenizer`) take `--token-estimator o200k` for exact `o200k_base` counts.
 - Use `--time-format iso` or `--time-format utc` with `--format find` for deterministic scripting output.
 - Use `--color never` as the no-highlight profile for scripting or plain-text logs.
 
@@ -119,7 +119,7 @@ This means you can ask for `struct:User`, and `rdump` will navigate the syntax t
 | **Query `size:>10kb`** | No | No | No (a fixed maximum file size) | `size:>10kb` (built-in) |
 | **Query `hook:useState`** | `grep "useState"` (noisy) | `pattern: useState(...)` | No | `hook:useState` (precise) |
 | **Combine Filters** | Possible via shell pipes | Limited | Include/ignore globs | **Natively via RQL (`&`, `|`, `!`)** |
-| **Token budget** | No | No | `--token-budget` fails when over | `--token-budget` cuts the output; the library and MCP page the rest |
+| **Token budget** | No | No | `--token-budget` fails when over (real `o200k_base` tokenizer) | `--token-budget` cuts the output; the library and MCP page the rest (estimate by default, exact `o200k_base` with the `tokenizer` feature) |
 | **Prompt-ready output** | No | No | XML, Markdown, JSON, plain; `--compress` signatures | `--format pack`, `xml`, `outline` (signatures of what matched) |
 | **Changed files** | No | No | Diffs and logs as extra sections | `changed:`, `changed:staged`, `changed:<rev>` as predicates |
 
@@ -428,8 +428,9 @@ The primary command. Always name it: `rdump search "ext:rs"` (there is no defaul
 | `--output <PATH>` | `-o` | Writes output to a file instead of the console. |
 | `--find` | | Shorthand for `--format=find`. |
 | `--line-numbers` | | Shows line numbers. |
-| `--token-budget <TOKENS>` | | Stops output once about `TOKENS` estimated tokens are written (bytes ÷ 4, measured on the rendered output; `--format json` counts the results' text). The first file is always shown; a cut is reported on stderr. |
+| `--token-budget <TOKENS>` | | Stops output once about `TOKENS` tokens are written (counted with `--token-estimator`, bytes ÷ 4 by default, on the rendered output; `--format json` counts the results' text). The first file is always shown; a cut is reported on stderr. |
 | `--fail-over-budget` | | Exits with status 3 when `--token-budget` cut the results. Requires `--token-budget`. |
+| `--token-estimator <bytes\|o200k>` | | How token counts and `--token-budget` are measured: `bytes` (default, UTF-8 bytes ÷ 4) or `o200k` (exact `o200k_base` BPE counts; needs a build with the `tokenizer` feature, exit 2 otherwise). |
 | `--outline-all` | | With `--format outline` (or `--format pack --pack-content outline`), lists every definition in each matched file, not only those containing a match. |
 | `--pack-style <STYLE>` | | With `--format pack`: `xml` (default) or `markdown`. |
 | `--pack-content <CONTENT>` | | With `--format pack`: what each document holds, `full` (default), `snippets` (`-C` sets context lines) or `outline`. |

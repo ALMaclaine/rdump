@@ -203,6 +203,54 @@ fn diff_base(xml: &str) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Each `<diff>`'s `tokens` and the pack's estimator follow `--token-estimator`.
+#[cfg(feature = "tokenizer")]
+#[test]
+fn diff_tokens_are_counted_with_the_selected_estimator() {
+    require_git!();
+    let repo = fixture();
+    let xml = pack(
+        repo.path(),
+        &[
+            "--format",
+            "pack",
+            "--pack-diff",
+            "--token-estimator",
+            "o200k",
+            "ext:rs",
+        ],
+    );
+    let counter = rdump::tokens::TokenCounter::new(rdump::tokens::TokenEstimatorKind::O200kBase)
+        .expect("tokenizer feature");
+    let parsed = roxmltree::Document::parse(&xml).expect("well-formed pack");
+    let mut diffs = 0;
+    for node in parsed
+        .descendants()
+        .filter(|node| node.has_tag_name("diff"))
+    {
+        let text: String = node
+            .children()
+            .filter(roxmltree::Node::is_text)
+            .filter_map(|text| text.text())
+            .collect();
+        let tokens: Option<usize> = node
+            .attribute("tokens")
+            .and_then(|value| value.parse().ok());
+        assert_eq!(tokens, Some(counter.count(&text)), "{text}");
+        assert_ne!(
+            tokens,
+            Some(rdump::tokens::estimate_tokens(&text)),
+            "{text}"
+        );
+        diffs += 1;
+    }
+    assert!(diffs >= 2, "{xml}");
+    assert!(
+        xml.contains("<estimated_tokens estimator=\"o200k_base\">"),
+        "{xml}"
+    );
+}
+
 #[test]
 fn worktree_diffs_cover_the_index_and_working_tree_and_mark_untracked_files() {
     require_git!();

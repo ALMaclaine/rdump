@@ -11,7 +11,8 @@ use tree_sitter::Range;
 
 use crate::atomic_write::ObservedWriter;
 
-use crate::formatter::{self, report_stderr_note};
+use crate::formatter::{self, ReportRendering, report_stderr_note};
+use crate::tokens::TokenCounter;
 
 /// A legacy `(display path, matched ranges)` pair returned by [`perform_search`].
 type LegacyMatch = (PathBuf, Vec<Range>);
@@ -284,8 +285,9 @@ impl Completeness {
 /// whose semantic budget left files' matches missing, returns [`IncompleteSearch`] (exit
 /// status 3) in every format.
 ///
-/// `--token-budget N` stops the output once about `N` estimated tokens
-/// ([`crate::tokens::estimate_tokens`]) are written, always keeping the first file. Text
+/// `--token-budget N` stops the output once about `N` tokens, counted with
+/// `--token-estimator` ([`crate::tokens::TokenCounter`]), are written, always keeping the
+/// first file. Text
 /// formats count the rendered output, file by file; `--format json` budgets the results'
 /// `tokens_estimate`, as the library and MCP do. A cut is reported on stderr like any
 /// truncation and exits 0, or 3 with `--fail-over-budget`.
@@ -456,6 +458,25 @@ fn validate_language_override(args: &SearchArgs) -> Result<()> {
     ))
 }
 
+/// The counter `--token-estimator` selects; an estimator this build does not include is an
+/// `invalid_request` error (exit 2) before any search runs.
+fn token_counter(args: &SearchArgs) -> Result<TokenCounter> {
+    TokenCounter::new(args.token_estimator.into())
+}
+
+/// The report settings `args` select, counting tokens with `tokens`.
+fn report_rendering(args: &SearchArgs, use_color: bool, tokens: TokenCounter) -> ReportRendering {
+    ReportRendering {
+        with_line_numbers: args.line_numbers,
+        no_headers: args.no_headers,
+        use_color,
+        context_lines: args.context.unwrap_or(0),
+        show_suppressed_placeholders: args.show_suppressed_placeholders,
+        time_format: args.time_format,
+        tokens,
+    }
+}
+
 /// Runs the search described by `args` and renders it to `writer`.
 fn render_search(
     args: &SearchArgs,
@@ -463,6 +484,7 @@ fn render_search(
     mut writer: &mut dyn Write,
 ) -> Result<Completeness> {
     validate_language_override(args)?;
+    let tokens = token_counter(args)?;
     let use_color = settings.use_color;
     let request = search_request_from_args(args);
     let options = crate::request::search_options_from_request(&request);
@@ -493,6 +515,7 @@ fn render_search(
                 Some(budget) => Some(token_budget_prefix(
                     &response.results,
                     budget,
+                    tokens,
                     |item, scratch| {
                         formatter::print_contract_path_items(
                             scratch,
@@ -525,24 +548,15 @@ fn render_search(
                 args,
                 settings,
             );
-            let (report, cut, total) = apply_report_token_budget(report, args)?;
+            let (report, cut, total) = apply_report_token_budget(report, args, tokens)?;
+            let rendering = report_rendering(args, use_color, tokens);
             for result in &report.results {
                 let single = SearchReport {
                     results: vec![result.clone()],
                     stats: SearchStats::default(),
                     diagnostics: Vec::new(),
                 };
-                formatter::print_report_output(
-                    &mut writer,
-                    &single,
-                    &args.format,
-                    args.line_numbers,
-                    args.no_headers,
-                    use_color,
-                    args.context.unwrap_or(0),
-                    args.show_suppressed_placeholders,
-                    args.time_format,
-                )?;
+                formatter::print_report_with(&mut writer, &single, &args.format, &rendering)?;
             }
             maybe_log_diagnostics(&report.diagnostics);
             apply_token_cut(
@@ -568,6 +582,7 @@ fn render_search(
                 Some(budget) => Some(token_budget_prefix(
                     &outlines,
                     budget,
+                    tokens,
                     |outlined, scratch| {
                         formatter::print_outline_results(
                             scratch,
@@ -591,7 +606,7 @@ fn render_search(
                 total,
             )
         },
-        crate::Format::Pack => render_pack(args, &options, settings, writer)?,
+        crate::Format::Pack => render_pack(args, &options, settings, tokens, writer)?,
         crate::Format::Json
         | crate::Format::Xml
         | crate::Format::Cat
@@ -608,17 +623,12 @@ fn render_search(
                 settings,
             );
             shape_content(&mut report, args, &code_aware)?;
-            let (report, cut, total) = apply_report_token_budget(report, args)?;
-            formatter::print_report_output(
+            let (report, cut, total) = apply_report_token_budget(report, args, tokens)?;
+            formatter::print_report_with(
                 &mut writer,
                 &report,
                 &args.format,
-                args.line_numbers,
-                args.no_headers,
-                use_color,
-                args.context.unwrap_or(0),
-                args.show_suppressed_placeholders,
-                args.time_format,
+                &report_rendering(args, use_color, tokens),
             )?;
             maybe_log_diagnostics(&report.diagnostics);
             apply_token_cut(
@@ -825,6 +835,7 @@ fn render_pack(
     args: &SearchArgs,
     options: &SearchOptions,
     settings: RenderSettings,
+    tokens: TokenCounter,
     writer: &mut dyn Write,
 ) -> Result<Completeness> {
     let query = args.query.as_deref().unwrap_or("");
@@ -870,6 +881,7 @@ fn render_pack(
         instructions: instructions.as_deref(),
         diffs: diffs.as_ref(),
         max_body_bytes: None,
+        tokens,
     };
     let assembled = crate::pack::assemble(
         report,
@@ -910,12 +922,13 @@ struct TokenCut {
     tokens: usize,
 }
 
-/// Measures each item's rendered output with `render` and keeps the longest prefix that
-/// fits `budget` estimated tokens. The first item is always kept, so a budget smaller
-/// than one file still shows that file.
+/// Measures each item's rendered output with `render`, counted with `counter`, and keeps
+/// the longest prefix that fits `budget` tokens. The first item is always kept, so a
+/// budget smaller than one file still shows that file.
 fn token_budget_prefix<T>(
     items: &[T],
     budget: usize,
+    counter: TokenCounter,
     mut render: impl FnMut(&T, &mut Vec<u8>) -> Result<()>,
 ) -> Result<TokenCut> {
     let mut scratch = Vec::new();
@@ -923,7 +936,7 @@ fn token_budget_prefix<T>(
     for (index, item) in items.iter().enumerate() {
         scratch.clear();
         render(item, &mut scratch)?;
-        let next = tokens.saturating_add(crate::tokens::estimate_tokens_for_len(scratch.len()));
+        let next = tokens.saturating_add(counter.count_with_extra_bytes(&scratch, 0));
         if index > 0 && next > budget {
             return Ok(TokenCut {
                 kept: index,
@@ -944,28 +957,20 @@ fn token_budget_prefix<T>(
 fn apply_report_token_budget(
     mut report: SearchReport,
     args: &SearchArgs,
+    tokens: TokenCounter,
 ) -> Result<BudgetedReport> {
     let total = report.results.len();
     let Some(budget) = args.token_budget else {
         return Ok((report, None, total));
     };
-    let cut = token_budget_prefix(&report.results, budget, |result, scratch| {
+    let rendering = report_rendering(args, false, tokens);
+    let cut = token_budget_prefix(&report.results, budget, tokens, |result, scratch| {
         let single = SearchReport {
             results: vec![result.clone()],
             stats: SearchStats::default(),
             diagnostics: Vec::new(),
         };
-        formatter::print_report_output(
-            scratch,
-            &single,
-            &args.format,
-            args.line_numbers,
-            args.no_headers,
-            false,
-            args.context.unwrap_or(0),
-            args.show_suppressed_placeholders,
-            args.time_format,
-        )
+        formatter::print_report_with(scratch, &single, &args.format, &rendering)
     })?;
     report.results.truncate(cut.kept);
     Ok((report, Some(cut), total))
@@ -1258,6 +1263,11 @@ pub fn search_request_from_args(args: &SearchArgs) -> SearchRequest {
         line_endings: Some(args.line_endings.into()),
         include_match_text: !args.no_match_text,
         outline_all: args.outline_all,
+        // The default stays unnamed, so a bytes request reads the same as before.
+        token_estimator: match args.token_estimator {
+            crate::TokenEstimatorFlag::Bytes => None,
+            other @ crate::TokenEstimatorFlag::O200k => Some(other.into()),
+        },
     }
 }
 

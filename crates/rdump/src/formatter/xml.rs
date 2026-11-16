@@ -15,14 +15,17 @@ use std::io::Write;
 
 use crate::formatter::shared::{content_state_label, display_path_text, print_plain_content};
 use crate::predicates::changed::FileChange;
+use crate::tokens::TokenCounter;
 use crate::{ContentState, SearchResult};
 
 /// Writes `results` as a `<documents>` element; `notes` become trailing `<note>` children.
+/// Each document's `tokens` is counted with `tokens`.
 pub(super) fn print_xml_results(
     writer: &mut impl Write,
     results: &[SearchResult],
     with_line_numbers: bool,
     notes: &[String],
+    tokens: TokenCounter,
 ) -> Result<()> {
     let mut languages = LanguageCache::default();
     writeln!(writer, "<documents>")?;
@@ -36,6 +39,7 @@ pub(super) fn print_xml_results(
                 body: body.as_deref(),
                 body_truncated: false,
                 change: None,
+                tokens,
             },
             &mut languages,
         )?;
@@ -81,12 +85,14 @@ pub(super) struct DocumentParts<'a> {
     pub(super) body_truncated: bool,
     /// The file's change against the pack's diff base (`--pack-diff`).
     pub(super) change: Option<DocumentChange<'a>>,
+    /// How the body's and the diff's `tokens` are counted.
+    pub(super) tokens: TokenCounter,
 }
 
 /// Writes one `<document index path language matches [content_state] [status] [comments]
 /// [truncated] [replaced_chars] tokens>` element holding the body in CDATA, then the file's `<diff>`
 /// when its change carries one. A withheld body is written as an empty element (unless a
-/// diff follows); `tokens` is the [`crate::tokens`] estimate of the body.
+/// diff follows); `tokens` is the body counted with `parts.tokens`.
 pub(super) fn write_document(
     writer: &mut impl Write,
     parts: DocumentParts<'_>,
@@ -98,6 +104,7 @@ pub(super) fn write_document(
         body,
         body_truncated,
         change,
+        tokens,
     } = parts;
     let path = display_path_text(&result.path);
     let mut start_tag = format!(
@@ -132,7 +139,7 @@ pub(super) fn write_document(
         match diff {
             Some(diff) => {
                 writeln!(writer, "{start_tag}>")?;
-                write_diff(writer, diff)?;
+                write_diff(writer, diff, tokens)?;
                 writeln!(writer, "</document>")?;
             },
             None => writeln!(writer, "{start_tag}/>")?,
@@ -143,15 +150,11 @@ pub(super) fn write_document(
     if replaced > 0 {
         write!(start_tag, " replaced_chars=\"{replaced}\"")?;
     }
-    write!(
-        start_tag,
-        " tokens=\"{}\"",
-        crate::tokens::estimate_tokens(&text)
-    )?;
+    write!(start_tag, " tokens=\"{}\"", tokens.count(&text))?;
     writeln!(writer, "{start_tag}>")?;
     writeln!(writer, "<content>{}</content>", cdata(&text))?;
     if let Some(diff) = diff {
-        write_diff(writer, diff)?;
+        write_diff(writer, diff, tokens)?;
     }
     writeln!(writer, "</document>")?;
     Ok(())
@@ -175,8 +178,12 @@ pub(super) fn comment_removal_label(result: &SearchResult) -> Option<&'static st
 }
 
 /// Writes a `<diff base [truncated] [replaced_chars] tokens>` element holding `diff` in
-/// CDATA (an empty element when the diff is empty).
-fn write_diff(writer: &mut impl Write, (base, diff, truncated): (&str, &str, bool)) -> Result<()> {
+/// CDATA (an empty element when the diff is empty); `tokens` counts the diff text.
+fn write_diff(
+    writer: &mut impl Write,
+    (base, diff, truncated): (&str, &str, bool),
+    tokens: TokenCounter,
+) -> Result<()> {
     let (base, _) = replace_non_xml_chars(base);
     let mut start_tag = format!("<diff base=\"{}\"", escape_attribute(&base));
     if truncated {
@@ -186,11 +193,7 @@ fn write_diff(writer: &mut impl Write, (base, diff, truncated): (&str, &str, boo
     if replaced > 0 {
         write!(start_tag, " replaced_chars=\"{replaced}\"")?;
     }
-    write!(
-        start_tag,
-        " tokens=\"{}\"",
-        crate::tokens::estimate_tokens(&text)
-    )?;
+    write!(start_tag, " tokens=\"{}\"", tokens.count(&text))?;
     if text.is_empty() {
         writeln!(writer, "{start_tag}/>")?;
     } else {
@@ -305,7 +308,8 @@ mod tests {
 
     fn render(results: &[SearchResult], notes: &[String]) -> String {
         let mut out = Vec::new();
-        print_xml_results(&mut out, results, false, notes).expect("render xml");
+        print_xml_results(&mut out, results, false, notes, TokenCounter::BYTES)
+            .expect("render xml");
         String::from_utf8(out).expect("utf-8 xml")
     }
 
