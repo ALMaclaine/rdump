@@ -251,6 +251,10 @@ Decisions recorded in this pass:
 - **`#[non_exhaustive]`** is applied to evolving *enums* only. Structs with public fields
   (`SearchOptions`, `SearchRequest`, …) stay constructible with literals; `OutputMode` stays
   exhaustive because it selects the result shape and callers construct, not match, it.
+  `DiagnosticKind`, `ContentSkipReason` and `ContentState` are response-side and will grow
+  (XML, outline and `changed:` add diagnostics), so they are `#[non_exhaustive]`. New
+  `Format`/`OutputMode` variants and `Limits`/`SearchItem` fields must therefore land before
+  0.2.0 is tagged.
 - **Dependency types:** `rdump::evaluator` and `rdump::predicates` expose tree-sitter types and
   are `#[doc(hidden)]`, outside semver. `anyhow::Error` in the public API and `schemars`
   `JsonSchema` impls are accepted.

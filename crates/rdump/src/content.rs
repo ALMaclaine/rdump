@@ -28,6 +28,7 @@ pub enum DiagnosticLevel {
 /// Machine-readable category of a [`SearchDiagnostic`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum DiagnosticKind {
     /// File content was withheld by policy (size, binary, secret-like).
     ContentSkipped,
@@ -235,6 +236,7 @@ impl SearchDiagnostic {
 /// Why a file's content was withheld from a result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum ContentSkipReason {
     /// Larger than [`MAX_FILE_SIZE`].
     TooLarge,
@@ -259,6 +261,7 @@ impl ContentSkipReason {
 /// How a result's content field was produced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum ContentState {
     /// Content is the file's exact UTF-8 text.
     Loaded,
