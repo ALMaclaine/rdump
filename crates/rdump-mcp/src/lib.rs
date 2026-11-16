@@ -2091,8 +2091,13 @@ mod tests {
         let one_session = cached_bytes(&lock_sessions(&server.search_sessions));
         assert!(one_session > 0, "a paged session retains state");
 
-        // Room for exactly one session's state, far below the count limit.
-        server.max_cached_session_bytes = one_session;
+        // Room for exactly one session's state, far below the count limit. The slack covers
+        // a longer session id: ids come from a process-wide counter shared with concurrent
+        // tests, and when it crossed a power of ten (`mcp-search-9` then `mcp-search-10`)
+        // the second session was one byte over an exact budget and was not cached at all,
+        // so nothing was evicted (a flake seen once in 20 runs). Each session carries at
+        // least 256 bytes of fixed overhead, so two never fit in the slack.
+        server.max_cached_session_bytes = one_session + 32;
         let _second = server
             .search_tool(one_per_page(&root), None)
             .await

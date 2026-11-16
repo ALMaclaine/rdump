@@ -1299,6 +1299,45 @@ async fn e2e_unparseable_line_gets_null_id_error_and_notifications_get_no_reply(
     shutdown_raw_server(child).await
 }
 
+/// Rust-OE ACTOR shutdown: a search still running when stdin closes is allowed
+/// to finish within the default drain (10 s) and its complete answer is
+/// delivered. Eighth-pass mutation testing: replacing the drain with zero
+/// passed every test, because the other EOF tests either set a 200 ms drain or
+/// ran a search that finished before EOF was seen.
+#[tokio::test]
+async fn e2e_a_search_running_at_eof_finishes_within_the_default_drain() -> anyhow::Result<()> {
+    let slow = tempdir()?;
+    write_slow_search_fixture(slow.path(), 150)?;
+
+    let mut child = spawn_raw_server()?;
+    let mut stdin = child.stdin.take().context("missing stdin pipe")?;
+    let mut reader = BufReader::new(child.stdout.take().context("missing stdout pipe")?);
+    initialize_raw(&mut stdin, &mut reader).await?;
+
+    write_json_line(&mut stdin, &search_call(31, "func:zzz_absent", slow.path())).await?;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    drop(stdin);
+
+    let answer = timeout(Duration::from_secs(15), async {
+        loop {
+            let message = read_json_line(&mut reader).await?;
+            if message.get("id") == Some(&json!(31)) {
+                return Ok::<_, anyhow::Error>(message);
+            }
+        }
+    })
+    .await
+    .context("no answer to the search running at EOF")??;
+    let status = answer
+        .pointer("/result/structuredContent/status")
+        .and_then(JsonValue::as_str);
+    ensure!(
+        status == Some("full_success"),
+        "the drained search should complete, not be cancelled: {answer}"
+    );
+    shutdown_raw_server(child).await
+}
+
 /// Rust-OE ACTOR shutdown: when the client closes both pipes while a search
 /// runs, the drain deadline cancels the search and the server exits promptly
 /// and cleanly (a broken stdout pipe is a client disconnect, not a failure).

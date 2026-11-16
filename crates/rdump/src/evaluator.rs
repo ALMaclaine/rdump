@@ -872,4 +872,68 @@ mod tests {
             "an uncancelled parse of the same file completes"
         );
     }
+
+    /// `has_tree_for` is true only for the language key the cached tree was built for.
+    #[test]
+    fn has_tree_for_names_only_the_cached_language() {
+        let dir = tempdir().unwrap();
+        let file_path = dir.path().join("test.rs");
+        fs::write(&file_path, "fn main() {}").unwrap();
+        let mut context = FileContext::new(file_path, dir.path().to_path_buf());
+        assert!(!context.has_tree_for("rust"), "nothing parsed yet");
+        let _ = context.get_tree("rust", LANGUAGE.into()).unwrap();
+        assert!(context.has_tree_for("rust"));
+        assert!(
+            !context.has_tree_for("other"),
+            "the tree was built for rust"
+        );
+    }
+
+    /// A deadline that has not passed lets the parse finish; one that has passed stops it
+    /// with [`ParseDeadlineExceeded`], naming the file, and caches nothing.
+    #[test]
+    fn a_parse_deadline_stops_only_parses_that_run_past_it() {
+        let dir = tempdir().unwrap();
+        let file_path = dir.path().join("big.rs");
+        fs::write(&file_path, "fn f() { let a = [1, 2, 3]; }\n".repeat(20_000)).unwrap();
+        let language: tree_sitter::Language = LANGUAGE.into();
+
+        let mut context = FileContext::new(file_path.clone(), dir.path().to_path_buf());
+        let later = std::time::Instant::now() + std::time::Duration::from_secs(600);
+        assert!(
+            context
+                .get_tree_before("rust", language.clone(), Some(later))
+                .is_ok(),
+            "a future deadline does not stop the parse"
+        );
+
+        let mut stopped = FileContext::new(file_path, dir.path().to_path_buf());
+        let passed = std::time::Instant::now();
+        let err = stopped
+            .get_tree_before("rust", language, Some(passed))
+            .expect_err("a passed deadline stops the parse");
+        let exceeded = err
+            .downcast_ref::<ParseDeadlineExceeded>()
+            .expect("reported as a deadline");
+        assert!(
+            exceeded.to_string().contains("big.rs") && exceeded.to_string().contains("budget"),
+            "{exceeded}"
+        );
+        assert!(!stopped.has_tree_for("rust"), "nothing is cached");
+    }
+
+    /// Diagnostics produced while loading content (here, lossy UTF-8 decoding) are returned.
+    #[test]
+    fn content_diagnostics_reports_lossy_decoding() {
+        let dir = tempdir().unwrap();
+        let file_path = dir.path().join("latin1.txt");
+        fs::write(&file_path, b"caf\xe9 au lait").unwrap();
+        let mut context = FileContext::new(file_path, dir.path().to_path_buf());
+        let diagnostics = context.content_diagnostics().unwrap();
+        assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+        let clean = dir.path().join("clean.txt");
+        fs::write(&clean, "plain").unwrap();
+        let mut clean_context = FileContext::new(clean, dir.path().to_path_buf());
+        assert!(clean_context.content_diagnostics().unwrap().is_empty());
+    }
 }
