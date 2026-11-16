@@ -64,6 +64,7 @@ static PRATT_PARSER: LazyLock<PrattParser<Rule>> = LazyLock::new(|| {
 
 /// The key of a `key:value` predicate, resolved from its textual name or alias.
 #[derive(Debug, PartialEq, Eq, Hash, Clone)]
+#[non_exhaustive]
 pub enum PredicateKey {
     /// `ext:` — file extension without the leading dot.
     Ext,

@@ -15,7 +15,7 @@ cargo-semver-checks 0.51.0 against `main` (all features) reports these semver-ma
 - `enum_marked_non_exhaustive`: `rdump_contracts::{SearchStatus, ErrorCode, SemanticSkipReason,
   ProgressEvent, ResultKind, PathResolution, SearchItem, StabilityTier, LanguageSupportTier}`;
   `rdump::{SemanticSkipReason, SearchMaterializationFailureKind, DiagnosticKind,
-  ContentSkipReason, ContentState}`.
+  ContentSkipReason, ContentState}`, `rdump::parser::PredicateKey`.
 - `*_now_doc_hidden` (outside semver from now on): `rdump::evaluator`, `rdump::predicates`,
   `rdump::parser::{Rule, RqlParser}` and the `pest::Parser` re-export;
   `rdump_mcp::{languages, responses, search, stdio}`. `SqlDialect` is now defined at
@@ -317,7 +317,8 @@ match message text).
   `Unknown`, so adding a variant to them is a minor change for typed clients too.
   `ResultKind`, `PathResolution` and `SearchItem` are `#[non_exhaustive]` as well.
   `rdump::{DiagnosticKind, ContentSkipReason, ContentState}` (also `content::`) are
-  `#[non_exhaustive]` too, so new diagnostics and skip reasons are minor changes.
+  `#[non_exhaustive]` too, as is `rdump::parser::PredicateKey`, so new diagnostics, skip
+  reasons and predicates are minor changes.
   `SearchStatus::Failed` added.
 - `rdump::evaluator` and `rdump::predicates` are `#[doc(hidden)]`: they expose tree-sitter
   types and are not covered by semver.
