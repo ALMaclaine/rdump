@@ -567,7 +567,7 @@ Decisions recorded in this pass:
 
 | Gap | Rule | Owner decision needed |
 | --- | --- | --- |
-| 179 cargo-vet exemptions are unaudited; publisher trust expires 2027-11-14 | DEPS | review/replace with audits or imports; decide when `vet` becomes required |
+| 180 cargo-vet exemptions are unaudited (179 from adoption, plus dev-only `roxmltree` for the XML tests); publisher trust expires 2027-11-14 | DEPS | review/replace with audits or imports; decide when `vet` becomes required |
 | Windows test lane informational; macOS/Windows/`/dev/full` tests not run in CI yet | CI-6 | promote after the first green runs |
 | MCP root confinement is opt-in and lexical (canonical prefix), not race-free | INPUT-5 | set `RDUMP_MCP_ALLOWED_ROOTS` in deployments; OS sandboxing if stronger isolation is needed |
 | Full `rust-oe check` not in GitHub CI (rust-oe-cli is on the private Kellnr registry); CI runs the offline `guidance-lock` subset, which cannot see upstream changes or recompute the config fingerprint | TOOLS | run `cargo xtask guidance` locally before release |

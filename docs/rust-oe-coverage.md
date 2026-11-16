@@ -136,7 +136,7 @@ fixed; D5 needed no change (`rayon` is a dev-dependency); D3 (signals) is accept
 | --- | --- | --- |
 | DEPS-1 owner + criteria | implemented | owner = repository admin; criteria `safe-to-deploy` |
 | DEPS-2 verified invocation | implemented | `cargo vet --locked --no-minimize-exemptions` (cargo-vet 0.10.2), informational `vet` lane |
-| DEPS-3 exemption inventory | partial | 179 exemptions recorded as unaudited with owner/cadence ("Open gaps") |
+| DEPS-3 exemption inventory | partial | 180 exemptions (179 from adoption plus dev-only `roxmltree`) recorded as unaudited with owner/cadence ("Open gaps") |
 | DEPS-4 pinned invocation | implemented | versions pinned in `tooling/tools.json`; `cargo xtask toolchain-pins` checks every `tool: PACKAGE@VERSION` in the workflow against it (sixth pass: a drifted pin passed before) |
 | DEPS-5 policy diffs reviewed | partial | `supply-chain/` is a CODEOWNERS path; review is only *requested* until a ruleset exists. The fuzz graph is checked by deny (`deny-fuzz.toml`) and the weekly advisory scan, not vet (accepted) |
 | CI-1 toolchain + `rust-version` | implemented | 1.98.1 in `rust-toolchain.toml`, `rust-version`, workflow; `cargo xtask toolchain-pins` |
