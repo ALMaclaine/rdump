@@ -256,7 +256,9 @@ impl RdumpServer {
         // which is filesystem I/O, so it runs on the blocking pool.
         let built = tokio::task::spawn_blocking(move || build_search_request(args))
             .await
-            .map_err(|err| McpError::internal(format!("Search setup task failed: {err}")))?;
+            .map_err(|err| {
+                McpError::internal(format!("Search setup task {}", join_failure(&err)))
+            })?;
         let request = match built {
             Ok(request) => request,
             Err(err) => {
@@ -332,15 +334,7 @@ impl RdumpServer {
             Ok((response, session))
         })
         .await
-        .map_err(|err| {
-            rdump::request::contract_error(
-                types::ErrorCode::AsyncJoin,
-                format!("Search task failed to join: {err}"),
-                None,
-                true,
-                Some("Retry the request or lower concurrent search load.".to_string()),
-            )
-        });
+        .map_err(|err| search_join_error(&err));
         cancel_on_drop.disarm();
 
         match response {
@@ -402,13 +396,12 @@ impl RdumpServer {
                 metrics: Arc::clone(&self.session_metrics),
             };
             let session_id = session_id.to_owned();
-            move || -> McpResult<rdump::contracts::SearchResponse> {
+            move || -> Result<rdump::contracts::SearchResponse, SessionPageError> {
                 let _permit = permit;
                 next_session_page(&cache, &session_id, offset, progress.as_ref())
             }
         })
-        .await
-        .map_err(|err| McpError::tool_execution_failed("search", format!("{err:#}")));
+        .await;
         if let Some(guard) = cancel_on_drop.as_mut() {
             guard.disarm();
         }
@@ -418,7 +411,19 @@ impl RdumpServer {
         // error.
         let mut response = match response {
             Ok(Ok(response)) => response,
-            Ok(Err(err)) | Err(err) => return continuation_error_result(err.to_string()),
+            Ok(Err(SessionPageError::Continuation(err))) => {
+                return continuation_error_result(err.to_string());
+            },
+            // A page that ran and failed is a search failure, classified like a first
+            // page's: the token was valid, so "invalid continuation" would be wrong.
+            Ok(Err(SessionPageError::Search(message))) => {
+                let error = rdump::request::classify_error_message(&message);
+                return tool_error_result(&error, format!("Search failed: {}", error.message));
+            },
+            Err(err) => {
+                let error = search_join_error(&err);
+                return tool_error_result(&error, format!("Search failed: {}", error.message));
+            },
         };
         response.stats.semaphore_wait_millis = elapsed_millis(queue_wait_started);
         self.maybe_attach_queue_overload_diagnostic(&mut response);
@@ -721,7 +726,9 @@ impl RdumpServer {
         let runtime = self.search_runtime.clone();
         tokio::task::spawn_blocking(move || validate_query_blocking(&runtime, &args))
             .await
-            .map_err(|err| McpError::internal(format!("validate_query task failed: {err}")))?
+            .map_err(|err| {
+                McpError::internal(format!("validate_query task {}", join_failure(&err)))
+            })?
     }
 
     /// Runs `explain_query` on the blocking pool after bounding the preset list:
@@ -733,7 +740,9 @@ impl RdumpServer {
         let runtime = self.search_runtime.clone();
         tokio::task::spawn_blocking(move || explain_query_blocking(&runtime, args))
             .await
-            .map_err(|err| McpError::internal(format!("explain_query task failed: {err}")))?
+            .map_err(|err| {
+                McpError::internal(format!("explain_query task {}", join_failure(&err)))
+            })?
     }
 }
 
@@ -953,7 +962,7 @@ fn next_session_page(
     session_id: &str,
     offset: usize,
     progress: Option<&SearchProgressEmitter>,
-) -> McpResult<rdump::contracts::SearchResponse> {
+) -> Result<rdump::contracts::SearchResponse, SessionPageError> {
     let now = Instant::now();
     let mut cached = {
         let mut guard = lock_sessions(&cache.sessions);
@@ -961,24 +970,28 @@ fn next_session_page(
         let Some(cached) = guard.remove(session_id) else {
             drop(guard);
             drop(expired);
-            return Err(McpError::invalid_request(format!(
-                "Unknown continuation session `{session_id}`"
+            return Err(SessionPageError::Continuation(McpError::invalid_request(
+                format!("Unknown continuation session `{session_id}`"),
             )));
         };
         drop(guard);
         drop(expired);
         if session_expired(&cached, cache.ttl, now) {
             let _previous_expired = cache.metrics.evicted_ttl.fetch_add(1, Ordering::Relaxed);
-            return Err(McpError::invalid_request(format!(
-                "Continuation session `{session_id}` expired after {}s of inactivity",
-                cache.ttl.as_secs()
+            return Err(SessionPageError::Continuation(McpError::invalid_request(
+                format!(
+                    "Continuation session `{session_id}` expired after {}s of inactivity",
+                    cache.ttl.as_secs()
+                ),
             )));
         }
         let cursor = cached.pager.current_offset();
         if offset != cursor {
             drop(lock_sessions(&cache.sessions).insert(session_id.to_owned(), cached));
-            return Err(McpError::invalid_request(format!(
-                "Continuation offset `{offset}` does not match the live session cursor `{cursor}`"
+            return Err(SessionPageError::Continuation(McpError::invalid_request(
+                format!(
+                    "Continuation offset `{offset}` does not match the live session cursor `{cursor}`"
+                ),
             )));
         }
         cached
@@ -1004,8 +1017,7 @@ fn next_session_page(
         }
         drop(guard);
     }
-    let mut response =
-        page.map_err(|err| McpError::tool_execution_failed("search", format!("{err:#}")))?;
+    let mut response = page.map_err(|err| SessionPageError::Search(format!("{err:#}")))?;
     if !finished {
         response.continuation_token = response
             .next_offset
@@ -1473,10 +1485,43 @@ fn check_numeric_setting(
 async fn load_config_blocking() -> McpResult<rdump::config::Config> {
     tokio::task::spawn_blocking(|| rdump::config::load_config().unwrap_or_default())
         .await
-        .map_err(|err| McpError::internal(format!("config load task failed: {err}")))
+        .map_err(|err| McpError::internal(format!("config load task {}", join_failure(&err))))
 }
 
 /// The tool result for a continuation token or session that cannot be used.
+/// Why a continuation page produced no response.
+#[derive(Debug)]
+enum SessionPageError {
+    /// The token named no live session or the wrong offset: the client's request is invalid.
+    Continuation(McpError),
+    /// The session's page ran and failed (the full error chain).
+    Search(String),
+}
+
+/// How a blocking task ended without a result, for an error message.
+///
+/// A panic's payload is not included: it can carry internal details (a slicing panic quotes
+/// the string it sliced), and the transport withholds handler panic payloads for the same
+/// reason.
+fn join_failure(err: &tokio::task::JoinError) -> &'static str {
+    if err.is_panic() {
+        "panicked"
+    } else {
+        "was cancelled before it finished"
+    }
+}
+
+/// The contract error for a search task that did not return.
+fn search_join_error(err: &tokio::task::JoinError) -> types::ContractError {
+    rdump::request::contract_error(
+        types::ErrorCode::AsyncJoin,
+        format!("Search task {}", join_failure(err)),
+        None,
+        true,
+        Some("Retry the request or lower concurrent search load.".to_string()),
+    )
+}
+
 fn continuation_error_result(message: String) -> McpResult<ToolResult> {
     let error = rdump::request::contract_error(
         types::ErrorCode::InvalidRequest,
@@ -2529,5 +2574,129 @@ mod tests {
                 .is_err(),
             "unknown resources are rejected"
         );
+    }
+
+    /// Reads succeed, fail, or panic, as the test sets [`FaultyBackend::mode`].
+    #[derive(Debug)]
+    struct FaultyBackend {
+        inner: FakeBackend,
+        mode: std::sync::atomic::AtomicU8,
+    }
+
+    const READ_OK: u8 = 0;
+    const READ_FAILS: u8 = 1;
+    const READ_PANICS: u8 = 2;
+
+    impl SearchBackend for FaultyBackend {
+        fn normalize_root(&self, root: &Path) -> Result<PathBuf> {
+            self.inner.normalize_root(root)
+        }
+
+        fn discover(&self, request: &DiscoveryRequest) -> Result<DiscoveryReport> {
+            self.inner.discover(request)
+        }
+
+        fn normalize_path(
+            &self,
+            root: &Path,
+            display_root: &Path,
+            path: &Path,
+        ) -> Result<BackendPathIdentity> {
+            self.inner.normalize_path(root, display_root, path)
+        }
+
+        fn stat(&self, path: &Path) -> Result<BackendMetadata> {
+            self.inner.stat(path)
+        }
+
+        #[expect(clippy::panic_in_result_fn, reason = "simulates a bug in a backend")]
+        fn read_bytes(&self, path: &Path) -> Result<Vec<u8>> {
+            match self.mode.load(Ordering::SeqCst) {
+                READ_FAILS => Err(anyhow!("disk error reading {}", path.display())),
+                READ_PANICS => panic!("secret-internal-detail"),
+                _ => self.inner.read_bytes(path),
+            }
+        }
+    }
+
+    fn faulty_server(files: usize) -> (RdumpServer, Arc<FaultyBackend>, PathBuf) {
+        let root = PathBuf::from("/virtual");
+        let contents = (0..files).map(|index| {
+            (
+                PathBuf::from(format!("f{index}.txt")),
+                format!("hello {index}\n").into_bytes(),
+            )
+        });
+        let backend = Arc::new(FaultyBackend {
+            inner: FakeBackend::new(root.clone(), contents),
+            mode: std::sync::atomic::AtomicU8::new(READ_OK),
+        });
+        let shared: Arc<dyn SearchBackend> = Arc::<FaultyBackend>::clone(&backend);
+        let mut server =
+            RdumpServer::with_search_runtime(rdump::SearchRuntime::with_backend(shared));
+        server.search_semaphore = Arc::new(Semaphore::new(1));
+        (server, backend, root)
+    }
+
+    fn error_of(result: &ToolResult) -> types::ContractError {
+        assert_eq!(result.is_error, Some(true), "an error result: {result:?}");
+        let value = result.structured_content.clone().expect("structured error");
+        serde_json::from_value(value.get("error").cloned().unwrap_or(value))
+            .expect("a contract error")
+    }
+
+    /// Eighth-pass audit: a panic in a search task sent its payload to the client
+    /// ("task 2 panicked with message ..."), although the transport withholds handler panic
+    /// payloads because they can carry internal details. The slot is still released.
+    #[tokio::test]
+    async fn a_panicking_search_reports_no_payload_and_frees_its_slot() {
+        let (server, backend, root) = faulty_server(3);
+        backend.mode.store(READ_PANICS, Ordering::SeqCst);
+        for _ in 0..2 {
+            let result = server
+                .search_tool(one_per_page(&root), None)
+                .await
+                .expect("tool result");
+            let text = serde_json::to_string(&result).expect("serialize");
+            assert!(!text.contains("secret-internal-detail"), "{text}");
+            assert_eq!(error_of(&result).code, types::ErrorCode::AsyncJoin);
+        }
+        assert_eq!(server.search_semaphore.available_permits(), 1);
+    }
+
+    /// Eighth-pass audit: a continuation page that ran and failed (a read error under
+    /// `fail_fast`, or a panic) was reported as an invalid continuation token, telling the
+    /// client its request was wrong, and a panic's payload was sent.
+    #[tokio::test]
+    async fn a_failed_continuation_page_is_a_search_failure_not_a_bad_token() {
+        let (server, backend, root) = faulty_server(4);
+        let args = SearchArgs {
+            error_mode: Some(types::ErrorMode::FailFast),
+            ..one_per_page(&root)
+        };
+        for (mode, code) in [
+            (READ_FAILS, types::ErrorCode::SearchExecution),
+            (READ_PANICS, types::ErrorCode::AsyncJoin),
+        ] {
+            backend.mode.store(READ_OK, Ordering::SeqCst);
+            let first = decode_response(
+                server
+                    .search_tool(args.clone(), None)
+                    .await
+                    .expect("first page"),
+            );
+            backend.mode.store(mode, Ordering::SeqCst);
+            let resume = SearchArgs {
+                continuation_token: first.continuation_token,
+                ..SearchArgs::default()
+            };
+            let result = server.search_tool(resume, None).await.expect("tool result");
+            let text = serde_json::to_string(&result).expect("serialize");
+            assert!(!text.contains("secret-internal-detail"), "{text}");
+            let error = error_of(&result);
+            assert_eq!(error.code, code, "{text}");
+            assert_ne!(error.field.as_deref(), Some("continuation_token"), "{text}");
+        }
+        assert_eq!(server.search_semaphore.available_permits(), 1);
     }
 }
