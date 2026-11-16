@@ -87,6 +87,20 @@ fn invalid_size_value_names_the_predicate_value() {
         .stderr(predicate::str::contains("Invalid size value 'abc'"));
 }
 
+/// Rust-OE CLI-2: `query validate` and `query explain` exited 1 (operational failure) for
+/// an invalid `size:`/`modified:` value that `search` rejects with exit 2.
+#[test]
+fn invalid_size_and_time_values_are_invalid_input_for_every_query_command() {
+    let dir = tempdir().unwrap();
+    for query in ["size:abc", "size:1e400", "modified:E", "modified:>-5d"] {
+        for command in [&["query", "validate"][..], &["query", "explain"], &["search"]] {
+            let mut args = command.to_vec();
+            args.push(query);
+            let _assert = rdump_in(dir.path(), &args).code(2);
+        }
+    }
+}
+
 /// Rust-OE INPUT-7: a file over the content size bound that a content predicate could not
 /// examine used to leave the search `full_success` with no diagnostic, so `contains:`
 /// silently missed a match the bound had hidden.
