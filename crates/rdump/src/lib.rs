@@ -2115,6 +2115,22 @@ pub struct SearchArgs {
         feature = "cli",
         arg(
             long,
+            help = "With --format xml, markdown or pack (full content), remove comments using each file's grammar; line breaks are kept"
+        )
+    )]
+    pub remove_comments: bool,
+    #[cfg_attr(
+        feature = "cli",
+        arg(
+            long,
+            help = "With --format xml, markdown or pack (full content), remove empty and whitespace-only lines; not with --line-numbers"
+        )
+    )]
+    pub remove_empty_lines: bool,
+    #[cfg_attr(
+        feature = "cli",
+        arg(
+            long,
             short = 'C',
             value_name = "LINES",
             help = "Show LINES of context around matches for --format=hunks"

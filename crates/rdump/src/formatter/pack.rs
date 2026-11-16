@@ -489,6 +489,9 @@ fn write_markdown_document(
     if let Some(change) = change {
         details.push(format!("status: {}", change.change.status()));
     }
+    if let Some(comments) = xml::comment_removal_label(result) {
+        details.push(format!("comments: {comments}"));
+    }
     writeln!(out)?;
     writeln!(
         out,

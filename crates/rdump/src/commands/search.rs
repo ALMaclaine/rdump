@@ -312,6 +312,7 @@ pub fn run_search(mut args: SearchArgs) -> Result<()> {
         ));
     }
     validate_pack_flags(&args)?;
+    validate_content_shaping_flags(&args)?;
 
     let use_color = if args.output.is_some() {
         args.color == ColorChoice::Always
@@ -599,11 +600,14 @@ fn render_search(
         | crate::Format::Diagnostics
         | crate::Format::Matches
         | crate::Format::Snippets => {
-            let report = apply_cli_output_preferences(
+            let code_aware =
+                crate::predicates::code_aware::CodeAwareSettings::from_options(&options);
+            let mut report = apply_cli_output_preferences(
                 crate::search_with_stats(query, options)?,
                 args,
                 settings,
             );
+            shape_content(&mut report, args, &code_aware)?;
             let (report, cut, total) = apply_report_token_budget(report, args)?;
             formatter::print_report_output(
                 &mut writer,
@@ -674,6 +678,133 @@ fn validate_pack_flags(args: &SearchArgs) -> Result<()> {
         Some((flag, _)) => invalid(format!("{flag} requires --format pack")),
         None => Ok(()),
     }
+}
+
+/// Rejects `--remove-comments` and `--remove-empty-lines` where they would not apply:
+/// formats other than `xml`, `markdown` and `pack` with full content (`cat` and `json` stay
+/// byte-exact and contract-shaped; snippets, hunks and outlines point into the original
+/// text), and `--remove-empty-lines` with `--line-numbers`, whose numbers would no longer
+/// be the file's.
+///
+/// # Errors
+/// An [`ErrorCode::InvalidRequest`] error naming the flag.
+fn validate_content_shaping_flags(args: &SearchArgs) -> Result<()> {
+    let flag = match (args.remove_comments, args.remove_empty_lines) {
+        (false, false) => return Ok(()),
+        (true, _) => "--remove-comments",
+        (false, true) => "--remove-empty-lines",
+    };
+    let invalid = |message: String| {
+        Err(crate::request::classify_as(
+            ErrorCode::InvalidRequest,
+            anyhow::anyhow!(message),
+        ))
+    };
+    let full_content = match args.format {
+        crate::Format::Xml | crate::Format::Markdown => true,
+        crate::Format::Pack => matches!(
+            args.pack_content.unwrap_or_default(),
+            crate::PackContent::Full
+        ),
+        crate::Format::Hunks
+        | crate::Format::Summary
+        | crate::Format::Diagnostics
+        | crate::Format::Matches
+        | crate::Format::Snippets
+        | crate::Format::Json
+        | crate::Format::Outline
+        | crate::Format::Paths
+        | crate::Format::Cat
+        | crate::Format::Find => false,
+    };
+    if !full_content {
+        return invalid(format!(
+            "{flag} applies to --format xml, markdown, or pack with full content"
+        ));
+    }
+    if args.remove_empty_lines && args.line_numbers {
+        return invalid(
+            "--remove-empty-lines cannot be combined with --line-numbers: the numbers would not be the file's"
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
+/// Applies `--remove-comments` and then `--remove-empty-lines` to every loaded result.
+/// Each file whose comments were looked at gets a [`DiagnosticKind::CommentRemoval`]
+/// diagnostic (info when removed, warn when kept), and kept files are summed up on stderr,
+/// so comments are never kept silently.
+///
+/// [`DiagnosticKind::CommentRemoval`]: crate::content::DiagnosticKind::CommentRemoval
+///
+/// # Errors
+/// Returns a strict semantic mode's parse rejection, as a semantic predicate would.
+fn shape_content(
+    report: &mut SearchReport,
+    args: &SearchArgs,
+    code_aware: &crate::predicates::code_aware::CodeAwareSettings,
+) -> Result<()> {
+    use crate::content::{CommentRemoval, DiagnosticKind, DiagnosticLevel};
+    if !args.remove_comments && !args.remove_empty_lines {
+        return Ok(());
+    }
+    let backend: std::sync::Arc<dyn crate::backend::SearchBackend> =
+        std::sync::Arc::new(crate::backend::RealFsSearchBackend);
+    let mut kept: std::collections::BTreeMap<&'static str, usize> =
+        std::collections::BTreeMap::new();
+    for result in report
+        .results
+        .iter_mut()
+        .filter(|result| result.content_available())
+    {
+        if args.remove_comments {
+            let stripped = crate::predicates::code_aware::comments::strip_result(
+                result,
+                std::sync::Arc::clone(&backend),
+                code_aware,
+            )?;
+            result.diagnostics.extend(stripped.diagnostics);
+            let (level, message) = match stripped.removal {
+                CommentRemoval::Removed { comments } => (
+                    DiagnosticLevel::Info,
+                    format!("removed {comments} comment(s)"),
+                ),
+                other @ (CommentRemoval::UnsupportedLanguage
+                | CommentRemoval::BudgetExhausted
+                | CommentRemoval::NotParsed
+                | CommentRemoval::ContentUnavailable) => {
+                    *kept.entry(other.as_str()).or_insert(0) += 1;
+                    (
+                        DiagnosticLevel::Warn,
+                        format!("comments kept: {}", other.as_str()),
+                    )
+                },
+            };
+            result.diagnostics.push(crate::SearchDiagnostic::new(
+                level,
+                DiagnosticKind::CommentRemoval,
+                message,
+                Some(result.path.clone()),
+            ));
+            result.content = stripped.text;
+        }
+        if args.remove_empty_lines {
+            result.content = crate::content::remove_empty_lines(&result.content);
+        }
+    }
+    if !kept.is_empty() {
+        let files: usize = kept.values().sum();
+        let reasons: Vec<String> = kept
+            .iter()
+            .map(|(reason, count)| format!("{count} {reason}"))
+            .collect();
+        report_stderr_note(format_args!(
+            "Warning: --remove-comments kept the comments of {files} file(s) ({})",
+            reasons.join(", ")
+        ));
+    }
+    Ok(())
 }
 
 /// `--pack-diff`: each changed file's diff against the base [`pack_diff_base`] picks,
@@ -764,6 +895,11 @@ fn render_pack(
         args,
         settings,
     );
+    shape_content(
+        &mut report,
+        args,
+        &crate::predicates::code_aware::CodeAwareSettings::from_options(options),
+    )?;
     let outlines = match content {
         crate::PackContent::Outline => {
             let outline_settings =

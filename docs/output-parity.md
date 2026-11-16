@@ -63,6 +63,13 @@ This document defines the intended audience and safety behavior of each `rdump` 
 - Content policy: `--pack-content full` (file text), `snippets` (as `--format snippets`), or `outline` (as `--format outline`); withheld files are empty documents with their content state; XML packs are always well-formed (file text, file names in the tree, the query and the instructions are in CDATA or escaped); Markdown fences are longer than any backtick run in the text
 - Scope: CLI only (library callers of `print_report_output` get the default XML pack without query, root or instructions; MCP has no pack mode)
 
+`--remove-comments` / `--remove-empty-lines` (xml, markdown, pack with full content)
+- Comments: removed with the file's tree-sitter grammar (node kinds `comment`, `line_comment`, `block_comment`, `multiline_comment`, `html_comment`, `js_comment`, `marginalia`); comment-like text inside strings and attribute values is kept; line breaks are kept, so line numbers stay true; an inline comment between two tokens becomes a space and trailing whitespace it leaves is trimmed; a leading `#!` line stays
+- Never silent: a file whose comments could not be removed (no grammar, semantic budget, parse failure) keeps its whole text, is marked `comments="kept"` in XML (`comments: kept` in pack Markdown) and is counted on stderr; removed files are `comments="removed"`
+- Empty lines: empty and whitespace-only lines are dropped after comment removal; rejected with `--line-numbers`
+- Budgets: tokens and `--token-budget` see the shaped text; `cat` and `json` stay byte-exact, and snippets, hunks and outlines (which point into the original text) reject both flags (exit 2)
+- Library: `rdump::content::strip_comments(text, language, budget)` and `rdump::content::remove_empty_lines(text)`
+
 ## MCP
 
 `search`

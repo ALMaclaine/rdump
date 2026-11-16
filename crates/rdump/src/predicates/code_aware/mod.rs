@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 mod cache;
+pub(crate) mod comments;
 mod execution;
 pub(crate) mod outline;
 pub(crate) use execution::compile_semantic_pattern;

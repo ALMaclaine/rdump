@@ -56,6 +56,9 @@ pub enum DiagnosticKind {
     FormatResolution,
     /// A bounded queue was full and work was delayed or shed.
     QueueOverload,
+    /// What `--remove-comments` did to a file: removed its comments (info) or kept them
+    /// because its language has no profile, its parse ran out of budget, or it failed (warn).
+    CommentRemoval,
 }
 
 /// A structured warning or trace attached to a search or an individual result.
@@ -424,6 +427,121 @@ pub fn load_search_content_with_backend(
             })
         },
     }
+}
+
+/// What comment removal did to a text ([`strip_comments`], `--remove-comments`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum CommentRemoval {
+    /// The comments were removed.
+    Removed {
+        /// How many comment nodes were removed.
+        comments: usize,
+    },
+    /// No language profile matched, so the text is unchanged.
+    UnsupportedLanguage,
+    /// The parse or the comment walk ran out of its time budget; the text is unchanged.
+    BudgetExhausted,
+    /// The text could not be parsed; it is unchanged.
+    NotParsed,
+    /// The content was withheld by policy; there was nothing to change.
+    ContentUnavailable,
+}
+
+impl CommentRemoval {
+    /// Whether the comments were removed.
+    #[must_use]
+    pub fn removed(self) -> bool {
+        matches!(self, Self::Removed { .. })
+    }
+
+    /// The stable `snake_case` name (`removed`, `unsupported_language`, ...).
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Removed { .. } => "removed",
+            Self::UnsupportedLanguage => "unsupported_language",
+            Self::BudgetExhausted => "budget_exhausted",
+            Self::NotParsed => "not_parsed",
+            Self::ContentUnavailable => "content_unavailable",
+        }
+    }
+}
+
+/// A text after [`strip_comments`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StrippedText {
+    /// The text without comments, or the original text when [`Self::removal`] says why
+    /// nothing was removed.
+    pub text: String,
+    /// What happened.
+    pub removal: CommentRemoval,
+}
+
+/// Removes the comments of `text`, written in `language` (a profile key or extension such
+/// as `rs` or `py`, or a language name such as `rust`), using its tree-sitter grammar.
+///
+/// String literals are separate nodes, so comment-like text inside them is kept. Line
+/// breaks are kept, so line numbers stay true; an inline comment between two tokens
+/// becomes a space; spaces left at the end of a line by a removed comment are trimmed; a
+/// leading `#!` line is kept. The parse goes through the process-wide parse gate and stops
+/// after `budget` (when given). The text is returned unchanged, with the reason, when the
+/// language has no profile, the budget runs out, or the parse fails.
+///
+/// # Errors
+///
+/// Returns an error only for internal failures (a grammar that cannot be loaded).
+///
+/// # Examples
+///
+/// ```
+/// let stripped = rdump::content::strip_comments(
+///     "let url = \"https://x\"; // a comment\n",
+///     "rs",
+///     None,
+/// )?;
+/// assert_eq!(stripped.text, "let url = \"https://x\";\n");
+/// assert!(stripped.removal.removed());
+/// # Ok::<(), anyhow::Error>(())
+/// ```
+pub fn strip_comments(
+    text: &str,
+    language: &str,
+    budget: Option<std::time::Duration>,
+) -> Result<StrippedText> {
+    let settings = crate::predicates::code_aware::CodeAwareSettings {
+        language_override: Some(language.to_string()),
+        semantic_budget_ms: budget
+            .map(|budget| u64::try_from(budget.as_millis()).unwrap_or(u64::MAX)),
+        ..crate::predicates::code_aware::CodeAwareSettings::default()
+    };
+    let path = PathBuf::from("<text>");
+    let stripped = crate::predicates::code_aware::comments::strip_file(
+        crate::predicates::code_aware::outline::OutlineSource {
+            display_path: path.clone(),
+            resolved_path: path,
+            backend: Arc::new(RealFsSearchBackend),
+            content: LoadedContent {
+                content: Arc::from(text),
+                state: ContentState::Loaded,
+                diagnostics: Vec::new(),
+            },
+            matches: &[],
+        },
+        &settings,
+    )?;
+    Ok(StrippedText {
+        text: stripped.text,
+        removal: stripped.removal,
+    })
+}
+
+/// `text` without its lines that are empty or hold only whitespace; other lines keep
+/// their line endings.
+#[must_use]
+pub fn remove_empty_lines(text: &str) -> String {
+    crate::predicates::code_aware::comments::remove_blank_lines(text)
 }
 
 #[cfg(test)]

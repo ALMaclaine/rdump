@@ -114,6 +114,9 @@ pub(super) fn write_document(
     if let Some(change) = change {
         write!(start_tag, " status=\"{}\"", change.change.status())?;
     }
+    if let Some(comments) = comment_removal_label(result) {
+        write!(start_tag, " comments=\"{comments}\"")?;
+    }
     let diff = change.and_then(|change| match change.change {
         FileChange::Modified { diff, truncated } => Some((change.base, diff.as_str(), *truncated)),
         FileChange::Untracked | FileChange::Added => None,
@@ -145,6 +148,23 @@ pub(super) fn write_document(
     }
     writeln!(writer, "</document>")?;
     Ok(())
+}
+
+/// `removed` or `kept` when `--remove-comments` looked at `result` (from its
+/// [`DiagnosticKind::CommentRemoval`] diagnostic), else `None`.
+///
+/// [`DiagnosticKind::CommentRemoval`]: crate::content::DiagnosticKind::CommentRemoval
+pub(super) fn comment_removal_label(result: &SearchResult) -> Option<&'static str> {
+    result
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.kind == crate::content::DiagnosticKind::CommentRemoval)
+        .map(|diagnostic| match diagnostic.level {
+            crate::content::DiagnosticLevel::Info => "removed",
+            crate::content::DiagnosticLevel::Warn | crate::content::DiagnosticLevel::Error => {
+                "kept"
+            },
+        })
 }
 
 /// Writes a `<diff base [truncated] [replaced_chars] tokens>` element holding `diff` in
