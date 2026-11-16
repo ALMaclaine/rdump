@@ -52,7 +52,11 @@ name the new fields; matches on `OutputMode` and `Format` need the new arms. Pac
 `Format::Pack`, `PackStyle`, `PackContent`, `PackTree` and `SearchArgs::{pack_style,
 pack_content, pack_tree, pack_instructions}`; `rdump::render` and the `SearchItem::{path,
 tokens_estimate}` accessors are additive.
-`--format summary` lines gain a trailing `tokens_estimate=` column.
+`--format summary` lines gain a trailing `tokens_estimate=` column. Also reported:
+`rdump::request::ResolvedLimits::max_total_tokens`; `rdump_mcp::types::SearchArgs::outline_all`;
+and `Format::{Paths, Cat, Find}` change discriminant (`as isize` casts) because the new formats
+sit before them. Rechecked with cargo-semver-checks 0.51.0 against crates.io after this work:
+every reported major change is listed here.
 
 ### Added: context for LLM prompts
 
