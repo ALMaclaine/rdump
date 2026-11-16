@@ -2216,6 +2216,7 @@ mod tests {
         for query in [
             "size:abc",
             "modified:E",
+            "changed:--output=x",
             "matches:\"(\"",
             "name:\"[[\"",
             "bogus:x",

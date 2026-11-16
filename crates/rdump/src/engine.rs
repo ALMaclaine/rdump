@@ -218,6 +218,16 @@ impl SearchRawIterator {
             options.semantic_match_mode,
         )
         .map_err(|err| classify_as(ErrorCode::QueryValidation, err))?;
+        // `changed:` asks git once, up front, so evaluation is a set lookup per file.
+        let changed_sets = predicates::changed::resolve_changed_sets(
+            &ast,
+            &canonical_root,
+            &predicates::changed::GitInterrupt {
+                deadline: clock.deadline(),
+                budget: clock.budget(),
+                cancellation: cancellation.clone(),
+            },
+        )?;
 
         let walk_started = Instant::now();
         let discovered = backend.discover_with_interrupt(
@@ -296,10 +306,11 @@ impl SearchRawIterator {
             ));
         }
 
-        let metadata_evaluator = Evaluator::new(
-            ast.clone(),
-            predicates::create_metadata_predicate_registry(),
-        );
+        let mut metadata_registry = predicates::create_metadata_predicate_registry();
+        if let Some(sets) = &changed_sets {
+            predicates::changed::install_changed_sets(&mut metadata_registry, sets);
+        }
+        let metadata_evaluator = Evaluator::new(ast.clone(), metadata_registry);
         let (query_cache_hits_before, query_cache_misses_before) =
             predicates::code_aware::query_cache_metrics_snapshot();
         let semantic_telemetry = Arc::new(predicates::code_aware::SemanticTelemetry::default());
@@ -318,10 +329,11 @@ impl SearchRawIterator {
         code_settings.telemetry = Some(Arc::clone(&semantic_telemetry));
         code_settings.search_clock = Some(Arc::clone(&clock));
         code_settings.cancellation.clone_from(&cancellation);
-        let full_evaluator = Evaluator::new(
-            ast,
-            predicates::create_predicate_registry_with_settings(code_settings),
-        );
+        let mut full_registry = predicates::create_predicate_registry_with_settings(code_settings);
+        if let Some(sets) = &changed_sets {
+            predicates::changed::install_changed_sets(&mut full_registry, sets);
+        }
+        let full_evaluator = Evaluator::new(ast, full_registry);
 
         let remaining_candidate_bytes = candidates
             .iter()

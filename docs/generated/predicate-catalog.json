@@ -8,6 +8,12 @@
       "deprecated_aliases": []
     },
     {
+      "name": "changed",
+      "category": "metadata",
+      "aliases": [],
+      "deprecated_aliases": []
+    },
+    {
       "name": "class",
       "category": "semantic",
       "aliases": [],

@@ -273,6 +273,10 @@ cargo build --release
     ```sh
     rdump search "ext:tmp & modified:<7d" --format paths | xargs rm -v
     ```
+-   **Review only what a branch changed:** Rust files that differ from `main`, including uncommitted and untracked work.
+    ```sh
+    rdump search "changed:main & ext:rs" --format paths
+    ```
 
 ---
 
@@ -321,6 +325,7 @@ Your shell (Bash, Zsh, etc.) interprets characters like `&` and `|` before `rdum
 | `in` | `in:"src/**"` | With a glob, matches files recursively under `src`. |
 | `size`| `size:>=10kb` | Filters by size. Operators: `>`, `<`, `=`. Units: `b`, `kb`, `mb`, `gb`. |
 | `modified`| `modified:>2d` | Filters by modification time. `>2d`: changed within the last 2 days (newer than now − 2d); `<2d`: older than that; `=` matches a date. Units: `s`, `m`, `h`, `d`, `w`, `y`. |
+| `changed`| `changed:main` | Files git reports as changed. `changed:worktree` (or `changed:""`): differs from `HEAD` in the index or working tree, plus untracked files that are not ignored (in a repository with no commits, every tracked and untracked file). `changed:staged`: the index against `HEAD`. Any other value is a revision (`HEAD~3`, `main`, a commit id): the working tree against that commit, plus untracked files. Deleted files are not listed, since there is nothing to read. A branch named `staged` or `worktree` is written `refs/heads/staged`. Needs `git` on `PATH` and a search root inside a git work tree; otherwise the query is rejected (`query_validation`, exit 2). Only queries that use `changed:` run git. |
 
 ### Predicate Reference: Content
 
@@ -706,6 +711,7 @@ Without the feature, call the synchronous API from `tokio::task::spawn_blocking`
 | `path:` | Substring in path | `path:src/lib` |
 | `size:` | File size | `size:>10kb` |
 | `modified:` | Modified time | `modified:<2d` |
+| `changed:` | Changed in git (`worktree`, `staged`, or a revision) | `changed:main` |
 | `contains:` | Literal content | `contains:"TODO"` |
 | `matches:` | Regex content | `matches:"fn [a-z_]+"` |
 | `func:` | Function or method | `func:main` |

@@ -389,6 +389,7 @@ fn is_capture_match(key: &PredicateKey, matcher: &TextMatcher<'_>, captured_text
         | PredicateKey::Matches
         | PredicateKey::Size
         | PredicateKey::Modified
+        | PredicateKey::Changed
         | PredicateKey::In
         | PredicateKey::Def
         | PredicateKey::Func

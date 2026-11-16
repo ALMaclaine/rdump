@@ -417,7 +417,15 @@ fn explain_file(query: &str, path: &Path, options: &SearchOptions) -> Result<Fil
         options.root.join(path)
     };
 
-    let metadata_registry = create_metadata_predicate_registry();
+    let changed_sets = crate::predicates::changed::resolve_changed_sets(
+        &ast,
+        &options.root,
+        &crate::predicates::changed::GitInterrupt::default(),
+    )?;
+    let mut metadata_registry = create_metadata_predicate_registry();
+    if let Some(sets) = &changed_sets {
+        crate::predicates::changed::install_changed_sets(&mut metadata_registry, sets);
+    }
     let mut metadata_context = FileContext::new(absolute_path.clone(), options.root.clone());
     let metadata_result =
         Evaluator::new(ast.clone(), metadata_registry).evaluate(&mut metadata_context)?;
@@ -436,8 +444,11 @@ fn explain_file(query: &str, path: &Path, options: &SearchOptions) -> Result<Fil
         ..Default::default()
     };
     let mut full_context = FileContext::new(absolute_path.clone(), options.root.clone());
-    let full_result = Evaluator::new(ast, create_predicate_registry_with_settings(code_settings))
-        .evaluate(&mut full_context)?;
+    let mut full_registry = create_predicate_registry_with_settings(code_settings);
+    if let Some(sets) = &changed_sets {
+        crate::predicates::changed::install_changed_sets(&mut full_registry, sets);
+    }
+    let full_result = Evaluator::new(ast, full_registry).evaluate(&mut full_context)?;
     let full_diagnostics = full_context.take_diagnostics();
     let semantic_skip_reasons = full_context
         .take_semantic_skip_reasons()

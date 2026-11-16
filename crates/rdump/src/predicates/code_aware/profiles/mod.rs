@@ -326,6 +326,7 @@ pub fn predicate_matching_rule(predicate: &PredicateKey) -> &'static str {
         | PredicateKey::Matches
         | PredicateKey::Size
         | PredicateKey::Modified
+        | PredicateKey::Changed
         | PredicateKey::In
         | PredicateKey::Def
         | PredicateKey::Func

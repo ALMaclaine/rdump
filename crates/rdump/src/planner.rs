@@ -616,6 +616,7 @@ fn collect_predicate_plans(node: &AstNode, plans: &mut Vec<PredicatePlan>) -> Re
                     }
                 },
                 PredicateKey::Ext
+                | PredicateKey::Changed
                 | PredicateKey::Name
                 | PredicateKey::Path
                 | PredicateKey::PathExact
@@ -751,6 +752,7 @@ fn lint_conjunction(predicates: &[(&PredicateKey, &str)], warnings: &mut Vec<Str
             | PredicateKey::Matches
             | PredicateKey::Size
             | PredicateKey::Modified
+            | PredicateKey::Changed
             | PredicateKey::In
             | PredicateKey::Def
             | PredicateKey::Func

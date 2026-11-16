@@ -69,7 +69,7 @@ fn describe(out: &mut impl Write, language: &str) -> Result<()> {
         format!("{:?}", support_tier_for_id(profile.id)).to_lowercase()
     )?;
 
-    let metadata_preds = ["ext", "name", "path", "in", "size", "modified"];
+    let metadata_preds = ["ext", "name", "path", "in", "size", "modified", "changed"];
     let content_preds = ["contains", "matches"];
 
     writeln!(out, "\nMETADATA")?;
