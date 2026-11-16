@@ -93,7 +93,11 @@ fn invalid_size_value_names_the_predicate_value() {
 fn invalid_size_and_time_values_are_invalid_input_for_every_query_command() {
     let dir = tempdir().unwrap();
     for query in ["size:abc", "size:1e400", "modified:E", "modified:>-5d"] {
-        for command in [&["query", "validate"][..], &["query", "explain"], &["search"]] {
+        for command in [
+            &["query", "validate"][..],
+            &["query", "explain"],
+            &["search"],
+        ] {
             let mut args = command.to_vec();
             args.push(query);
             let _assert = rdump_in(dir.path(), &args).code(2);
@@ -118,18 +122,25 @@ fn content_skipped_as_too_large_makes_a_non_matching_search_partial() {
         .unwrap();
     assert!(output.status.success(), "{output:?}");
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(report["status"], "partial_success", "{report}");
+    assert_eq!(
+        report.get("status").and_then(serde_json::Value::as_str),
+        Some("partial_success"),
+        "{report}"
+    );
     let names_big_file = |diagnostic: &serde_json::Value| {
-        diagnostic["path"]
-            .as_str()
+        diagnostic
+            .get("path")
+            .and_then(serde_json::Value::as_str)
             .is_some_and(|path| path.ends_with("big.txt"))
-            && diagnostic["message"]
-                .as_str()
+            && diagnostic
+                .get("message")
+                .and_then(serde_json::Value::as_str)
                 .is_some_and(|message| message.contains("max file size"))
     };
     assert!(
-        report["diagnostics"]
-            .as_array()
+        report
+            .get("diagnostics")
+            .and_then(serde_json::Value::as_array)
             .unwrap()
             .iter()
             .any(names_big_file),

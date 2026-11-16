@@ -375,7 +375,9 @@ impl RdumpServer {
                 let text = format_search_response_text(&response);
                 tool_result(&response, text)
             },
-            Ok(Err(error)) => tool_error_result(&error, format!("Search failed: {}", error.message)),
+            Ok(Err(error)) => {
+                tool_error_result(&error, format!("Search failed: {}", error.message))
+            },
             Err(error) => tool_error_result(&error, format!("Search failed: {}", error.message)),
         }
     }
@@ -2081,8 +2083,9 @@ mod tests {
     /// The error code a failed tool result reports, if any.
     fn tool_error_code(result: &ToolResult) -> Option<String> {
         let value = serde_json::to_value(result).expect("serialize the result");
-        value["structuredContent"]["error"]["code"]
-            .as_str()
+        value
+            .pointer("/structuredContent/error/code")
+            .and_then(Value::as_str)
             .map(str::to_owned)
     }
 
@@ -2093,7 +2096,13 @@ mod tests {
     #[tokio::test]
     async fn queries_a_search_rejects_are_invalid_for_every_tool() {
         let server = RdumpServer::default();
-        for query in ["size:abc", "modified:E", "matches:\"(\"", "name:\"[[\"", "bogus:x"] {
+        for query in [
+            "size:abc",
+            "modified:E",
+            "matches:\"(\"",
+            "name:\"[[\"",
+            "bogus:x",
+        ] {
             let validated = server
                 .validate_query_tool(ValidateQueryArgs {
                     query: query.to_string(),
