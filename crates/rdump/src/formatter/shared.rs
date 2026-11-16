@@ -572,7 +572,10 @@ mod markdown_fence_tests {
     fn file_text_cannot_close_its_markdown_fence() {
         let out = fenced("a\n```\n# injected heading\n", "rs");
         let fence = out.lines().next().unwrap().trim_end_matches("rs");
-        assert!(fence.len() > 3, "fence must outgrow the text's backtick run: {out}");
+        assert!(
+            fence.len() > 3,
+            "fence must outgrow the text's backtick run: {out}"
+        );
         assert_eq!(out.lines().last(), Some(fence), "{out}");
         assert_eq!(out.matches(fence).count(), 2, "{out}");
     }
