@@ -285,6 +285,77 @@ fn e2e_command_line_is_help_version_or_nothing() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Stdout carries the protocol, so no logging or diagnostics setting may write anything
+/// else there, and the server writes nothing to stderr while serving (Rust-OE OBS; the
+/// eighth-pass audit found the runtime guide claiming `RDUMP_LOG_DIAGNOSTICS` applies to
+/// `rdump-mcp`, which reads it nowhere). Searches with skipped entries, a query error, and
+/// an undefined preset run under every log-ish setting.
+#[test]
+fn e2e_stdout_is_only_protocol_and_stderr_is_silent_under_log_settings() -> anyhow::Result<()> {
+    use std::io::Write as _;
+
+    let dir = tempdir()?;
+    fs::write(dir.path().join("a.txt"), "hello\n")?;
+    let root = dir.path().display().to_string();
+    let mut lines = vec![
+        json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "t", "version": "1"}}}),
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+    ];
+    for (id, (query, presets)) in [
+        ("contains:hello", json!([])),
+        ("contains:(", json!([])),
+        ("ext:txt", json!(["no-such-preset"])),
+        ("bogus:x", json!([])),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        lines.push(
+            json!({"jsonrpc": "2.0", "id": id + 1, "method": "tools/call", "params": {
+            "name": "search", "arguments": {"query": query, "root": root, "presets": presets}}}),
+        );
+    }
+    lines.push(json!({"jsonrpc": "2.0", "id": 9, "method": "no/such/method"}));
+    let input: String = lines.iter().map(|line| format!("{line}\n")).collect();
+
+    for (name, value) in [
+        ("RDUMP_LOG_DIAGNOSTICS", "1"),
+        ("RUST_LOG", "trace"),
+        ("RUST_BACKTRACE", "full"),
+    ] {
+        let mut child = std::process::Command::new(locate_server_binary()?)
+            .env(name, value)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        child
+            .stdin
+            .take()
+            .context("stdin")?
+            .write_all(input.as_bytes())?;
+        let output = child.wait_with_output()?;
+        ensure!(output.status.success(), "{name}: {output:?}");
+        let stdout = String::from_utf8(output.stdout)?;
+        let mut replies = 0;
+        for line in stdout.lines() {
+            let reply: JsonValue = serde_json::from_str(line)
+                .with_context(|| format!("{name}: non-protocol stdout line {line:?}"))?;
+            ensure!(reply["jsonrpc"] == "2.0", "{name}: {line}");
+            replies += 1;
+        }
+        ensure!(replies == 6, "{name}: {replies} replies in {stdout}");
+        ensure!(
+            output.stderr.is_empty(),
+            "{name}: stderr {:?}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    Ok(())
+}
+
 /// The README is the crates.io page hosts configure the server from, so its "Tools" and
 /// "Resources" lists must name every tool and resource the live server offers (Rust-OE §2;
 /// the seventh-pass audit found 2 of 10 tools and 6 of 14 resources missing).
