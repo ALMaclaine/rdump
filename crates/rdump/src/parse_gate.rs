@@ -13,9 +13,16 @@
 //! ones). A request larger than the capacity runs alone. A waiter gives up when its deadline
 //! passes, which the caller reports like a parse stopped by its budget; without a deadline it
 //! waits for the parses ahead of it, which are themselves bounded by the file size limit.
+//!
+//! A thread that already holds a permit (for example a caller keeping two [`FileContext`]s
+//! with cached trees) is admitted at once instead of waiting: it would otherwise wait for
+//! capacity only it can release, or, with another such thread, for each other, forever.
+//!
+//! [`FileContext`]: crate::evaluator::FileContext
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
+use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
 use crate::limits::MAX_FILE_SIZE;
@@ -35,6 +42,8 @@ struct GateState {
     next_ticket: u64,
     serving: u64,
     abandoned: BTreeSet<u64>,
+    /// Permits held, by the thread that acquired them.
+    holders: HashMap<ThreadId, usize>,
     #[cfg(test)]
     peak_in_use: u64,
 }
@@ -61,19 +70,26 @@ pub(crate) struct ParseGate {
 pub(crate) struct ParsePermit {
     gate: &'static ParseGate,
     weight: u64,
+    holder: ThreadId,
 }
 
 impl Drop for ParsePermit {
     fn drop(&mut self) {
         let mut state = self.gate.lock();
         state.in_use = state.in_use.saturating_sub(self.weight);
+        if let Some(count) = state.holders.get_mut(&self.holder) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                let _released = state.holders.remove(&self.holder);
+            }
+        }
         drop(state);
         self.gate.changed.notify_all();
     }
 }
 
 impl ParseGate {
-    pub(crate) const fn new(capacity: u64) -> Self {
+    pub(crate) fn new(capacity: u64) -> Self {
         Self {
             capacity,
             state: Mutex::new(GateState {
@@ -81,6 +97,7 @@ impl ParseGate {
                 next_ticket: 0,
                 serving: 0,
                 abandoned: BTreeSet::new(),
+                holders: HashMap::new(),
                 #[cfg(test)]
                 peak_in_use: 0,
             }),
@@ -98,21 +115,28 @@ impl ParseGate {
 
     /// Waits for `weight` bytes of capacity, in arrival order.
     ///
-    /// Returns `None` if `deadline` passes first.
+    /// Returns `None` if `deadline` passes first. A thread that already holds a permit is
+    /// admitted at once (waiting could only end when it released its own permits).
     pub(crate) fn acquire(
         &'static self,
         weight: u64,
         deadline: Option<Instant>,
     ) -> Option<ParsePermit> {
+        let holder = std::thread::current().id();
         let mut state = self.lock();
+        if state.holders.contains_key(&holder) {
+            state.in_use = state.in_use.saturating_add(weight);
+            return Some(Self::grant(&mut state, self, weight, holder));
+        }
         let ticket = state.next_ticket;
         state.next_ticket += 1;
         loop {
             if self.try_admit(&mut state, ticket, weight) {
+                let permit = Self::grant(&mut state, self, weight, holder);
                 drop(state);
                 // The next ticket may fit alongside this one.
                 self.changed.notify_all();
-                return Some(ParsePermit { gate: self, weight });
+                return Some(permit);
             }
             let now = Instant::now();
             if deadline.is_some_and(|deadline| now >= deadline) {
@@ -130,6 +154,25 @@ impl ParseGate {
         }
     }
 
+    /// Records `holder` as holding one more permit of `weight` bytes (already counted in use).
+    fn grant(
+        state: &mut GateState,
+        gate: &'static Self,
+        weight: u64,
+        holder: ThreadId,
+    ) -> ParsePermit {
+        *state.holders.entry(holder).or_insert(0) += 1;
+        #[cfg(test)]
+        {
+            state.peak_in_use = state.peak_in_use.max(state.in_use);
+        }
+        ParsePermit {
+            gate,
+            weight,
+            holder,
+        }
+    }
+
     /// Admits `ticket` if it is next in line and its weight fits (an empty gate admits any).
     fn try_admit(&self, state: &mut GateState, ticket: u64, weight: u64) -> bool {
         let fits = state.in_use == 0 || state.in_use.saturating_add(weight) <= self.capacity;
@@ -139,10 +182,6 @@ impl ParseGate {
         state.in_use = state.in_use.saturating_add(weight);
         state.serving += 1;
         state.skip_abandoned();
-        #[cfg(test)]
-        {
-            state.peak_in_use = state.peak_in_use.max(state.in_use);
-        }
         true
     }
 
@@ -186,16 +225,25 @@ mod tests {
         Some(Instant::now() + Duration::from_millis(millis))
     }
 
+    /// Acquires on a new thread (a thread holding a permit is admitted without waiting).
+    fn elsewhere(
+        gate: &'static ParseGate,
+        weight: u64,
+        deadline: Option<Instant>,
+    ) -> Option<ParsePermit> {
+        std::thread::spawn(move || gate.acquire(weight, deadline))
+            .join()
+            .expect("join")
+    }
+
     #[test]
     fn permits_that_fit_are_held_together_and_released_on_drop() {
         let gate = leaked(10);
-        let first = gate.acquire(4, None).expect("fits");
-        let second = gate.acquire(6, None).expect("fits beside the first");
-        assert!(gate.acquire(1, soon(30)).is_none(), "the gate is full");
+        let first = elsewhere(gate, 4, None).expect("fits");
+        let second = elsewhere(gate, 6, None).expect("fits beside the first");
+        assert!(elsewhere(gate, 1, soon(30)).is_none(), "the gate is full");
         drop(first);
-        let third = gate
-            .acquire(4, soon(1_000))
-            .expect("released capacity is reused");
+        let third = elsewhere(gate, 4, soon(1_000)).expect("released capacity is reused");
         assert_eq!(gate.peak_in_use(), 10);
         drop((second, third));
         assert_eq!(gate.lock().in_use, 0);
@@ -204,25 +252,23 @@ mod tests {
     #[test]
     fn a_request_larger_than_the_capacity_runs_alone() {
         let gate = leaked(10);
-        let big = gate
-            .acquire(25, None)
-            .expect("an empty gate admits any size");
-        assert!(gate.acquire(1, soon(30)).is_none());
+        let big = elsewhere(gate, 25, None).expect("an empty gate admits any size");
+        assert!(elsewhere(gate, 1, soon(30)).is_none());
         drop(big);
-        assert!(gate.acquire(1, soon(1_000)).is_some());
+        assert!(elsewhere(gate, 1, soon(1_000)).is_some());
     }
 
     #[test]
     fn waiters_are_served_in_arrival_order_and_abandoned_tickets_are_skipped() {
         let gate = leaked(10);
-        let holder = gate.acquire(8, None).expect("fits");
+        let holder = elsewhere(gate, 8, None).expect("fits");
         // Ticket 1 (needs 5) cannot fit; ticket 2 (needs 1) would fit but must not pass it.
         let large = std::thread::spawn(move || gate.acquire(5, soon(2_000)).map(|_permit| ()));
         while gate.lock().next_ticket < 2 {
             std::thread::yield_now();
         }
         assert!(
-            gate.acquire(1, soon(50)).is_none(),
+            elsewhere(gate, 1, soon(50)).is_none(),
             "a later small request does not overtake the waiting large one"
         );
         drop(holder);
@@ -231,18 +277,43 @@ mod tests {
             "the large request ran"
         );
         // Ticket 2, abandoned above, no longer blocks the queue.
-        assert!(gate.acquire(10, soon(1_000)).is_some());
+        assert!(elsewhere(gate, 10, soon(1_000)).is_some());
+    }
+
+    /// Eighth-pass audit: a thread holding a permit (a caller keeping one `FileContext`'s
+    /// tree while parsing another) waited for capacity only it could release, forever when it
+    /// had no deadline. It is now admitted at once.
+    #[test]
+    fn a_thread_holding_a_permit_is_not_made_to_wait_for_itself() {
+        let gate = leaked(10);
+        let first = gate.acquire(8, None).expect("fits");
+        let second = gate
+            .acquire(5, soon(200))
+            .expect("the holder is admitted instead of waiting on its own permit");
+        drop((first, second));
+        assert_eq!(gate.lock().in_use, 0);
+        assert!(gate.lock().holders.is_empty(), "holders are released");
+        // Another thread, holding nothing, still waits its turn.
+        let holder = gate.acquire(8, None).expect("fits");
+        assert!(
+            elsewhere(gate, 5, soon(50)).is_none(),
+            "a non-holder still waits"
+        );
+        drop(holder);
     }
 
     #[test]
     fn a_waiter_past_its_deadline_gives_up_and_frees_its_turn() {
         let gate = leaked(4);
-        let holder = gate.acquire(4, None).expect("fits");
+        let holder = elsewhere(gate, 4, None).expect("fits");
         let started = Instant::now();
-        assert!(gate.acquire(4, soon(80)).is_none());
+        assert!(elsewhere(gate, 4, soon(80)).is_none());
         assert!(started.elapsed() >= Duration::from_millis(80));
         drop(holder);
-        assert!(gate.acquire(4, soon(1_000)).is_some(), "the queue moved on");
+        assert!(
+            elsewhere(gate, 4, soon(1_000)).is_some(),
+            "the queue moved on"
+        );
     }
 
     /// Concurrent parses through [`crate::evaluator::FileContext`] never hold more than the
