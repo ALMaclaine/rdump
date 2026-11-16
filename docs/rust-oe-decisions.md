@@ -275,6 +275,14 @@ Decisions recorded in this pass:
     scope is `changed:worktree` or `changed:""`; a branch named `staged` or `worktree` is
     written `refs/heads/staged`. git is a subprocess, not `git2`, to keep the dependency graph
     small; hardening and the accepted filter-driver residual are in the threat model (B9).
+  - **Outline:** definitions come from each profile's own definition queries, so no new grammar
+    knowledge is needed. The signature is the definition's text up to its body (first line
+    where there is none). The default lists the definitions containing a match, which answers
+    "where are my matches" with context; whole-file results list everything. Elixir, Haskell
+    and Zig get no outline because their definition queries are identifier-wide; fixing that
+    means rewriting those profiles. The CLI computes outlines after the search from loaded
+    content (the parse gate bounds the second parse). `--no-headers` keeps its documented
+    meaning (`--format cat`). Outline inside XML and Markdown comes with `--format pack`.
 - **Dependency types:** `rdump::evaluator` and `rdump::predicates` expose tree-sitter types and
   are `#[doc(hidden)]`, outside semver. `anyhow::Error` in the public API and `schemars`
   `JsonSchema` impls are accepted.
@@ -575,3 +583,6 @@ Decisions recorded in this pass:
 | CLI default (interactive profile) has no execution deadline, so adversarial source can run a semantic predicate for minutes | standards §3 | accepted; use `--execution-budget-ms` / `--execution-profile agent` on untrusted trees |
 | The fuzz graph is checked by cargo-deny (`deny-fuzz.toml`) but not cargo-vet (fuzz-only crates: `arbitrary`, `libfuzzer-sys`) | DEPS | accepted |
 | No LICENSE file although every crate declares `license = "MIT"`; packages and release archives ship without the notice | standards §1 | **owner**: add `LICENSE` with the copyright holder line |
+| OCaml `import:` and `call:` queries use `(identifier)`, which tree-sitter-ocaml 0.24.2 lacks, so they error on `.ml` files | standards §4 | fix the queries (found during the outline work) |
+| Elixir, Haskell and Zig have no outline: their `def`/`func` queries match any identifier | standards §4 | rewrite those profiles' definition queries, or accept |
+| CLI templates (`--template`, minijinja) for custom rendering | API | **owner**: worth a new dependency, or stop at the library `Renderer` trait |

@@ -45,7 +45,10 @@ error message's casing changed as listed under Behavior changes (breaking for ca
 match message text). Context-packing work (Added, below) adds `Limits::max_total_tokens`,
 `tokens_estimate` on `SearchItem::{Matches, Snippets, Full}`, `SearchResponse::{estimated_tokens,
 token_estimator}`, `CapabilityMetadata::token_estimator`, `Format::Xml`, `PredicateKey::Changed`
-and `SearchArgs::{token_budget, fail_over_budget}`; struct literals must name the new fields.
+and `SearchArgs::{token_budget, fail_over_budget}`; outline adds `OutputMode::Outline`
+(exhaustive), `SearchItem::Outline`, `OutlineEntry`, `SearchRequest::outline_all`,
+`LanguageInfo::outline`, `SearchArgs::outline_all` and `Format::Outline`. Struct literals must
+name the new fields; matches on `OutputMode` and `Format` need the new arms.
 `--format summary` lines gain a trailing `tokens_estimate=` column.
 
 ### Added: context for LLM prompts
@@ -68,6 +71,19 @@ and `SearchArgs::{token_budget, fail_over_budget}`; struct literals must name th
   index; `changed:<rev>` the working tree against that commit plus untracked files. git runs
   once per search and only for queries that use `changed:`. Not a work tree, an unknown
   revision, or a value starting with `-` is `query_validation` (exit 2).
+- **Outline output.** `--format outline` (CLI) and `output: "outline"` (library, MCP) list each
+  matched file's definitions as signatures without bodies: `SearchItem::Outline` with
+  `definitions` (`OutlineEntry { kind, name, start_line, end_line, signature,
+  signature_truncated }`) and `tokens_estimate` of the signatures. By default the definitions
+  that contain a match are listed (a `func:` match also lists the class or `impl` around it);
+  whole-file matches, `--outline-all` and `outline_all: true` list every definition. Signatures
+  stop at the body and are capped at 512 bytes. Outlines go through the parse gate, budgets and
+  cancellation; `max_matches_per_file` caps definitions per item. `LanguageInfo::outline` and
+  `rdump lang describe` report support: `signatures`, `partial` (HTML, CSS, SQL) or `none`
+  (Elixir, Haskell, Zig).
+- **Fixed:** OCaml `type:` never compiled (it used a node type the grammar lacks) and `module:`
+  could not match a module name; both now capture definition names. OCaml `import:` and `call:`
+  still use a node type the grammar lacks and error (open gap).
 
 ### Behavior changes
 
