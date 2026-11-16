@@ -46,6 +46,9 @@ fn classified_errors_keep_their_message_in_display() {
         err.chain().any(|cause| cause.is::<std::io::Error>()),
         "the io::Error cause stays reachable: {err:#}"
     );
+    // Eighth-pass audit (API error messages): the context ended in a period, so the
+    // chain read "… is not accessible.: No such file or directory".
+    assert!(!format!("{err:#}").contains(".:"), "{err:#}");
 }
 
 /// `max_results: 0` returned empty pages with `next_offset: Some(0)` forever.

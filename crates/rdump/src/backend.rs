@@ -463,7 +463,7 @@ impl SearchBackend for RealFsSearchBackend {
     fn normalize_root(&self, root: &Path) -> Result<PathBuf> {
         let canonical = dunce::canonicalize(root).with_context(|| {
             format!(
-                "root path '{}' does not exist or is not accessible.",
+                "root path '{}' does not exist or is not accessible",
                 root.display()
             )
         })?;
