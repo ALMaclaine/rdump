@@ -2574,7 +2574,8 @@ mod tests {
             .structured_content
             .clone()
             .expect("tool errors carry structured content");
-        serde_json::from_value(content["error"].clone()).expect("an error envelope")
+        serde_json::from_value(content.get("error").cloned().expect("an error field"))
+            .expect("an error envelope")
     }
 
     /// Eighth-pass audit (OBS): a failed search was flattened into a

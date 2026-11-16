@@ -874,7 +874,10 @@ fn walk_error_path(err: &ignore::Error) -> Option<PathBuf> {
         },
         ignore::Error::Loop { child, .. } => Some(child.clone()),
         ignore::Error::Partial(errors) => errors.iter().find_map(walk_error_path),
-        _ => None,
+        ignore::Error::Io(_)
+        | ignore::Error::Glob { .. }
+        | ignore::Error::UnrecognizedFileType(_)
+        | ignore::Error::InvalidDefinition => None,
     }
 }
 

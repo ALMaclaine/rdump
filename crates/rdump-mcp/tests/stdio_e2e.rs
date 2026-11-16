@@ -343,7 +343,10 @@ fn e2e_stdout_is_only_protocol_and_stderr_is_silent_under_log_settings() -> anyh
         for line in stdout.lines() {
             let reply: JsonValue = serde_json::from_str(line)
                 .with_context(|| format!("{name}: non-protocol stdout line {line:?}"))?;
-            ensure!(reply["jsonrpc"] == "2.0", "{name}: {line}");
+            ensure!(
+                reply.get("jsonrpc") == Some(&json!("2.0")),
+                "{name}: {line}"
+            );
             replies += 1;
         }
         ensure!(replies == 6, "{name}: {replies} replies in {stdout}");
