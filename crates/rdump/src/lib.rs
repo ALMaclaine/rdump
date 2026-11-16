@@ -105,6 +105,7 @@ pub mod planner;
 // the semver-covered API. rdump-mcp and the test suites use it directly.
 #[doc(hidden)]
 pub mod predicates;
+pub mod render;
 /// Contract-level search requests and responses shared with SDK and MCP callers.
 pub mod request;
 /// Generated language-by-predicate support and test-coverage matrices.

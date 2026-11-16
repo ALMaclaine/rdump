@@ -185,3 +185,29 @@ fn async_exports_available_when_feature_enabled() {
     let _unused_progress_stream =
         search_async_with_runtime_and_progress(runtime, "ext:rs", options, |_| {});
 }
+
+#[test]
+fn render_exports_are_available_as_trait_objects() {
+    use rdump::contracts::{OutputMode, SearchRequest};
+    use rdump::render::{JsonRenderer, Renderer, XmlRenderer};
+
+    let tmp = tempdir().unwrap();
+    std::fs::write(tmp.path().join("example.rs"), "fn main() {}\n").unwrap();
+    let response = execute_search_request(&SearchRequest {
+        query: "ext:rs".to_string(),
+        root: Some(tmp.path().display().to_string()),
+        output: Some(OutputMode::Full),
+        ..Default::default()
+    })
+    .expect("search");
+    let item = response.results.first().expect("one result");
+    assert!(item.path().is_some_and(|path| path.ends_with("example.rs")));
+    assert_eq!(item.tokens_estimate(), Some(4));
+
+    let mut renderers: Vec<Box<dyn Renderer>> = vec![Box::new(JsonRenderer), Box::new(XmlRenderer)];
+    for renderer in &mut renderers {
+        let mut out = Vec::new();
+        renderer.render(&response, &mut out).expect("render");
+        assert!(!out.is_empty());
+    }
+}

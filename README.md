@@ -646,6 +646,14 @@ fn main() -> anyhow::Result<()> {
 }
 ```
 
+### Custom Renderers
+
+`rdump::render::Renderer` turns a contract `SearchResponse` (from `execute_search_request`) into
+bytes, so a format of your own does not depend on the CLI's formatter internals. Two are built in:
+`JsonRenderer` (the response as `--format json` prints it) and `XmlRenderer` (one `<document>` per
+result, always well-formed). The trait is object safe (`Box<dyn Renderer>`) and meant to be
+implemented; the module docs have a complete example that prints `path<TAB>tokens`.
+
 ### Error Handling Patterns
 
 ```rust

@@ -1086,6 +1086,42 @@ pub enum SearchItem {
     Unknown,
 }
 
+impl SearchItem {
+    /// The item's rendered path, or `None` for [`SearchItem::Unknown`].
+    #[must_use]
+    pub fn path(&self) -> Option<&str> {
+        match self {
+            Self::Path { path, .. }
+            | Self::Summary { path, .. }
+            | Self::Matches { path, .. }
+            | Self::Snippets { path, .. }
+            | Self::Full { path, .. }
+            | Self::Outline { path, .. } => Some(path),
+            Self::Unknown => None,
+        }
+    }
+
+    /// The token estimate of the text the item carries, when it carries text.
+    #[must_use]
+    pub fn tokens_estimate(&self) -> Option<usize> {
+        match self {
+            Self::Matches {
+                tokens_estimate, ..
+            }
+            | Self::Snippets {
+                tokens_estimate, ..
+            }
+            | Self::Full {
+                tokens_estimate, ..
+            }
+            | Self::Outline {
+                tokens_estimate, ..
+            } => *tokens_estimate,
+            Self::Path { .. } | Self::Summary { .. } | Self::Unknown => None,
+        }
+    }
+}
+
 /// One match within a file.
 ///
 /// This is a data-transfer type: rdump produces values that follow the documented
@@ -1440,6 +1476,49 @@ pub enum ProgressEvent {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn items_expose_their_path_and_token_estimate() {
+        let file = crate::FileIdentity {
+            display_path: "a.rs".to_string(),
+            resolved_path: "/r/a.rs".to_string(),
+            root_relative_path: None,
+            resolution: PathResolution::Canonical,
+        };
+        let path_item = SearchItem::Path {
+            path: "a.rs".to_string(),
+            file: file.clone(),
+            fingerprint: String::new(),
+            metadata: crate::PathMetadata {
+                size_bytes: 4,
+                modified_unix_millis: None,
+                readonly: false,
+                permissions_display: String::new(),
+            },
+            result_kind: ResultKind::WholeFile,
+            item_truncated: false,
+        };
+        assert_eq!(path_item.path(), Some("a.rs"));
+        assert_eq!(path_item.tokens_estimate(), None);
+        let full = SearchItem::Full {
+            path: "a.rs".to_string(),
+            file,
+            fingerprint: String::new(),
+            content: "abcd".to_string(),
+            tokens_estimate: Some(1),
+            matches: Vec::new(),
+            content_truncated: false,
+            matches_truncated: false,
+            result_kind: ResultKind::WholeFile,
+            content_state: None,
+            diagnostic_count: 0,
+            semantic_skip_reasons: Vec::new(),
+            item_truncated: false,
+        };
+        assert_eq!(full.path(), Some("a.rs"));
+        assert_eq!(full.tokens_estimate(), Some(1));
+        assert_eq!(SearchItem::Unknown.path(), None);
+    }
     use super::{
         CapabilityMetadata, ErrorCode, ExecutionProfile, LanguageSupportTier, LimitValue, Limits,
         OutputMode, PathResolution, ProgressEvent, ResultKind, SearchItem, SearchRequest,

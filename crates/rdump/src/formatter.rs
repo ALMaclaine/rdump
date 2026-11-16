@@ -23,6 +23,13 @@ pub(crate) use pack::{
 };
 pub use raw::{print_output, print_output_with_backend};
 pub(crate) use report::{pack_notes, print_outline_report};
+
+/// The XML escaping `--format xml` uses, shared with [`crate::render`].
+pub(crate) mod xml_support {
+    pub(crate) use super::xml::{
+        LanguageCache, cdata, escape_attribute, escape_text, language_for, replace_non_xml_chars,
+    };
+}
 pub use report::{
     print_contract_path_items, print_path_output, print_path_output_with_backend,
     print_report_output,
