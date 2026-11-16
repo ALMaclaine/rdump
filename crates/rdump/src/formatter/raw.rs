@@ -105,7 +105,11 @@ pub fn print_output_with_backend(
                 context_lines,
             },
         )?,
-        other @ (Format::Summary | Format::Diagnostics | Format::Matches | Format::Snippets) => {
+        other @ (Format::Summary
+        | Format::Diagnostics
+        | Format::Matches
+        | Format::Snippets
+        | Format::Xml) => {
             anyhow::bail!("raw formatter does not support format {:?}", other)
         },
     }

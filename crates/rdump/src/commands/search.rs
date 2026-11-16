@@ -482,6 +482,7 @@ fn render_search(
             Completeness::from_report(&report, depth_is_default)
         },
         crate::Format::Json
+        | crate::Format::Xml
         | crate::Format::Cat
         | crate::Format::Markdown
         | crate::Format::Hunks
@@ -727,6 +728,7 @@ pub fn search_request_from_args(args: &SearchArgs) -> SearchRequest {
             crate::Format::Matches => Some(OutputMode::Matches),
             crate::Format::Snippets => Some(OutputMode::Snippets),
             crate::Format::Json
+            | crate::Format::Xml
             | crate::Format::Cat
             | crate::Format::Markdown
             | crate::Format::Hunks => Some(OutputMode::Full),

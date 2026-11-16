@@ -88,6 +88,7 @@ filetime = "0.2"
 tempfile = "3.27"
 tokio = { version = "1.50.0", features = ["full"] }
 futures = "0.3.32"
+roxmltree = "0.21.2"
 
 [[test]]
 name = "async_api"

@@ -44,6 +44,11 @@ This document defines the intended audience and safety behavior of each `rdump` 
 - Truncation: explicit `status`, `truncated`, `truncation_reason`, and per-item truncation fields
 - Content policy: full response envelope with typed diagnostics and content-state metadata
 
+`xml`
+- Audience: LLM prompts (one `<document>` per file under `<documents>`)
+- Truncation: none beyond content-safety policy; footer notes become `<note>` elements inside the root
+- Content policy: full content in CDATA when allowed; withheld files are empty `<document/>` elements with `content_state`; the output is always well-formed, so file text cannot close its own `<content>`, and characters XML 1.0 forbids become U+FFFD, counted in `replaced_chars`
+
 ## MCP
 
 `search`

@@ -10,6 +10,8 @@ mod raw;
 mod report;
 #[path = "formatter/shared.rs"]
 mod shared;
+#[path = "formatter/xml.rs"]
+mod xml;
 
 pub use raw::{print_output, print_output_with_backend};
 pub use report::{

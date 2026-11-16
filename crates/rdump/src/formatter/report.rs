@@ -61,6 +61,7 @@ pub fn print_path_output_with_backend(
         | Format::Snippets
         | Format::Markdown
         | Format::Json
+        | Format::Xml
         | Format::Cat) => {
             anyhow::bail!("path-only output does not support format {:?}", other)
         },
@@ -116,6 +117,7 @@ pub fn print_contract_path_items(
             | Format::Snippets
             | Format::Markdown
             | Format::Json
+            | Format::Xml
             | Format::Cat) => {
                 anyhow::bail!("path-only output does not support format {:?}", other)
             },
@@ -197,6 +199,12 @@ pub fn print_report_output(
             show_suppressed_placeholders,
         )?,
         Format::Snippets => print_snippets_results(writer, &report.results, layout)?,
+        Format::Xml => {
+            // The footer goes inside `<documents>` so the output stays one XML document.
+            let notes = report_footer_segments(report, format);
+            super::xml::print_xml_results(writer, &report.results, with_line_numbers, &notes)?;
+            return Ok(());
+        },
     }
     print_report_footer(writer, report, format)?;
     Ok(())
@@ -619,10 +627,23 @@ fn print_report_footer(
     report: &SearchReport,
     format: &Format,
 ) -> Result<()> {
-    if report.results.is_empty() {
+    let segments = report_footer_segments(report, format);
+    if segments.is_empty() {
         return Ok(());
     }
+    writeln!(writer, "\n--")?;
+    for segment in segments {
+        writeln!(writer, "{segment}")?;
+    }
+    Ok(())
+}
+
+/// Footer lines for a non-empty report: suppressed content, skipped discovery, and partial views.
+fn report_footer_segments(report: &SearchReport, format: &Format) -> Vec<String> {
     let mut segments = Vec::new();
+    if report.results.is_empty() {
+        return segments;
+    }
     let suppressed_total = report.stats.suppressed_too_large
         + report.stats.suppressed_binary
         + report.stats.suppressed_secret_like;
@@ -655,16 +676,10 @@ fn print_report_footer(
         | Format::Diagnostics
         | Format::Markdown
         | Format::Json
+        | Format::Xml
         | Format::Paths
         | Format::Cat
         | Format::Find => {},
     }
-    if segments.is_empty() {
-        return Ok(());
-    }
-    writeln!(writer, "\n--")?;
-    for segment in segments {
-        writeln!(writer, "{segment}")?;
-    }
-    Ok(())
+    segments
 }

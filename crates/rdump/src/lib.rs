@@ -72,6 +72,8 @@ use futures as _;
 #[cfg(test)]
 use rayon as _;
 #[cfg(test)]
+use roxmltree as _;
+#[cfg(test)]
 use tokio as _;
 
 // Declare all our modules
@@ -2250,6 +2252,8 @@ pub enum Format {
     Markdown,
     /// Machine-readable JSON
     Json,
+    /// XML documents for LLM prompts; always well-formed, file text in CDATA
+    Xml,
     /// A simple list of matching file paths
     Paths,
     /// Raw concatenated file content, byte-exact for piping (terminal controls are not neutralized)

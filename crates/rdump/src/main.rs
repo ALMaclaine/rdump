@@ -53,6 +53,8 @@ use predicates as _;
 use rayon as _;
 use rdump_contracts as _;
 use regex as _;
+#[cfg(test)]
+use roxmltree as _;
 use serde as _;
 use syntect as _;
 #[cfg(test)]

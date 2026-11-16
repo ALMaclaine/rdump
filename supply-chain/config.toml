@@ -445,6 +445,11 @@ criteria = "safe-to-deploy"
 version = "0.8.15"
 criteria = "safe-to-deploy"
 
+[[exemptions.roxmltree]]
+version = "0.21.2"
+criteria = "safe-to-run"
+notes = "dev-only: well-formedness oracle for the XML output tests"
+
 [[exemptions.rustls]]
 version = "0.23.46"
 criteria = "safe-to-run"

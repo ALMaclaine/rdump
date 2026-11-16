@@ -22,6 +22,7 @@ use pest_derive as _;
 use predicates as _;
 use rdump_contracts as _;
 use regex as _;
+use roxmltree as _;
 use serde as _;
 use serde_json as _;
 use syntect as _;
