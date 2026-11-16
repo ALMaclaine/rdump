@@ -1178,8 +1178,8 @@ rdump query explain "ext:rs & struct:User"
 
 | Error | Meaning | Solution |
 |-------|---------|----------|
-| `Invalid query syntax at position N` | Parser couldn't understand query | Check syntax at indicated position |
-| `Unknown predicate: xyz` | Predicate not recognized | Check spelling, use `rdump lang list` |
+| `invalid query syntax: …` | Parser couldn't understand query | Check syntax at indicated position |
+| `unknown predicate: 'xyz'` | Predicate not recognized | Check spelling, use `rdump lang list` |
 | `Predicate not available for language` | Semantic predicate not supported | Use content predicate instead |
 | `Permission denied` | Can't read file/directory | Check permissions, use `--no-ignore` |
 | `Path is not a directory` | `--root` points to file | Provide directory path |

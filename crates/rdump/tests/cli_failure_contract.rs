@@ -300,7 +300,7 @@ mod contract {
         );
         assert_eq!(unknown.status.code(), Some(2));
         assert!(
-            stderr(&unknown).contains("Unknown --language-override 'klingon'"),
+            stderr(&unknown).contains("unknown --language-override 'klingon'"),
             "{}",
             stderr(&unknown)
         );

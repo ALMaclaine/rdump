@@ -566,7 +566,7 @@ fn test_preset_error_handling() {
         .assert()
         .failure()
         .stderr(predicate::str::contains(
-            "Preset 'no-such-preset' not found",
+            "preset 'no-such-preset' not found",
         ));
 }
 
@@ -646,7 +646,7 @@ fn test_search_unknown_predicate_fails() {
     let _assert = cmd
         .assert()
         .failure()
-        .stderr(predicate::str::contains("Unknown predicate: 'unknown'"));
+        .stderr(predicate::str::contains("unknown predicate: 'unknown'"));
 }
 
 #[test]
@@ -780,7 +780,7 @@ fn test_search_empty_query_fails() {
     let _assert = cmd
         .assert()
         .failure()
-        .stderr(predicate::str::contains("Empty"));
+        .stderr(predicate::str::contains("empty query"));
 }
 
 #[test]

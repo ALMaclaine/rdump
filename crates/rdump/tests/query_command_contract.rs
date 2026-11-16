@@ -87,7 +87,7 @@ fn explain_rejects_an_invalid_query_with_status_2() {
     let dir = project();
     let _assert = rdump_in(dir.path(), &["query", "explain", "ext:rs & &"])
         .code(2)
-        .stderr(predicate::str::contains("Invalid query syntax"));
+        .stderr(predicate::str::contains("invalid query syntax"));
 }
 
 #[test]
@@ -242,5 +242,5 @@ fn dialect_reports_detection_and_fails_for_a_missing_file() {
 
     let _missing = rdump_in(dir.path(), &["query", "dialect", "absent.sql"])
         .failure()
-        .stderr(predicate::str::contains("Failed to read absent.sql"));
+        .stderr(predicate::str::contains("failed to read absent.sql"));
 }

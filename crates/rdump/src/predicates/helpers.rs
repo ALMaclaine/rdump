@@ -107,7 +107,7 @@ pub(crate) fn parse_size_predicate(query: &str) -> Result<ParsedSizePredicate> {
         "kb" | "k" => 1024.0,
         "mb" | "m" => 1024.0 * 1024.0,
         "gb" | "g" => 1024.0 * 1024.0 * 1024.0,
-        _ => return Err(anyhow!("Invalid size unit: {unit}")),
+        _ => return Err(anyhow!("invalid size unit: {unit}")),
     };
 
     Ok(ParsedSizePredicate {
@@ -127,7 +127,7 @@ fn size_in_bytes(bytes: f64) -> Result<u64> {
     // 2^64 is exactly representable; any finite value below it truncates into u64.
     const U64_LIMIT: f64 = 1.844_674_407_370_955_2e19;
     if !bytes.is_finite() || bytes < 0.0 || bytes >= U64_LIMIT {
-        return Err(anyhow!("Size value is out of range"));
+        return Err(anyhow!("size value is out of range"));
     }
     #[expect(
         clippy::as_conversions,
@@ -154,14 +154,14 @@ pub(crate) fn parse_modified_predicate(query: &str) -> Result<ParsedModifiedPred
             granularity,
             unix_millis: datetime
                 .duration_since(UNIX_EPOCH)
-                .map_err(|err| anyhow!("Absolute date must not be before the unix epoch ({err})"))
+                .map_err(|err| anyhow!("absolute date must not be before the unix epoch ({err})"))
                 .and_then(|duration| {
                     i64::try_from(duration.as_millis())
-                        .map_err(|err| anyhow!("Absolute date is out of range: {err}"))
+                        .map_err(|err| anyhow!("absolute date is out of range: {err}"))
                 })?,
         }
     } else {
-        return Err(anyhow!("Invalid date format: '{time_str}'"));
+        return Err(anyhow!("invalid date format: '{time_str}'"));
     };
 
     Ok(ParsedModifiedPredicate {
@@ -182,7 +182,7 @@ fn parse_operator_prefix(query: &str) -> Result<(PredicateOperator, &str)> {
         ">" => PredicateOperator::GreaterThan,
         "<" => PredicateOperator::LessThan,
         "=" => PredicateOperator::Equal,
-        _ => return Err(anyhow!("Invalid operator: {op}")),
+        _ => return Err(anyhow!("invalid operator: {op}")),
     };
 
     Ok((operator, remainder))
@@ -213,11 +213,11 @@ fn parse_relative_time(time_str: &str) -> Result<RelativeTime> {
         "d" => 86400,
         "w" => 86400 * 7,
         "y" => 86400 * 365,
-        _ => return Err(anyhow!("Invalid time unit")),
+        _ => return Err(anyhow!("invalid time unit")),
     };
     let seconds = amount
         .checked_mul(multiplier)
-        .ok_or_else(|| anyhow!("Relative time is out of range"))?;
+        .ok_or_else(|| anyhow!("relative time is out of range"))?;
     Ok(RelativeTime {
         amount,
         unit,
@@ -232,14 +232,14 @@ fn parse_absolute_time(time_str: &str) -> Result<(SystemTime, String)> {
         } else if let Ok(date) = NaiveDate::parse_from_str(time_str, "%Y-%m-%d") {
             (date.and_time(NaiveTime::MIN), "date".to_string())
         } else {
-            return Err(anyhow!("Invalid absolute date format"));
+            return Err(anyhow!("invalid absolute date format"));
         };
 
     Ok((
         Local
             .from_local_datetime(&datetime)
             .single()
-            .ok_or_else(|| anyhow!("Failed to convert to local time"))?
+            .ok_or_else(|| anyhow!("failed to convert to local time"))?
             .into(),
         granularity,
     ))
@@ -249,11 +249,11 @@ fn threshold_system_time(value: &ParsedTimeValue) -> Result<SystemTime> {
     Ok(match value {
         ParsedTimeValue::Relative { seconds, .. } => SystemTime::now()
             .checked_sub(Duration::from_secs(*seconds))
-            .ok_or_else(|| anyhow!("Time calculation underflow"))?,
+            .ok_or_else(|| anyhow!("time calculation underflow"))?,
         ParsedTimeValue::Absolute { unix_millis, .. } => u64::try_from(*unix_millis)
             .ok()
             .and_then(|millis| UNIX_EPOCH.checked_add(Duration::from_millis(millis)))
-            .ok_or_else(|| anyhow!("Absolute date is out of range"))?,
+            .ok_or_else(|| anyhow!("absolute date is out of range"))?,
     })
 }
 
@@ -269,7 +269,7 @@ mod tests {
             result
                 .unwrap_err()
                 .to_string()
-                .contains("Invalid size unit")
+                .contains("invalid size unit")
         );
     }
 
@@ -370,7 +370,7 @@ mod tests {
         let err = parse_modified_predicate("<18446744073709551615y")
             .expect_err("amount * unit seconds overflows u64");
         assert!(
-            err.to_string().contains("Invalid date format"),
+            err.to_string().contains("invalid date format"),
             "overflow must surface as an invalid value: {err}"
         );
     }

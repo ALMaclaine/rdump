@@ -667,7 +667,7 @@ impl std::fmt::Display for SearchMaterializationError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "Failed to materialize {} ({}): {}",
+            "failed to materialize {} ({}): {}",
             self.path.display(),
             self.kind,
             self.message
@@ -3022,7 +3022,7 @@ mod tests {
         assert!(
             err.contains("Permission denied")
                 || err.contains("Operation not permitted")
-                || err.contains("Failed to read file")
+                || err.contains("failed to read file")
         );
 
         fs::set_permissions(&file, permissions).unwrap();

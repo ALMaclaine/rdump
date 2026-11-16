@@ -231,7 +231,7 @@ impl DiscoveryInterrupt {
         {
             return Err(anyhow::Error::new(crate::request::ClassifiedError::new(
                 rdump_contracts::ErrorCode::SearchCancelled,
-                "Search was cancelled during file discovery",
+                "search was cancelled during file discovery",
             )));
         }
         if self
@@ -242,7 +242,7 @@ impl DiscoveryInterrupt {
             return Err(anyhow::Error::new(crate::request::ClassifiedError::new(
                 rdump_contracts::ErrorCode::SearchBudgetExceeded,
                 format!(
-                    "Search exceeded configured time budget of {budget}ms during file discovery"
+                    "search exceeded configured time budget of {budget}ms during file discovery"
                 ),
             )));
         }
@@ -637,7 +637,7 @@ impl SearchBackend for RealFsSearchBackend {
 
     fn stat(&self, path: &Path) -> Result<BackendMetadata> {
         let metadata = std::fs::metadata(path)
-            .with_context(|| format!("Failed to read metadata for {}", path.display()))?;
+            .with_context(|| format!("failed to read metadata for {}", path.display()))?;
         Ok(backend_metadata_from_std(&metadata))
     }
 

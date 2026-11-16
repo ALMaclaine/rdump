@@ -39,8 +39,9 @@ removed (use `rdump-contracts`); `rdump_mcp::search::format_search_text` and
 `RdumpServer::run_custom_stdio` removed; `rdump_mcp::types::SearchArgs` gained 20 fields
 (exhaustively constructible). Checked with cargo-semver-checks 0.51.0 against crates.io
 `rdump` 0.1.11, `rdump-contracts` 0.1.1 and `rdump-mcp` 0.1.0 (seventh pass). Eighth pass:
-additive only (`explain_query_with_runtime_and_cancellation`); MCP wire error codes changed as
-listed under Behavior changes.
+additive only (`explain_query_with_runtime_and_cancellation`); MCP wire error codes and every
+error message's casing changed as listed under Behavior changes (breaking for callers that
+match message text).
 
 ### Behavior changes
 
@@ -227,6 +228,12 @@ listed under Behavior changes.
     `semaphore_wait_millis` is the wait for a search slot (it was the whole request, so any
     search over 200 ms carried a false `queue_overload` warning).
   - A missing root reads "… is not accessible: No such file …" (was "accessible.: No").
+  - Error messages start lowercase and drop a trailing period (Rust API guideline C-GOOD-ERR),
+    e.g. `invalid query syntax: …`, `unknown predicate: 'x'`, `failed to read …`; CLI stderr
+    changes accordingly (`Error: invalid query syntax: …`). Exit codes and error codes are
+    unchanged.
+  - MCP `validate_query` reports a query that does not parse as `query_validation` (was
+    `query_syntax`), the code `search` already used; `query_syntax` is no longer produced.
   - Docs: the runtime guide no longer claims `RDUMP_LOG_DIAGNOSTICS` and
     `RDUMP_SEARCH_CHANNEL_CAPACITY` apply to `rdump-mcp` (it reads neither).
 - **CLI (sixth pass).**

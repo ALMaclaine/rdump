@@ -51,7 +51,7 @@ fn describe(out: &mut impl Write, language: &str) -> Result<()> {
         crate::request::classify_as(
             rdump_contracts::ErrorCode::InvalidRequest,
             anyhow!(
-                "Language '{language}' not supported. Run `rdump lang list` to see available languages."
+                "language '{language}' not supported. Run `rdump lang list` to see available languages"
             ),
         )
     })?;

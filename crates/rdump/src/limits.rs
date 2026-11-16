@@ -106,7 +106,7 @@ pub(crate) fn canonicalize_under(
     let canonical = dunce::canonicalize(path)?;
     if !canonical.starts_with(canonical_root) {
         anyhow::bail!(
-            "Path {} escapes root {}",
+            "path {} escapes root {}",
             canonical.display(),
             canonical_root.display()
         );

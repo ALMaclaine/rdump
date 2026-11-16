@@ -132,7 +132,7 @@ fn read_file_content(backend: &dyn SearchBackend, path: &Path) -> Result<Option<
 
     let bytes = backend
         .read_bytes(path)
-        .with_context(|| format!("Failed to read file {}", path.display()))?;
+        .with_context(|| format!("failed to read file {}", path.display()))?;
     if u64::try_from(bytes.len()).map_or(true, |len| len > MAX_FILE_SIZE) {
         return too_large();
     }
@@ -212,7 +212,7 @@ fn print_json_format(
     let mut outputs = Vec::new();
     for (path, _) in matching_files {
         let Some(content) = read_file_content(backend, path)
-            .with_context(|| format!("Failed to read file for final output: {}", path.display()))?
+            .with_context(|| format!("failed to read file for final output: {}", path.display()))?
         else {
             continue;
         };

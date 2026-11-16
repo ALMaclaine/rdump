@@ -66,7 +66,7 @@ fn invalid_semantic_regex_is_a_query_error() {
     let dir = fixture();
     let _assert = search(dir.path(), "regex", "ext:rs & func:\"(\"")
         .code(2)
-        .stderr(predicate::str::contains("Invalid semantic regex"));
+        .stderr(predicate::str::contains("invalid semantic regex"));
 }
 
 #[test]
@@ -79,7 +79,7 @@ fn oversized_semantic_regex_is_a_query_error() {
         "ext:rs & func:\"(?:[a-z]{1000}){1000}\"",
     )
     .code(2)
-    .stderr(predicate::str::contains("Invalid semantic regex"));
+    .stderr(predicate::str::contains("invalid semantic regex"));
 }
 
 #[test]

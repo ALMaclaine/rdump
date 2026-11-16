@@ -63,7 +63,7 @@ fn dialect_read_failure_is_operational_whatever_the_path_contains() {
     let dir = tempdir().unwrap();
     let _assert = rdump_in(dir.path(), &["query", "dialect", "missing_query.sql"])
         .code(1)
-        .stderr(predicate::str::contains("Failed to read missing_query.sql"));
+        .stderr(predicate::str::contains("failed to read missing_query.sql"));
 }
 
 /// `query dialect` reads through the searched-content size bound.

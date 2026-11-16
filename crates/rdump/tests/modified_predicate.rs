@@ -103,5 +103,5 @@ fn test_invalid_date_format() {
     let dir = setup_relative_fixture();
     let _assert = search(dir.path(), "modified:invalid-date")
         .failure()
-        .stderr(predicate::str::contains("Invalid date format"));
+        .stderr(predicate::str::contains("invalid date format"));
 }

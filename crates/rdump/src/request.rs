@@ -1797,10 +1797,10 @@ pub fn error_envelope(error: ContractError, status: SearchStatus) -> ErrorEnvelo
 ///
 /// [`classify_as`] builds one from another error in one of three ways:
 ///
-/// - A bare message with no cause (for example `anyhow!("Invalid query syntax: ...")`)
+/// - A bare message with no cause (for example `anyhow!("invalid query syntax: ...")`)
 ///   becomes the classified error's own message, so `Display` is unchanged and nothing
 ///   is lost.
-/// - An error with causes (for example `io_err.context("Failed to read file x")`) keeps
+/// - An error with causes (for example `io_err.context("failed to read file x")`) keeps
 ///   its top-level message as `Display` and its causes as
 ///   [`source`](std::error::Error::source): `{err}` reads as before, and every cause,
 ///   including an `io::Error`, is reachable through [`anyhow::Error::chain`] and
@@ -2029,7 +2029,7 @@ mod classification_tests {
             std::io::ErrorKind::PermissionDenied,
             "denied",
         ))
-        .context("Failed to read file src/query.rs");
+        .context("failed to read file src/query.rs");
         assert_eq!(
             classify_error(&io_error).code,
             ErrorCode::SearchExecution,
@@ -2037,7 +2037,7 @@ mod classification_tests {
         );
 
         let parse_error = crate::parser::parse_query("ext:rs & &").expect_err("invalid query");
-        let wrapped = parse_error.context("Failed to plan search");
+        let wrapped = parse_error.context("failed to plan search");
         assert_eq!(
             classify_error(&wrapped).code,
             ErrorCode::QueryValidation,
@@ -2046,7 +2046,7 @@ mod classification_tests {
 
         let budget = anyhow::Error::new(ClassifiedError::new(
             ErrorCode::SearchBudgetExceeded,
-            "Search exceeded configured time budget of 5ms",
+            "search exceeded configured time budget of 5ms",
         ));
         let contract = classify_error(&budget);
         assert_eq!(
@@ -2082,11 +2082,11 @@ mod classification_tests {
                 std::io::ErrorKind::PermissionDenied,
                 "denied",
             ))
-            .context("Failed to read config"),
+            .context("failed to read config"),
         );
         // A chain keeps its own top-level message: `{err}` stays informative.
-        assert_eq!(format!("{with_context}"), "Failed to read config");
-        assert_eq!(format!("{with_context:#}"), "Failed to read config: denied");
+        assert_eq!(format!("{with_context}"), "failed to read config");
+        assert_eq!(format!("{with_context:#}"), "failed to read config: denied");
         assert!(with_context.root_cause().is::<std::io::Error>());
         assert!(
             with_context
@@ -2097,9 +2097,9 @@ mod classification_tests {
 
         let message = classify_as(
             ErrorCode::QueryValidation,
-            anyhow::anyhow!("Invalid query syntax: {}", "x"),
+            anyhow::anyhow!("invalid query syntax: {}", "x"),
         );
-        assert_eq!(format!("{message:#}"), "Invalid query syntax: x");
+        assert_eq!(format!("{message:#}"), "invalid query syntax: x");
         assert_eq!(
             explicit_error_code(&message),
             Some(ErrorCode::QueryValidation)

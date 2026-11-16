@@ -48,7 +48,7 @@ pub fn run_preset(action: PresetAction) -> Result<()> {
         },
         PresetAction::Add { name, query } => {
             let path = config::global_config_path()
-                .ok_or_else(|| anyhow!("Could not determine global config path"))?;
+                .ok_or_else(|| anyhow!("could not determine global config path"))?;
 
             // Rust-OE INPUT-1: config reads are byte-bounded before parsing.
             let mut config = if path.exists() {
@@ -64,11 +64,11 @@ pub fn run_preset(action: PresetAction) -> Result<()> {
         },
         PresetAction::Remove { name } => {
             let path = config::global_config_path()
-                .ok_or_else(|| anyhow!("Could not determine global config path"))?;
+                .ok_or_else(|| anyhow!("could not determine global config path"))?;
 
             if !path.exists() {
                 return Err(not_found(anyhow!(
-                    "Global config file does not exist. No presets to remove."
+                    "global config file does not exist. No presets to remove"
                 )));
             }
 
@@ -80,7 +80,7 @@ pub fn run_preset(action: PresetAction) -> Result<()> {
                 writeln!(out, "Successfully saved config to {saved:?}")?;
             } else {
                 return Err(not_found(anyhow!(
-                    "Preset '{}' not found in global config.",
+                    "preset '{}' not found in global config",
                     escape_human_text(&name)
                 )));
             }

@@ -135,7 +135,7 @@ pub fn validate_predicate_value(key: &PredicateKey, value: &str) -> Result<()> {
     match key {
         PredicateKey::Name => {
             if value.is_empty() {
-                anyhow::bail!("Invalid glob pattern: cannot be empty.");
+                anyhow::bail!("invalid glob pattern: cannot be empty");
             }
             let _pattern = Pattern::new(value)?;
             Ok(())

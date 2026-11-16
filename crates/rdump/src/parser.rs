@@ -273,7 +273,7 @@ impl AstNode {
 fn check_query_bounds(query: &str) -> Result<()> {
     if query.len() > MAX_QUERY_BYTES {
         return Err(anyhow!(
-            "Invalid query syntax: query is {} bytes; the maximum is {MAX_QUERY_BYTES} bytes.",
+            "invalid query syntax: query is {} bytes; the maximum is {MAX_QUERY_BYTES} bytes",
             query.len()
         ));
     }
@@ -286,7 +286,7 @@ fn check_query_bounds(query: &str) -> Result<()> {
                 depth = depth.saturating_add(1);
                 if depth > MAX_QUERY_NESTING {
                     return Err(anyhow!(
-                        "Invalid query syntax: parentheses nest deeper than {MAX_QUERY_NESTING} levels."
+                        "invalid query syntax: parentheses nest deeper than {MAX_QUERY_NESTING} levels"
                     ));
                 }
                 i += 1;
@@ -376,12 +376,12 @@ pub fn parse_query(query: &str) -> Result<AstNode> {
 /// [`parse_query`] without the explicit `QueryValidation` classification.
 fn parse_query_unclassified(query: &str) -> Result<AstNode> {
     if query.trim().is_empty() {
-        return Err(anyhow!("Query cannot be empty."));
+        return Err(anyhow!("query cannot be empty"));
     }
     check_query_bounds(query)?;
 
     let mut pairs =
-        RqlParser::parse(Rule::query, query).map_err(|e| anyhow!("Invalid query syntax:\n{e}"))?;
+        RqlParser::parse(Rule::query, query).map_err(|e| anyhow!("invalid query syntax:\n{e}"))?;
     let predicate_count = pairs
         .clone()
         .flatten()
@@ -389,14 +389,14 @@ fn parse_query_unclassified(query: &str) -> Result<AstNode> {
         .count();
     if predicate_count > MAX_QUERY_PREDICATES {
         return Err(anyhow!(
-            "Invalid query syntax: query has {predicate_count} predicates; the maximum is {MAX_QUERY_PREDICATES}."
+            "invalid query syntax: query has {predicate_count} predicates; the maximum is {MAX_QUERY_PREDICATES}"
         ));
     }
     // Unpack query -> expression to get the token stream for the Pratt parser.
     let expression = pairs
         .next()
         .and_then(|query_pair| query_pair.into_inner().next())
-        .ok_or_else(|| anyhow!("Invalid query syntax: missing expression."))?;
+        .ok_or_else(|| anyhow!("invalid query syntax: missing expression"))?;
     build_ast_from_expression_pairs(expression.into_inner())
 }
 
@@ -418,7 +418,7 @@ fn build_ast_from_expression_pairs(pairs: Pairs<'_, Rule>) -> Result<AstNode> {
         .is_some_and(|p| matches!(p.as_rule(), Rule::AND | Rule::OR))
     {
         return Err(anyhow!(
-            "Invalid query syntax: query cannot start with an operator."
+            "invalid query syntax: query cannot start with an operator"
         ));
     }
 
@@ -428,7 +428,7 @@ fn build_ast_from_expression_pairs(pairs: Pairs<'_, Rule>) -> Result<AstNode> {
         .is_some_and(|p| matches!(p.as_rule(), Rule::AND | Rule::OR))
     {
         return Err(anyhow!(
-            "Invalid query syntax: query cannot end with an operator."
+            "invalid query syntax: query cannot end with an operator"
         ));
     }
 
@@ -442,12 +442,12 @@ fn build_ast_from_expression_pairs(pairs: Pairs<'_, Rule>) -> Result<AstNode> {
         match (last_was_term, current_is_term) {
             (Some(true), true) => {
                 return Err(anyhow!(
-                    "Invalid query syntax: missing logical operator (like '&' or '|') between predicates. Implicit operators are not supported."
+                    "invalid query syntax: missing logical operator (like '&' or '|') between predicates. Implicit operators are not supported"
                 ));
             },
             (Some(false), false) => {
                 return Err(anyhow!(
-                    "Invalid query syntax: consecutive logical operators without a predicate between them."
+                    "invalid query syntax: consecutive logical operators without a predicate between them"
                 ));
             },
             (None | Some(true), false) | (None | Some(false), true) => {},
@@ -463,7 +463,7 @@ fn build_ast_from_expression_pairs(pairs: Pairs<'_, Rule>) -> Result<AstNode> {
             .map_infix(|lhs, op, rhs| {
                 let rule = op.as_rule();
                 let operator = infix_operator(rule).ok_or_else(|| {
-                    anyhow!("Invalid query syntax: unexpected operator rule {rule:?}.")
+                    anyhow!("invalid query syntax: unexpected operator rule {rule:?}")
                 })?;
                 Ok(AstNode::LogicalOp(operator, Box::new(lhs?), Box::new(rhs?)))
             })
@@ -475,7 +475,7 @@ fn build_ast_from_expression_pairs(pairs: Pairs<'_, Rule>) -> Result<AstNode> {
             .map(|message| (*message).to_string())
             .or_else(|| panic_payload.downcast_ref::<String>().cloned())
             .unwrap_or_default();
-        anyhow!("Invalid query syntax: expression could not be parsed. {detail}")
+        anyhow!("invalid query syntax: expression could not be parsed. {detail}")
     })?
 }
 
@@ -515,15 +515,15 @@ fn build_ast_from_term(pair: Pair<'_, Rule>) -> Result<AstNode> {
                 let mut predicate_parts = inner_predicate.into_inner();
                 let key_pair = predicate_parts
                     .next()
-                    .ok_or_else(|| anyhow!("Missing key in predicate for rule {inner_rule:?}"))?;
+                    .ok_or_else(|| anyhow!("missing key in predicate for rule {inner_rule:?}"))?;
                 let value_pair = predicate_parts.next().ok_or_else(|| {
-                    anyhow!("Missing value in predicate for key '{}'", key_pair.as_str())
+                    anyhow!("missing value in predicate for key '{}'", key_pair.as_str())
                 })?;
                 let key = PredicateKey::from(key_pair.as_str());
                 let value = unescape_value(value_pair.as_str());
                 Ok(AstNode::Predicate(key, value))
             } else {
-                Err(anyhow!("Invalid predicate: empty inner rule"))
+                Err(anyhow!("invalid predicate: empty inner rule"))
             }
         },
         Rule::expression => {
@@ -534,11 +534,11 @@ fn build_ast_from_term(pair: Pair<'_, Rule>) -> Result<AstNode> {
             let mut inner = pair.into_inner();
             let first = inner
                 .next()
-                .ok_or_else(|| anyhow!("Invalid query syntax: empty term."))?;
+                .ok_or_else(|| anyhow!("invalid query syntax: empty term"))?;
             if first.as_rule() == Rule::NOT {
                 let factor = inner
                     .next()
-                    .ok_or_else(|| anyhow!("Invalid query syntax: negation without operand."))?;
+                    .ok_or_else(|| anyhow!("invalid query syntax: negation without operand"))?;
                 let ast = build_ast_from_term(factor)?;
                 Ok(AstNode::Not(Box::new(ast)))
             } else {
@@ -549,7 +549,7 @@ fn build_ast_from_term(pair: Pair<'_, Rule>) -> Result<AstNode> {
             let inner = pair
                 .into_inner()
                 .next()
-                .ok_or_else(|| anyhow!("Invalid query syntax: empty group."))?;
+                .ok_or_else(|| anyhow!("invalid query syntax: empty group"))?;
             build_ast_from_term(inner)
         },
         Rule::EOI
@@ -565,7 +565,7 @@ fn build_ast_from_term(pair: Pair<'_, Rule>) -> Result<AstNode> {
         | Rule::OR
         | Rule::NOT
         | Rule::KEYWORD_CHAR
-        | Rule::WHITESPACE => Err(anyhow!("Unknown primary rule: {rule:?}")),
+        | Rule::WHITESPACE => Err(anyhow!("unknown primary rule: {rule:?}")),
     }
 }
 
@@ -773,26 +773,26 @@ mod tests {
     fn test_error_on_missing_value() {
         let result = parse_query("ext:");
         let err = result.unwrap_err();
-        assert!(err.to_string().contains("Invalid query syntax:"));
+        assert!(err.to_string().contains("invalid query syntax:"));
     }
 
     #[test]
     fn test_error_on_unclosed_parenthesis() {
         let result = parse_query("(ext:rs | path:src");
         let err = result.unwrap_err();
-        assert!(err.to_string().contains("Invalid query syntax:"));
+        assert!(err.to_string().contains("invalid query syntax:"));
     }
 
     #[test]
     fn test_error_on_empty_query() {
         let result = parse_query("");
-        assert_eq!(result.unwrap_err().to_string(), "Query cannot be empty.");
+        assert_eq!(result.unwrap_err().to_string(), "query cannot be empty");
     }
 
     #[test]
     fn test_error_on_whitespace_query() {
         let result = parse_query("   ");
-        assert_eq!(result.unwrap_err().to_string(), "Query cannot be empty.");
+        assert_eq!(result.unwrap_err().to_string(), "query cannot be empty");
     }
 
     #[test]
@@ -1040,7 +1040,7 @@ mod tests {
         let rejected = parse_query(&nested(MAX_QUERY_NESTING + 1))
             .expect_err("depth beyond the limit must be rejected");
         assert!(
-            rejected.to_string().starts_with("Invalid query syntax"),
+            rejected.to_string().starts_with("invalid query syntax"),
             "unexpected error: {rejected}"
         );
     }
@@ -1065,7 +1065,7 @@ mod tests {
         let rejected = parse_query(&chain(MAX_QUERY_PREDICATES + 1))
             .expect_err("too many predicates must be rejected");
         assert!(
-            rejected.to_string().starts_with("Invalid query syntax")
+            rejected.to_string().starts_with("invalid query syntax")
                 && rejected.to_string().contains("predicates"),
             "unexpected error: {rejected}"
         );
@@ -1088,7 +1088,7 @@ mod tests {
         let over_limit = format!("{at_limit}a");
         let rejected = parse_query(&over_limit).expect_err("oversized query must be rejected");
         assert!(
-            rejected.to_string().starts_with("Invalid query syntax")
+            rejected.to_string().starts_with("invalid query syntax")
                 && rejected.to_string().contains("bytes"),
             "unexpected error: {rejected}"
         );
@@ -1126,7 +1126,7 @@ mod tests {
         ] {
             let rejected = parse_query(query).expect_err("consecutive operators must fail");
             assert!(
-                rejected.to_string().starts_with("Invalid query syntax"),
+                rejected.to_string().starts_with("invalid query syntax"),
                 "unexpected error for {query:?}: {rejected}"
             );
         }

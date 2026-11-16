@@ -120,7 +120,7 @@ fn query_why_no_results_reports_invalid_query_instead_of_bailing() {
         .args(["query", "why-no-results", "ext:rs func:main"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Invalid query."))
+        .stdout(predicate::str::contains("invalid query"))
         .stdout(predicate::str::contains("explicit '&' or '|' operators"));
 }
 

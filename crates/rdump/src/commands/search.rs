@@ -357,7 +357,7 @@ fn validate_env_values(lookup: impl Fn(&str) -> Option<std::ffi::OsString>) -> R
         crate::request::classify_as(
             ErrorCode::InvalidRequest,
             anyhow::anyhow!(
-                "Invalid {name}={}: expected {expected}",
+                "invalid {name}={}: expected {expected}",
                 formatter::escape_human_text(&value.to_string_lossy())
             ),
         )
@@ -409,7 +409,7 @@ fn validate_language_override(args: &SearchArgs) -> Result<()> {
     Err(crate::request::classify_as(
         ErrorCode::InvalidRequest,
         anyhow::anyhow!(
-            "Unknown --language-override '{}'; run `rdump lang list` for supported languages",
+            "unknown --language-override '{}'; run `rdump lang list` for supported languages",
             formatter::escape_human_text(language)
         ),
     ))
@@ -534,7 +534,7 @@ fn write_to_file(
         return Err(crate::request::classify_as(
             ErrorCode::InvalidRequest,
             anyhow::anyhow!(
-                "Refusing to write output to {}: it is not a regular file or a character device",
+                "refusing to write output to {}: it is not a regular file or a character device",
                 formatter::escape_human_text(&destination.display().to_string())
             ),
         ));

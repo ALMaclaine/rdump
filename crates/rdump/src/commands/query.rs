@@ -363,12 +363,12 @@ fn read_dialect_input(path: &Path) -> Result<String> {
     use std::io::Read as _;
     let limit = crate::limits::MAX_FILE_SIZE;
     let file = match crate::backend::open_regular_file(path, true)
-        .with_context(|| format!("Failed to read {}", path.display()))?
+        .with_context(|| format!("failed to read {}", path.display()))?
     {
         RegularRead::Regular((file, _metadata)) => file,
         RegularRead::Missing => {
             return Err(anyhow!(io::Error::from(io::ErrorKind::NotFound)))
-                .with_context(|| format!("Failed to read {}", path.display()));
+                .with_context(|| format!("failed to read {}", path.display()));
         },
         RegularRead::NotRegular | RegularRead::TooLarge => {
             return Err(crate::request::classify_as(
@@ -384,7 +384,7 @@ fn read_dialect_input(path: &Path) -> Result<String> {
     let _read = file
         .take(limit.saturating_add(1))
         .read_to_string(&mut text)
-        .with_context(|| format!("Failed to read {}", path.display()))?;
+        .with_context(|| format!("failed to read {}", path.display()))?;
     if u64::try_from(text.len()).map_or(true, |len| len > limit) {
         return Err(anyhow!(
             "{} exceeds the maximum size of {limit} bytes",

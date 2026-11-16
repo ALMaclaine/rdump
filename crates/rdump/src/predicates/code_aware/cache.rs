@@ -43,7 +43,7 @@ pub(super) fn compiled_query(
 
     let compiled = Arc::new(
         Query::new(&profile.language, query)
-            .with_context(|| format!("Failed to compile tree-sitter query for key {key:?}"))?,
+            .with_context(|| format!("failed to compile tree-sitter query for key {key:?}"))?,
     );
 
     let mut cache = QUERY_CACHE.write().unwrap_or_else(PoisonError::into_inner);

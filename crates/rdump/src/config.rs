@@ -341,7 +341,7 @@ fn check_candidate(path: &Path, scope: ConfigScope) -> Result<CandidateCheck> {
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(CandidateCheck::Missing),
         Err(err) => {
             return Err(anyhow::Error::new(err)
-                .context(format!("Failed to inspect config at {}", path.display())));
+                .context(format!("failed to inspect config at {}", path.display())));
         },
     };
     let ignored = |code: &str, why: &str| {
@@ -597,7 +597,7 @@ pub(crate) fn join_named_presets(
         let resolved = resolved_presets.get(name).ok_or_else(|| {
             crate::request::classify_as(
                 rdump_contracts::ErrorCode::InvalidRequest,
-                anyhow!("Preset '{name}' not found"),
+                anyhow!("preset '{name}' not found"),
             )
         })?;
         expansion
@@ -606,7 +606,7 @@ pub(crate) fn join_named_presets(
                 crate::request::classify_as(
                     rdump_contracts::ErrorCode::QueryValidation,
                     anyhow!(
-                        "Invalid query: the requested presets expand to more than {}",
+                        "invalid query: the requested presets expand to more than {}",
                         limit.describe()
                     ),
                 )
@@ -640,7 +640,7 @@ pub fn save_config(config: &Config) -> Result<()> {
 /// Fails if the path cannot be determined, the directory cannot be created, serialization
 /// fails, or writing/renaming the file fails.
 pub fn save_config_at(config: &Config) -> Result<PathBuf> {
-    let path = global_config_path().ok_or_else(|| anyhow!("Could not determine config path"))?;
+    let path = global_config_path().ok_or_else(|| anyhow!("could not determine config path"))?;
     save_config_to(config, &path)?;
     Ok(path)
 }
@@ -657,17 +657,17 @@ fn save_config_to(config: &Config, path: &Path) -> Result<()> {
     {
         if fs::symlink_metadata(parent).is_ok_and(|metadata| metadata.file_type().is_symlink()) {
             return Err(anyhow!(
-                "Refusing to write config through symlinked directory {}",
+                "refusing to write config through symlinked directory {}",
                 parent.display()
             ));
         }
         fs::create_dir_all(parent)
-            .with_context(|| format!("Failed to create config directory at {parent:?}"))?;
+            .with_context(|| format!("failed to create config directory at {parent:?}"))?;
     }
     if fs::symlink_metadata(path).is_ok() {
         let existing = load_config_text(path)?;
         let unknown = unknown_config_keys(&existing)
-            .with_context(|| format!("Failed to check existing config {}", path.display()))?;
+            .with_context(|| format!("failed to check existing config {}", path.display()))?;
         if !unknown.is_empty() {
             return Err(anyhow!(
                 "Refusing to rewrite {}: it has keys rdump does not manage ({}); edit the file \
@@ -686,7 +686,7 @@ fn save_config_to(config: &Config, path: &Path) -> Result<()> {
         writer.write_all(toml_string.as_bytes())?;
         Ok(())
     })
-    .with_context(|| format!("Failed to write global config to {path:?}"))
+    .with_context(|| format!("failed to write global config to {path:?}"))
 }
 
 /// Reads and parses one configuration file through the [`MAX_CONFIG_FILE_BYTES`] budget.
@@ -698,7 +698,7 @@ fn save_config_to(config: &Config, path: &Path) -> Result<()> {
 pub fn load_config_file(path: &Path) -> Result<Config> {
     match check_candidate(path, ConfigScope::Global)? {
         CandidateCheck::Readable => parse_config_file(path, ConfigScope::Global),
-        CandidateCheck::Missing => Err(anyhow!("Config at {} does not exist", path.display())),
+        CandidateCheck::Missing => Err(anyhow!("config at {} does not exist", path.display())),
         CandidateCheck::Ignored(diagnostic) => Err(anyhow!(diagnostic.message)),
     }
 }
@@ -707,7 +707,7 @@ pub fn load_config_file(path: &Path) -> Result<Config> {
 fn load_config_text(path: &Path) -> Result<String> {
     match check_candidate(path, ConfigScope::Global)? {
         CandidateCheck::Readable => read_bounded_config(path, ConfigScope::Global),
-        CandidateCheck::Missing => Err(anyhow!("Config at {} does not exist", path.display())),
+        CandidateCheck::Missing => Err(anyhow!("config at {} does not exist", path.display())),
         CandidateCheck::Ignored(diagnostic) => Err(anyhow!(diagnostic.message)),
     }
 }
@@ -717,9 +717,9 @@ fn load_config_text(path: &Path) -> Result<String> {
 ///
 /// The `extends` and `presets` aliases of a preset's `includes` count as known.
 fn unknown_config_keys(text: &str) -> Result<Vec<String>> {
-    let original: toml::Table = toml::from_str(text).context("Invalid TOML")?;
-    let parsed: Config = toml::from_str(text).context("Invalid TOML")?;
-    let round_trip = toml::Table::try_from(&parsed).context("Failed to serialize config")?;
+    let original: toml::Table = toml::from_str(text).context("invalid TOML")?;
+    let parsed: Config = toml::from_str(text).context("invalid TOML")?;
+    let round_trip = toml::Table::try_from(&parsed).context("failed to serialize config")?;
     let mut unknown = Vec::new();
     collect_unknown_keys(&original, &round_trip, "", &mut unknown);
     Ok(unknown)
@@ -790,7 +790,7 @@ fn load_layers_for_dir(start_dir: &Path, global_path: Option<&Path>) -> Result<L
 fn parse_config_file(path: &Path, scope: ConfigScope) -> Result<Config> {
     let text = read_bounded_config(path, scope)?;
     let config: Config =
-        toml::from_str(&text).with_context(|| format!("Invalid TOML in {}", path.display()))?;
+        toml::from_str(&text).with_context(|| format!("invalid TOML in {}", path.display()))?;
     Ok(config)
 }
 
@@ -804,22 +804,22 @@ fn read_bounded_config(path: &Path, scope: ConfigScope) -> Result<String> {
     use crate::backend::RegularRead;
     let follow_symlinks = matches!(scope, ConfigScope::Global);
     let (file, metadata) = match crate::backend::open_regular_file(path, follow_symlinks)
-        .with_context(|| format!("Failed to read config at {path:?}"))?
+        .with_context(|| format!("failed to read config at {path:?}"))?
     {
         RegularRead::Regular(opened) => opened,
         RegularRead::Missing => {
-            return Err(anyhow!("Config at {} does not exist", path.display()));
+            return Err(anyhow!("config at {} does not exist", path.display()));
         },
         RegularRead::NotRegular | RegularRead::TooLarge => {
             return Err(anyhow!(
-                "Config at {} is not a regular file (or changed while it was opened)",
+                "config at {} is not a regular file (or changed while it was opened)",
                 path.display()
             ));
         },
     };
     if !owned_by_current_user(&metadata) {
         return Err(anyhow!(
-            "Config at {} is owned by another user",
+            "config at {} is owned by another user",
             path.display()
         ));
     }
@@ -827,14 +827,14 @@ fn read_bounded_config(path: &Path, scope: ConfigScope) -> Result<String> {
     let _read = file
         .take(MAX_CONFIG_FILE_BYTES.saturating_add(1))
         .read_to_end(&mut bytes)
-        .with_context(|| format!("Failed to read config at {path:?}"))?;
+        .with_context(|| format!("failed to read config at {path:?}"))?;
     if !u64::try_from(bytes.len()).is_ok_and(|len| len <= MAX_CONFIG_FILE_BYTES) {
         return Err(anyhow!(
-            "Config at {} exceeds the maximum size of {MAX_CONFIG_FILE_BYTES} bytes",
+            "config at {} exceeds the maximum size of {MAX_CONFIG_FILE_BYTES} bytes",
             path.display()
         ));
     }
-    String::from_utf8(bytes).with_context(|| format!("Config at {path:?} is not valid UTF-8"))
+    String::from_utf8(bytes).with_context(|| format!("config at {path:?} is not valid UTF-8"))
 }
 
 fn resolve_all_presets(
@@ -901,7 +901,7 @@ fn resolve_preset(
     }
 
     let Some(layered) = presets.get(name) else {
-        return Err(anyhow!("Preset '{name}' not found"));
+        return Err(anyhow!("preset '{name}' not found"));
     };
 
     if visiting.len() > MAX_PRESET_INCLUDE_DEPTH && !visiting.contains(name) {
@@ -913,14 +913,14 @@ fn resolve_preset(
     if !visiting.insert(name.to_string()) {
         let cycle = visiting.iter().cloned().collect::<Vec<_>>().join(" -> ");
         return Err(anyhow!(
-            "Preset reference cycle detected: {cycle} -> {name}"
+            "preset reference cycle detected: {cycle} -> {name}"
         ));
     }
 
     let spec = layered.definition.as_spec();
     if !spec.has_query_or_includes() {
         return Err(anyhow!(
-            "Preset '{name}' must define a query or include at least one other preset"
+            "preset '{name}' must define a query or include at least one other preset"
         ));
     }
 
@@ -956,7 +956,7 @@ fn resolve_preset(
         // A preset's invalid query is a configuration error, not an invalid request, so
         // replace the parser's `QueryValidation` class rather than inherit it.
         let _validated = crate::parser::parse_query(query).map_err(|err| {
-            classify_config_error(anyhow!("Preset '{name}' has an invalid query: {err:#}"))
+            classify_config_error(anyhow!("preset '{name}' has an invalid query: {err:#}"))
         })?;
         expansion.add_to_preset(name, query, 1)?;
         clauses.push(format!("({query})"));

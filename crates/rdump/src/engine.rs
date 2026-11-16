@@ -107,7 +107,7 @@ pub(crate) struct FileEvaluationError {
 
 impl fmt::Display for FileEvaluationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Error {} {}", self.stage, self.path.display())
+        write!(f, "error {} {}", self.stage, self.path.display())
     }
 }
 
@@ -706,7 +706,7 @@ fn budget_error(clock: &SearchClock) -> Option<anyhow::Error> {
     Some(anyhow::Error::new(ClassifiedError::new(
         ErrorCode::SearchBudgetExceeded,
         format!(
-            "Search exceeded configured time budget of {}ms",
+            "search exceeded configured time budget of {}ms",
             budget.as_millis()
         ),
     )))
@@ -715,7 +715,7 @@ fn budget_error(clock: &SearchClock) -> Option<anyhow::Error> {
 fn strict_path_error(path: &Path) -> anyhow::Error {
     anyhow::Error::new(ClassifiedError::new(
         ErrorCode::SearchExecution,
-        format!("Strict path resolution failed for {}", path.display()),
+        format!("strict path resolution failed for {}", path.display()),
     ))
 }
 
@@ -745,9 +745,9 @@ pub(crate) fn validate_ast_predicates(
         AstNode::Predicate(key, value) => {
             if !registry.contains_key(key) {
                 if let PredicateKey::Other(name) = key {
-                    return Err(anyhow!("Unknown predicate: '{name}'"));
+                    return Err(anyhow!("unknown predicate: '{name}'"));
                 }
-                return Err(anyhow!("Unknown predicate: '{}'", key.as_ref()));
+                return Err(anyhow!("unknown predicate: '{}'", key.as_ref()));
             }
             predicates::validate_predicate_value(key, value)?;
             if is_semantic_key(key) {

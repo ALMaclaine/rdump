@@ -35,7 +35,7 @@ impl fmt::Display for ParseDeadlineExceeded {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "Tree-sitter parsing of {} stopped at its time budget",
+            "tree-sitter parsing of {} stopped at its time budget",
             self.path.display()
         )
     }
@@ -315,7 +315,7 @@ impl FileContext {
                         path: self.path.clone(),
                     }));
                 },
-                None => return Err(anyhow!("Tree-sitter failed to parse {path_display}")),
+                None => return Err(anyhow!("tree-sitter failed to parse {path_display}")),
             };
             self.tree_language_key = Some(language_key.to_string());
             self.parse_permit = Some(permit);

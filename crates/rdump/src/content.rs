@@ -342,7 +342,7 @@ pub fn load_search_content_with_backend(
 
     let bytes = backend
         .read_bytes(resolved_path)
-        .with_context(|| format!("Failed to read file {}", display_path.display()))?;
+        .with_context(|| format!("failed to read file {}", display_path.display()))?;
     if u64::try_from(bytes.len()).map_or(true, |len| len > MAX_FILE_SIZE) {
         return Ok(too_large(display_path));
     }

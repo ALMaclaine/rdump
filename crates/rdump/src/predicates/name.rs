@@ -15,7 +15,7 @@ impl PredicateEvaluator for NameEvaluator {
         value: &str,
     ) -> Result<MatchResult> {
         if value.is_empty() {
-            return Err(anyhow!("Invalid glob pattern: cannot be empty."));
+            return Err(anyhow!("invalid glob pattern: cannot be empty"));
         }
 
         let file_name = context

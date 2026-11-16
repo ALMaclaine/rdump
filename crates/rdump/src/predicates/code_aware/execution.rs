@@ -109,7 +109,7 @@ pub(crate) fn compile_semantic_pattern(
     match mode {
         SemanticMatchMode::Regex => crate::predicates::build_bounded_regex(value)
             .map(Some)
-            .map_err(|err| err.context(format!("Invalid semantic regex {value:?}"))),
+            .map_err(|err| err.context(format!("invalid semantic regex {value:?}"))),
         SemanticMatchMode::Wildcard => {
             if value == "." || value == "*" {
                 return Ok(None);
@@ -119,7 +119,7 @@ pub(crate) fn compile_semantic_pattern(
                 .replace("\\?", ".");
             crate::predicates::build_bounded_regex(&format!("^{pattern}$"))
                 .map(Some)
-                .map_err(|err| err.context(format!("Invalid semantic wildcard {value:?}")))
+                .map_err(|err| err.context(format!("invalid semantic wildcard {value:?}")))
         },
         SemanticMatchMode::Exact
         | SemanticMatchMode::CaseInsensitive
@@ -272,7 +272,7 @@ fn fallback_execution_plan(
                 ),
             );
             return Err(anyhow::anyhow!(
-                "Strict SQL mode: failed to parse {} with {}: {}",
+                "strict SQL mode: failed to parse {} with {}: {}",
                 context.path.display(),
                 profile_key,
                 err
@@ -320,7 +320,7 @@ fn fallback_execution_plan(
                     );
                     if settings.semantic_strict {
                         return Err(anyhow::anyhow!(
-                            "Strict semantic mode: failed to parse {} with {} and generic SQL fallback: {err}; {fallback_err}",
+                            "strict semantic mode: failed to parse {} with {} and generic SQL fallback: {err}; {fallback_err}",
                             context.path.display(),
                             profile_key
                         ));
@@ -344,7 +344,7 @@ fn fallback_execution_plan(
         );
         if settings.semantic_strict {
             return Err(anyhow::anyhow!(
-                "Strict semantic mode: failed to parse {} with {} and no SQL fallback was available: {}",
+                "strict semantic mode: failed to parse {} with {} and no SQL fallback was available: {}",
                 context.path.display(),
                 profile_key,
                 err
@@ -362,7 +362,7 @@ fn fallback_execution_plan(
     );
     if settings.semantic_strict {
         return Err(anyhow::anyhow!(
-            "Strict semantic mode: failed to parse {}: {}",
+            "strict semantic mode: failed to parse {}: {}",
             context.path.display(),
             err
         ));

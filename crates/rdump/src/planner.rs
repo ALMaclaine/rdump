@@ -471,11 +471,11 @@ pub fn resolve_effective_query_details(
 
     let effective_query = final_query.ok_or_else(|| {
         empty_query_error(anyhow!(
-            "Empty query. Please provide a query or use a preset."
+            "empty query. Please provide a query or use a preset"
         ))
     })?;
     if effective_query.trim().is_empty() {
-        return Err(empty_query_error(anyhow!("Empty query.")));
+        return Err(empty_query_error(anyhow!("empty query")));
     }
 
     Ok(EffectiveQuery {

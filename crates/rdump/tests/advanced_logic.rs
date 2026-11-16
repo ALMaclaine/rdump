@@ -111,7 +111,7 @@ fn test_behavior_on_unknown_predicate() {
     let _assert = cmd
         .assert()
         .failure()
-        .stderr(predicate::str::contains("Unknown predicate: 'nonexistent'"));
+        .stderr(predicate::str::contains("unknown predicate: 'nonexistent'"));
 }
 
 #[test]
@@ -178,5 +178,5 @@ fn test_empty_name_predicate_fails_gracefully() {
     let _assert = cmd
         .assert()
         .failure()
-        .stderr(predicate::str::contains("Invalid glob pattern"));
+        .stderr(predicate::str::contains("invalid glob pattern"));
 }

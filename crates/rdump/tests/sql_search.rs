@@ -94,7 +94,7 @@ fn test_sql_strict_fails_on_wrong_dialect_instead_of_falling_back() {
         .arg("--sql-strict")
         .assert()
         .failure()
-        .stderr(predicate::str::contains("Strict SQL mode"));
+        .stderr(predicate::str::contains("strict SQL mode"));
 }
 
 #[test]

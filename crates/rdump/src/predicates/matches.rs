@@ -30,7 +30,7 @@ impl PredicateEvaluator for MatchesEvaluator {
                 .strip_suffix('\n')
                 .map_or(raw_line, |l| l.strip_suffix('\r').unwrap_or(l));
             if i % 100 == 0 && start.elapsed() > MAX_REGEX_EVAL_DURATION {
-                anyhow::bail!("Regex evaluation timed out");
+                anyhow::bail!("regex evaluation timed out");
             }
             if re.is_match(line) {
                 let end_byte = start_byte + line.len();

@@ -159,7 +159,7 @@ themselves in a child process with `Command::env` (`tests/common.rs` `run_in_chi
 - Deeply nested or very long queries overflowed the stack and aborted the process (reproduced at
   ~1,000 nested parentheses and a 10,000-term chain). `parser::parse_query` now enforces
   `MAX_QUERY_BYTES` (64 KiB), `MAX_QUERY_NESTING` (64), and `MAX_QUERY_PREDICATES` (1,024) before
-  any recursion; rejections are "Invalid query syntax" (CLI exit 2). Nesting 64 (not 256) because
+  any recursion; rejections are "invalid query syntax" (CLI exit 2). Nesting 64 (not 256) because
   256 overflowed 2 MiB worker-thread stacks in debug builds.
 - `fuzz/` adds cargo-fuzz target `rql_parse` (invariants: no panic/abort; every rejection is
   classified; accepted queries normalize to a re-parseable form). Its first runs found three
@@ -509,12 +509,17 @@ Decisions recorded in this pass:
 
 - **Same-thread parse-gate admission:** a caller that deliberately holds several cached trees on
   one thread can exceed the 10 MiB capacity; preferred to a self-deadlock.
-- **Parse errors keep two codes:** `validate_query` reports `query_syntax`, `search` reports
-  `query_validation`; unifying them changes the wire contract (owner decision).
+- **One code for parse errors (owner decision, 2026-11-16):** `validate_query` reports
+  `query_validation`, as `search` does; `ErrorCode::QuerySyntax` is kept for older payloads but
+  no longer produced.
 - **Unknown resources keep `-32004`** (turbomcp); `-32002` would misuse turbomcp's
   tool-failure kind.
-- **Library error messages stay capitalised** (API guideline C-GOOD-ERR): changing them breaks
-  exact-text stderr tests and consumers; deferred to a deliberate message pass.
+- **Error messages are lowercase without a trailing period (owner decision, 2026-11-16; API
+  guideline C-GOOD-ERR):** 100 construction sites in `rdump` (`anyhow!`/`bail!`/`context`,
+  `ClassifiedError::new`, error `Display` impls) and one in `rdump-mcp`. Later sentences inside
+  a message keep their capital (`… not supported. Run `rdump lang list` …`); report text and
+  MCP tool-result text (`Search failed: …`, `Invalid query.`) are not error values and are
+  unchanged.
 
 ## Open gaps and accepted risks
 

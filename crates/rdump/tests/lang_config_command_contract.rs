@@ -71,7 +71,7 @@ fn lang_describe_rejects_an_unknown_language() {
     let dir = project();
     let _assert = rdump_in(dir.path(), &["lang", "describe", "klingon"])
         .failure()
-        .stderr(predicate::str::contains("Language 'klingon' not supported"));
+        .stderr(predicate::str::contains("language 'klingon' not supported"));
 }
 
 #[test]

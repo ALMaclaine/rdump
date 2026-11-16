@@ -321,7 +321,7 @@ fn print_find_paths(
     for path in paths {
         let metadata = backend
             .stat(path)
-            .with_context(|| format!("Failed to read metadata for {}", path.display()))?;
+            .with_context(|| format!("failed to read metadata for {}", path.display()))?;
         let size_str = format_size(metadata.size_bytes);
         let time_str = metadata
             .modified_unix_millis

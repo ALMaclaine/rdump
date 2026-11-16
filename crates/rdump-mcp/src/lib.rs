@@ -2957,7 +2957,7 @@ mod tests {
                     std::io::ErrorKind::PermissionDenied,
                     "denied",
                 ))
-                .context(format!("Failed to read {}", path.display())));
+                .context(format!("failed to read {}", path.display())));
             }
             self.inner.read_bytes(path)
         }

@@ -337,7 +337,7 @@ mod contract {
         );
         let err = stderr(&output);
         assert_eq!(output.status.code(), Some(2), "{err}");
-        assert!(err.contains("Refusing to write output"), "{err}");
+        assert!(err.contains("refusing to write output"), "{err}");
 
         // A character device is still written directly.
         let devnull = rdump(
