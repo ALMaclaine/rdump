@@ -38,10 +38,10 @@ fn xml_format_writes_one_document_per_result() {
     assert_eq!(
         xml,
         "<documents>\n\
-         <document index=\"1\" path=\"./a.rs\" language=\"rust\" matches=\"1\">\n\
+         <document index=\"1\" path=\"./a.rs\" language=\"rust\" matches=\"1\" tokens=\"4\">\n\
          <content><![CDATA[fn main() {}\n]]></content>\n\
          </document>\n\
-         <document index=\"2\" path=\"./b.py\" language=\"python\" matches=\"1\">\n\
+         <document index=\"2\" path=\"./b.py\" language=\"python\" matches=\"1\" tokens=\"6\">\n\
          <content><![CDATA[def main():\n    pass\n]]></content>\n\
          </document>\n\
          </documents>\n"

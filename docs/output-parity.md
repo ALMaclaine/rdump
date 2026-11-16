@@ -46,7 +46,8 @@ This document defines the intended audience and safety behavior of each `rdump` 
 
 `xml`
 - Audience: LLM prompts (one `<document>` per file under `<documents>`)
-- Truncation: none beyond content-safety policy; footer notes become `<note>` elements inside the root
+- Truncation: none beyond content-safety policy and `--token-budget`; footer notes become `<note>` elements inside the root
+- Tokens: each loaded document carries `tokens`, the `bytes_div_4` estimate of its text
 - Content policy: full content in CDATA when allowed; withheld files are empty `<document/>` elements with `content_state`; the output is always well-formed, so file text cannot close its own `<content>`, and characters XML 1.0 forbids become U+FFFD, counted in `replaced_chars`
 
 ## MCP

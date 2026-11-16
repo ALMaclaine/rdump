@@ -4,7 +4,8 @@
 //! result, with the file text in `<content>`. The output is always well-formed XML 1.0,
 //! whatever the file contains: attribute values are escaped, file text goes in CDATA with
 //! any `]]>` split across two sections, and characters XML 1.0 cannot represent are replaced
-//! with U+FFFD (the count is reported in the `replaced_chars` attribute). A file therefore
+//! with U+FFFD (the count is reported in the `replaced_chars` attribute). `tokens` is the
+//! [`crate::tokens`] estimate of the document's text. A file therefore
 //! cannot close its own `<content>` or `<document>` and inject sibling elements.
 
 use anyhow::Result;
@@ -55,6 +56,11 @@ pub(super) fn print_xml_results(
         if replaced > 0 {
             write!(start_tag, " replaced_chars=\"{replaced}\"")?;
         }
+        write!(
+            start_tag,
+            " tokens=\"{}\"",
+            crate::tokens::estimate_tokens(&text)
+        )?;
         writeln!(writer, "{start_tag}>")?;
         writeln!(writer, "<content>{}</content>", cdata(&text))?;
         writeln!(writer, "</document>")?;
@@ -308,13 +314,21 @@ mod tests {
     fn replaced_characters_are_counted_on_the_document() {
         let xml = render(&[result("a.rs", "a\u{1b}[31mb\u{b}\n")], &[]);
         assert!(
-            xml.contains("<document index=\"1\" path=\"a.rs\" language=\"rust\" matches=\"0\" replaced_chars=\"2\">"),
+            xml.contains("<document index=\"1\" path=\"a.rs\" language=\"rust\" matches=\"0\" replaced_chars=\"2\" tokens=\"4\">"),
             "{xml}"
         );
         assert!(
             xml.contains("<![CDATA[a\u{FFFD}[31mb\u{FFFD}\n]]>"),
             "{xml}"
         );
+    }
+
+    #[test]
+    fn each_document_carries_the_token_estimate_of_its_text() {
+        let text = "fn main() {}\n".repeat(10);
+        let xml = render(&[result("a.rs", &text)], &[]);
+        let expected = format!(" tokens=\"{}\">", crate::tokens::estimate_tokens(&text));
+        assert!(xml.contains(&expected), "{xml}");
     }
 
     #[test]

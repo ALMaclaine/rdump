@@ -433,7 +433,7 @@ The primary command. Can be omitted (`rdump search "ext:rs"` is the same as `rdu
 | `hunks` | **(Default)** Shows only the matching code blocks, with optional context. |
 | `markdown`| Wraps results in Markdown, useful for reports. |
 | `json` | Machine-readable JSON output with file paths and content. |
-| `xml` | `<documents>` with one `<document>` per file (path, language, match count) and the text in CDATA, laid out for LLM prompts. Always well-formed: a file cannot close its own `<content>`, and characters XML 1.0 forbids become U+FFFD (counted in `replaced_chars`). |
+| `xml` | `<documents>` with one `<document>` per file (path, language, match count, estimated tokens) and the text in CDATA, laid out for LLM prompts. Always well-formed: a file cannot close its own `<content>`, and characters XML 1.0 forbids become U+FFFD (counted in `replaced_chars`). |
 | `paths` | A simple, newline-separated list of matching file paths. Perfect for piping. |
 | `cat` | Concatenated content of all matching files. |
 | `find` | `ls -l`-style output with permissions, size, modified date, and path. |
