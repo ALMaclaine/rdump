@@ -29,6 +29,7 @@ rdump config show
 
 - Use `--skip-errors` or `--fail-fast` to choose partial-failure behavior explicitly.
 - Use `--execution-budget-ms` and `--semantic-budget-ms` to make time limits part of the supported contract.
+- Use `--token-budget N` to stop output at about `N` estimated tokens (bytes ÷ 4; the first file is always shown). The cut is reported on stderr; add `--fail-over-budget` to exit 3 instead of 0.
 - Use `--time-format iso` or `--time-format utc` with `--format find` for deterministic scripting output.
 - Use `--color never` as the no-highlight profile for scripting or plain-text logs.
 
@@ -398,6 +399,8 @@ The primary command. Always name it: `rdump search "ext:rs"` (there is no defaul
 | `--output <PATH>` | `-o` | Writes output to a file instead of the console. |
 | `--find` | | Shorthand for `--format=find`. |
 | `--line-numbers` | | Shows line numbers. |
+| `--token-budget <TOKENS>` | | Stops output once about `TOKENS` estimated tokens are written (bytes ÷ 4, measured on the rendered output; `--format json` counts the results' text). The first file is always shown; a cut is reported on stderr. |
+| `--fail-over-budget` | | Exits with status 3 when `--token-budget` cut the results. Requires `--token-budget`. |
 | `--color <WHEN>` | | When to use syntax highlighting. `always`, `never`, or `auto`. |
 | `--help` | `-h` | Displays help information. |
 | `--version` | `-V` | Displays version information. |

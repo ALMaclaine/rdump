@@ -30,7 +30,7 @@
 - `RDUMP_MCP_MAX_CACHED_SESSIONS` bounds retained pagination sessions in memory.
 - `RDUMP_MCP_MAX_CACHED_SESSION_BYTES` (default 268435456, 256 MiB) bounds their estimated state; least-recently-used sessions are evicted to fit, and a search whose state alone is larger gets no `continuation_token` (rerun with `offset` set to `next_offset`).
 - `execution_budget_ms` bounds total search runtime. When a search sets neither it nor a `batch`/`agent` `execution_profile` (which carry their own budgets), the server applies 60000 ms; override with `RDUMP_MCP_DEFAULT_EXECUTION_BUDGET_MS` (`0` disables the default). A client `execution_budget_ms` of `0` means "no preference" (the default or profile budget applies), and larger values are capped at 600000 ms (`RDUMP_MCP_MAX_EXECUTION_BUDGET_MS`).
-- A `null` output limit means the server maximum (see `rdump://docs/capabilities`), not unlimited.
+- A `null` output limit means the server maximum (see `rdump://docs/capabilities`), not unlimited. For `max_total_tokens` (no default) that is 2097152, the token estimate of the 8 MiB `max_total_bytes` ceiling.
 - `semantic_budget_ms` and `max_semantic_matches_per_file` bound semantic evaluation.
 - `error_mode` chooses `skip_errors` vs `fail_fast`.
 

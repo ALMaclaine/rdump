@@ -26,7 +26,9 @@ fn summary_output_matches_golden() {
         .current_dir(fixture_root())
         .args(["search", "--format", "summary", "ext:rs"]);
 
-    let expected = "./src/lib.rs\tmatches=0\twhole_file_match=true\tcontent_state=loaded\tdiagnostics=0\n./src/macros.rs\tmatches=0\twhole_file_match=true\tcontent_state=loaded\tdiagnostics=0\n./src/main.rs\tmatches=0\twhole_file_match=true\tcontent_state=loaded\tdiagnostics=0\n./src/traits.rs\tmatches=0\twhole_file_match=true\tcontent_state=loaded\tdiagnostics=0\n";
+    // `tokens_estimate` is the file's bytes divided by four, rounded up (256, 100, 336, and
+    // 339 bytes).
+    let expected = "./src/lib.rs\tmatches=0\twhole_file_match=true\tcontent_state=loaded\tdiagnostics=0\ttokens_estimate=64\n./src/macros.rs\tmatches=0\twhole_file_match=true\tcontent_state=loaded\tdiagnostics=0\ttokens_estimate=25\n./src/main.rs\tmatches=0\twhole_file_match=true\tcontent_state=loaded\tdiagnostics=0\ttokens_estimate=84\n./src/traits.rs\tmatches=0\twhole_file_match=true\tcontent_state=loaded\tdiagnostics=0\ttokens_estimate=85\n";
 
     let _assert = cmd.assert().success().stdout(expected);
 }

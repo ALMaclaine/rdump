@@ -16,6 +16,7 @@
   "results": [
     {
       "content": "#[macro_use]\nmod macros;\nmod lib;\nmod traits;\n\n// TODO: Refactor this later\nuse crate::lib::{User, Role};\n\nstruct Cli {\n    pattern: String,\n}\n\nimpl Cli {\n    fn new() -> Self { Self { pattern: \"\".into() } }\n}\n\npub fn main() {\n    // This is the main function\n    let _u = User::new();\n    println!(\"Hello, world!\");\n    my_macro!();\n}\n",
+      "tokens_estimate": 84,
       "content_state": "loaded",
       "content_truncated": false,
       "diagnostic_count": 0,
@@ -35,6 +36,8 @@
       "semantic_skip_reasons": []
     }
   ],
+  "estimated_tokens": 84,
+  "token_estimator": "bytes_div_4",
   "root": "<FIXTURE_ROOT>",
   "schema_reference": "rdump://docs/sdk",
   "schema_version": "rdump.v2",

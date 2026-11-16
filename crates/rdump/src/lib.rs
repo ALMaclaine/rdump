@@ -107,6 +107,7 @@ pub mod predicates;
 pub mod request;
 /// Generated language-by-predicate support and test-coverage matrices.
 pub mod support_matrix;
+pub mod tokens;
 
 use anyhow::Result;
 #[cfg(feature = "cli")]
@@ -1673,7 +1674,8 @@ Exit status:
   1  any other failure (I/O, configuration, output)
   2  invalid input: query, request, preset, language, root, --output, or a
      malformed RDUMP_* variable
-  3  a time budget made the results incomplete
+  3  a time budget made the results incomplete (or --token-budget did, with
+     --fail-over-budget)
   101  internal error (a bug)";
 
 #[expect(
@@ -1994,6 +1996,24 @@ pub struct SearchArgs {
     pub semantic_budget_ms: Option<u64>,
     #[cfg_attr(feature = "cli", arg(long, value_name = "COUNT"))]
     pub max_semantic_matches_per_file: Option<usize>,
+    #[cfg_attr(
+        feature = "cli",
+        arg(
+            long,
+            value_name = "TOKENS",
+            help = "Stop output once about TOKENS estimated tokens are written (bytes/4; at least one file is always shown)"
+        )
+    )]
+    pub token_budget: Option<usize>,
+    #[cfg_attr(
+        feature = "cli",
+        arg(
+            long,
+            requires = "token_budget",
+            help = "Exit with status 3 when --token-budget cut the results"
+        )
+    )]
+    pub fail_over_budget: bool,
     #[cfg_attr(feature = "cli", arg(long, value_name = "LANG"))]
     pub language_override: Option<String>,
     #[cfg_attr(

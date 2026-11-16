@@ -1495,7 +1495,7 @@ impl McpHandler for RdumpServer {
                     "Start with `capability_metadata`, then `list_languages`, `validate_query`, and `explain_query` before a broad search. Prefer `output=summary` or `snippets`, keep default limits unless you need more, and inspect `schema_version` plus `error_mode` in responses.",
                 )),
                 "search_workflow" => Ok(PromptResult::user(
-                    "1. Validate the query.\n2. Explain it to confirm preset expansion and cost.\n3. Search with `output=summary` first.\n4. Escalate to `snippets` or `full` only when needed.\n5. Respect `schema_version`, diagnostics, and typed error codes in structured output.",
+                    "1. Validate the query.\n2. Explain it to confirm preset expansion and cost.\n3. Search with `output=summary` first.\n4. Escalate to `snippets` or `full` only when needed; set `limits.max_total_tokens` to fit your context window and page with `continuation_token`.\n5. Respect `schema_version`, diagnostics, and typed error codes in structured output.",
                 )),
                 // MCP 2025-06-18 (Prompts, "Error Handling"): an invalid prompt name is
                 // `-32602` Invalid params; turbomcp's `prompt_not_found` is `-32003`.
@@ -2569,6 +2569,7 @@ mod tests {
                             max_matches_per_file: LimitValue::Unlimited,
                             max_bytes_per_file: LimitValue::Unlimited,
                             max_total_bytes: LimitValue::Unlimited,
+                            max_total_tokens: LimitValue::Unset,
                             max_match_bytes: LimitValue::Unlimited,
                             max_snippet_bytes: LimitValue::Unlimited,
                             max_errors: LimitValue::Unlimited,

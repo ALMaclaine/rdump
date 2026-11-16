@@ -459,6 +459,79 @@ async fn e2e_search_max_results_truncates() -> anyhow::Result<()> {
 }
 
 #[tokio::test]
+async fn e2e_search_token_budget_pages_by_estimated_tokens() -> anyhow::Result<()> {
+    let client = initialized_client().await?;
+    let dir = tempdir()?;
+    // 40 bytes each: 10 estimated tokens per file, so a 15-token budget holds one file.
+    for name in ["a", "b", "c"] {
+        fs::write(
+            dir.path().join(format!("{name}.txt")),
+            format!("hello {name}{}", "x".repeat(32)),
+        )?;
+    }
+
+    let mut args = HashMap::new();
+    drop(args.insert("query".to_string(), json!("contains:hello")));
+    drop(args.insert(
+        "root".to_string(),
+        json!(dir.path().to_string_lossy().to_string()),
+    ));
+    drop(args.insert("output".to_string(), json!("full")));
+    drop(args.insert("limits".to_string(), json!({ "max_total_tokens": 15 })));
+
+    let first = extract_structured_content(&client.call_tool("search", Some(args), None).await?)?;
+    ensure!(
+        first.get("truncation_reason").and_then(|v| v.as_str()) == Some("token_budget"),
+        "first page: {first}"
+    );
+    ensure!(
+        first.get("estimated_tokens").and_then(|v| v.as_u64()) == Some(10),
+        "first page: {first}"
+    );
+    ensure!(
+        first.get("token_estimator").and_then(|v| v.as_str()) == Some("bytes_div_4"),
+        "first page: {first}"
+    );
+    let first_results = first
+        .get("results")
+        .and_then(|v| v.as_array())
+        .context("results")?;
+    ensure!(first_results.len() == 1, "first page: {first}");
+    ensure!(
+        first_results[0]
+            .get("tokens_estimate")
+            .and_then(|v| v.as_u64())
+            == Some(10),
+        "first page: {first}"
+    );
+
+    let token = first
+        .get("continuation_token")
+        .and_then(|value| value.as_str())
+        .context("a token-budget page continues")?;
+    let mut continuation_args = HashMap::new();
+    drop(continuation_args.insert("continuation_token".to_string(), json!(token)));
+    let second = extract_structured_content(
+        &client
+            .call_tool("search", Some(continuation_args), None)
+            .await?,
+    )?;
+    let second_path = second
+        .get("results")
+        .and_then(|v| v.as_array())
+        .and_then(|results| results.first())
+        .and_then(|item| item.get("path"))
+        .and_then(|v| v.as_str())
+        .context("second page has a result")?;
+    ensure!(
+        second_path.ends_with("b.txt"),
+        "the second page resumes at the next file: {second}"
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
 async fn e2e_search_continuation_token_pages_without_rerun_from_client() -> anyhow::Result<()> {
     let client = initialized_client().await?;
     let dir = tempdir()?;
