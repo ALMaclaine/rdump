@@ -86,3 +86,55 @@ fn invalid_size_value_names_the_predicate_value() {
         .code(2)
         .stderr(predicate::str::contains("Invalid size value 'abc'"));
 }
+
+/// Rust-OE INPUT-7: a file over the content size bound that a content predicate could not
+/// examine used to leave the search `full_success` with no diagnostic, so `contains:`
+/// silently missed a match the bound had hidden.
+#[test]
+fn content_skipped_as_too_large_makes_a_non_matching_search_partial() {
+    let dir = tempdir().unwrap();
+    let limit = usize::try_from(rdump::limits::MAX_FILE_SIZE).unwrap();
+    fs::write(dir.path().join("big.txt"), "needle\n".repeat(limit / 7 + 2)).unwrap();
+    fs::write(dir.path().join("small.txt"), "nothing here\n").unwrap();
+
+    let output = isolated::rdump()
+        .current_dir(dir.path())
+        .args(["search", "--format", "json", "contains:needle"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["status"], "partial_success", "{report}");
+    let names_big_file = |diagnostic: &serde_json::Value| {
+        diagnostic["path"]
+            .as_str()
+            .is_some_and(|path| path.ends_with("big.txt"))
+            && diagnostic["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("max file size"))
+    };
+    assert!(
+        report["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(names_big_file),
+        "{report}"
+    );
+
+    let library = rdump::search_with_stats(
+        "contains:needle",
+        rdump::SearchOptions {
+            root: dir.path().to_path_buf(),
+            ..rdump::SearchOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(library.results.is_empty());
+    assert_eq!(
+        library.status(),
+        rdump_contracts::SearchStatus::PartialSuccess,
+        "{:?}",
+        library.diagnostics
+    );
+}

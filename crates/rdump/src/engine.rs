@@ -407,6 +407,15 @@ impl SearchRawIterator {
                 .sum::<usize>()
     }
 
+    /// A non-matching file whose content was over the size bound was evaluated against an
+    /// empty string; report the skip, or the non-match reads as a complete answer
+    /// (Rust-OE INPUT-7). Matching files carry their skip on the result instead.
+    fn record_unexamined_content(&mut self, context: &FileContext) {
+        if let Some(skipped) = context.too_large_content_diagnostics() {
+            self.diagnostics.extend(skipped.iter().cloned());
+        }
+    }
+
     fn refresh_runtime_stats(&mut self) {
         self.stats.semantic_parse_failures = self.semantic_telemetry.total_parse_failures();
         self.stats.semantic_budget_exhaustions = self.semantic_telemetry.budget_exhaustions();
@@ -532,9 +541,8 @@ impl Iterator for SearchRawIterator {
 
             match evaluation {
                 Ok(MatchResult::Boolean(false)) => {
-                    if !path_diagnostics.is_empty() {
-                        self.diagnostics.extend(path_diagnostics);
-                    }
+                    self.diagnostics.extend(path_diagnostics);
+                    self.record_unexamined_content(&context);
                     self.refresh_runtime_stats();
                 },
                 Ok(MatchResult::Boolean(true)) => {
@@ -568,6 +576,7 @@ impl Iterator for SearchRawIterator {
                     if hunks.is_empty() {
                         // Extending with an empty Vec is a no-op, so no emptiness check is needed.
                         self.diagnostics.extend(path_diagnostics);
+                        self.record_unexamined_content(&context);
                         self.refresh_runtime_stats();
                         continue;
                     }

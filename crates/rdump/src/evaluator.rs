@@ -200,6 +200,23 @@ impl FileContext {
         Ok(self.loaded_content()?.state)
     }
 
+    /// The load diagnostics when content was already loaded and withheld for exceeding the
+    /// size bound, without loading it. A predicate that needed this content saw only an
+    /// empty string, so a non-match is not a real answer (Rust-OE INPUT-7).
+    pub(crate) fn too_large_content_diagnostics(&self) -> Option<&[SearchDiagnostic]> {
+        self.content
+            .as_ref()
+            .filter(|content| {
+                matches!(
+                    content.state,
+                    ContentState::Skipped {
+                        reason: crate::content::ContentSkipReason::TooLarge
+                    }
+                )
+            })
+            .map(|content| content.diagnostics.as_slice())
+    }
+
     /// Diagnostics produced while loading the content.
     ///
     /// # Errors
