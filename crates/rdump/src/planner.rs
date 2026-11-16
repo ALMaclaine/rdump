@@ -198,6 +198,14 @@ pub fn explain_query_with_runtime(
     let simplified_ast = simplify_ast(ast);
     let simplified_query = simplified_ast.to_canonical_string();
     let optimized_ast = optimize_ast(simplified_ast.clone());
+    // The checks a search runs before evaluating any file, so an explanation (and the
+    // `validate` commands built on it) never accepts a query a search rejects.
+    crate::engine::validate_ast_predicates(
+        &optimized_ast,
+        &crate::predicates::create_predicate_registry(),
+        options.semantic_match_mode,
+    )
+    .map_err(invalid_predicate_value)?;
     let lint_warnings = lint_query_ast(&optimized_ast, query, &effective.effective_query);
     let predicate_plans = predicate_plans(&optimized_ast)?;
 
@@ -525,6 +533,12 @@ fn predicate_plans(ast: &AstNode) -> Result<Vec<PredicatePlan>> {
     Ok(plans)
 }
 
+/// A malformed predicate (unknown key or bad value) is invalid input (exit status 2), as
+/// it is when a search validates it (Rust-OE CLI-2).
+fn invalid_predicate_value(err: anyhow::Error) -> anyhow::Error {
+    crate::request::classify_as(rdump_contracts::ErrorCode::QueryValidation, err)
+}
+
 fn collect_predicate_plans(node: &AstNode, plans: &mut Vec<PredicatePlan>) -> Result<()> {
     match node {
         AstNode::Predicate(key, value) => {
@@ -539,7 +553,7 @@ fn collect_predicate_plans(node: &AstNode, plans: &mut Vec<PredicatePlan>) -> Re
             };
             let value_plan = match key {
                 PredicateKey::Size => {
-                    let parsed = parse_size_predicate(value)?;
+                    let parsed = parse_size_predicate(value).map_err(invalid_predicate_value)?;
                     PredicateValuePlan::Size {
                         operator: parsed.operator.as_str().to_string(),
                         numeric_value: parsed.numeric_value,
@@ -548,7 +562,8 @@ fn collect_predicate_plans(node: &AstNode, plans: &mut Vec<PredicatePlan>) -> Re
                     }
                 },
                 PredicateKey::Modified => {
-                    let parsed = parse_modified_predicate(value)?;
+                    let parsed =
+                        parse_modified_predicate(value).map_err(invalid_predicate_value)?;
                     PredicateValuePlan::Modified {
                         operator: parsed.operator.as_str().to_string(),
                         value: serde_json::to_value(parsed.value)?,

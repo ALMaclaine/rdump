@@ -86,3 +86,80 @@ fn invalid_size_value_names_the_predicate_value() {
         .code(2)
         .stderr(predicate::str::contains("Invalid size value 'abc'"));
 }
+
+/// Rust-OE CLI-2: `query validate` and `query explain` exited 1 (operational failure) for
+/// an invalid `size:`/`modified:` value that `search` rejects with exit 2.
+#[test]
+fn invalid_size_and_time_values_are_invalid_input_for_every_query_command() {
+    let dir = tempdir().unwrap();
+    for query in ["size:abc", "size:1e400", "modified:E", "modified:>-5d"] {
+        for command in [
+            &["query", "validate"][..],
+            &["query", "explain"],
+            &["search"],
+        ] {
+            let mut args = command.to_vec();
+            args.push(query);
+            let _assert = rdump_in(dir.path(), &args).code(2);
+        }
+    }
+}
+
+/// Rust-OE INPUT-7: a file over the content size bound that a content predicate could not
+/// examine used to leave the search `full_success` with no diagnostic, so `contains:`
+/// silently missed a match the bound had hidden.
+#[test]
+fn content_skipped_as_too_large_makes_a_non_matching_search_partial() {
+    let dir = tempdir().unwrap();
+    let limit = usize::try_from(rdump::limits::MAX_FILE_SIZE).unwrap();
+    fs::write(dir.path().join("big.txt"), "needle\n".repeat(limit / 7 + 2)).unwrap();
+    fs::write(dir.path().join("small.txt"), "nothing here\n").unwrap();
+
+    let output = isolated::rdump()
+        .current_dir(dir.path())
+        .args(["search", "--format", "json", "contains:needle"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        report.get("status").and_then(serde_json::Value::as_str),
+        Some("partial_success"),
+        "{report}"
+    );
+    let names_big_file = |diagnostic: &serde_json::Value| {
+        diagnostic
+            .get("path")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|path| path.ends_with("big.txt"))
+            && diagnostic
+                .get("message")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|message| message.contains("max file size"))
+    };
+    assert!(
+        report
+            .get("diagnostics")
+            .and_then(serde_json::Value::as_array)
+            .unwrap()
+            .iter()
+            .any(names_big_file),
+        "{report}"
+    );
+
+    let library = rdump::search_with_stats(
+        "contains:needle",
+        rdump::SearchOptions {
+            root: dir.path().to_path_buf(),
+            ..rdump::SearchOptions::default()
+        },
+    )
+    .unwrap();
+    assert!(library.results.is_empty());
+    assert_eq!(
+        library.status(),
+        rdump_contracts::SearchStatus::PartialSuccess,
+        "{:?}",
+        library.diagnostics
+    );
+}

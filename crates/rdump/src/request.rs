@@ -412,6 +412,15 @@ impl SearchRequestPager {
             let _reason = truncation_reason.get_or_insert_with(|| "cancelled".to_string());
         }
 
+        // Engine-level content skips are files a predicate could not examine (results carry
+        // their own skips), so the answer is incomplete (Rust-OE INPUT-7).
+        let content_unexamined = self
+            .raw_iter
+            .diagnostics()
+            .get(self.reported_engine_diagnostics..)
+            .unwrap_or_default()
+            .iter()
+            .any(|diagnostic| diagnostic.kind == crate::content::DiagnosticKind::ContentSkipped);
         let mut diagnostics = self.take_engine_diagnostics();
         diagnostics.append(&mut page_diagnostics);
 
@@ -483,7 +492,7 @@ impl SearchRequestPager {
                 &results,
                 &errors,
                 truncated,
-                engine_stats.semantic_budget_exhaustions > 0,
+                engine_stats.semantic_budget_exhaustions > 0 || content_unexamined,
             ),
             coordinate_semantics: coordinate_semantics(),
             query: self.request.query.clone(),
@@ -1449,19 +1458,19 @@ pub fn coordinate_semantics() -> MatchCoordinateSemantics {
     }
 }
 
-/// The overall status. A semantic budget that ran out on some file makes the search
-/// partial (that file's semantic predicates were not fully evaluated) but not truncated:
-/// the search itself ran to completion.
+/// The overall status. A file not fully evaluated (a semantic budget ran out on it, or its
+/// content was over the size bound) makes the search partial but not truncated: the
+/// search itself ran to completion.
 fn derive_status(
     results: &[SearchItem],
     errors: &[ContractError],
     truncated: bool,
-    semantic_budget_exhausted: bool,
+    file_not_fully_evaluated: bool,
 ) -> SearchStatus {
     if truncated {
         return SearchStatus::TruncatedSuccess;
     }
-    if !errors.is_empty() || semantic_budget_exhausted {
+    if !errors.is_empty() || file_not_fully_evaluated {
         return SearchStatus::PartialSuccess;
     }
     if !results.is_empty() && results.iter().all(item_is_policy_suppressed) {

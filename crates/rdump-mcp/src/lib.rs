@@ -240,7 +240,16 @@ impl RdumpServer {
         request_id: Option<&str>,
     ) -> McpResult<ToolResult> {
         if let Some(token) = args.continuation_token.as_deref() {
-            match parse_session_token(token) {
+            // Bound the token before parsing it: parse errors quote parts of it.
+            let parsed = if token.len() > search::MAX_TOKEN_BYTES {
+                Err(format!(
+                    "continuation_token exceeds the maximum of {} bytes",
+                    search::MAX_TOKEN_BYTES
+                ))
+            } else {
+                parse_session_token(token)
+            };
+            match parsed {
                 Ok((session_id, offset)) => {
                     return self
                         .search_session_page(&session_id, offset, request_id)
@@ -749,12 +758,24 @@ fn validate_query_blocking(
 ) -> McpResult<ToolResult> {
     let response = match rdump::parser::parse_query(&args.query) {
         Ok(_) => {
-            let explanation = rdump::explain_query_with_runtime(
+            let explanation = match rdump::explain_query_with_runtime(
                 search_runtime,
                 &args.query,
                 &rdump::SearchOptions::default(),
-            )
-            .ok();
+            ) {
+                Ok(explanation) => Some(explanation),
+                // A predicate a search would reject (unknown key, bad size/time/regex/glob
+                // value) makes the query invalid; other failures (e.g. configuration) do not.
+                Err(err)
+                    if rdump::request::explicit_error_code(&err)
+                        == Some(types::ErrorCode::QueryValidation) =>
+                {
+                    let error = rdump::request::classify_error(&err);
+                    let text = format!("Query is invalid: {}", error.message);
+                    return tool_error_result(&error, text);
+                },
+                Err(_) => None,
+            };
             ValidateQueryResponse {
                 schema_version: types::SCHEMA_VERSION.to_string(),
                 valid: true,
@@ -2079,6 +2100,103 @@ mod tests {
                 .invalid_tokens
                 .load(Ordering::Relaxed),
             1
+        );
+    }
+
+    /// The error code a failed tool result reports, if any.
+    fn tool_error_code(result: &ToolResult) -> Option<String> {
+        let value = serde_json::to_value(result).expect("serialize the result");
+        value
+            .pointer("/structuredContent/error/code")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    }
+
+    /// Rust-OE CLI-2 / INPUT-7: `validate_query` called a query "valid" when a search
+    /// rejects it (an invalid size, time, regex, or glob value, or an unknown predicate),
+    /// and `search`/`explain_query` reported such values as `search_execution` failures
+    /// because they classified by message text instead of the error's explicit class.
+    #[tokio::test]
+    async fn queries_a_search_rejects_are_invalid_for_every_tool() {
+        let server = RdumpServer::default();
+        for query in [
+            "size:abc",
+            "modified:E",
+            "matches:\"(\"",
+            "name:\"[[\"",
+            "bogus:x",
+        ] {
+            let validated = server
+                .validate_query_tool(ValidateQueryArgs {
+                    query: query.to_string(),
+                })
+                .await
+                .expect("a tool result");
+            assert_eq!(validated.is_error, Some(true), "validate_query {query}");
+            assert_eq!(
+                tool_error_code(&validated).as_deref(),
+                Some("query_validation"),
+                "validate_query {query}"
+            );
+
+            let explained = server
+                .explain_query_tool(ExplainQueryArgs {
+                    query: query.to_string(),
+                    presets: Vec::new(),
+                })
+                .await
+                .expect("a tool result");
+            assert_eq!(
+                tool_error_code(&explained).as_deref(),
+                Some("query_validation"),
+                "explain_query {query}"
+            );
+
+            let searched = server
+                .search_tool(
+                    SearchArgs {
+                        query: Some(query.to_string()),
+                        root: Some(env!("CARGO_MANIFEST_DIR").to_string()),
+                        ..SearchArgs::default()
+                    },
+                    None,
+                )
+                .await
+                .expect("a tool result");
+            assert_eq!(
+                tool_error_code(&searched).as_deref(),
+                Some("query_validation"),
+                "search {query}"
+            );
+        }
+    }
+
+    /// Rust-OE INPUT-1/INPUT-6: the continuation token was parsed, and its prefix echoed
+    /// into the error, before the field bound ran, so a 100 KB token came back in the
+    /// reply. Over-long tokens are rejected by the bound without being parsed or echoed.
+    #[tokio::test]
+    async fn an_over_long_continuation_token_is_rejected_by_its_bound() {
+        let server = RdumpServer::default();
+        let result = server
+            .search_tool(
+                SearchArgs {
+                    continuation_token: Some("A".repeat(search::MAX_TOKEN_BYTES + 1)),
+                    ..SearchArgs::default()
+                },
+                None,
+            )
+            .await
+            .expect("a tool result, not a protocol error");
+        assert_eq!(result.is_error, Some(true));
+        let text = serde_json::to_string(&result).expect("serialize the result");
+        assert!(
+            text.contains("continuation_token exceeds the maximum of 512 bytes"),
+            "{text}"
+        );
+        assert!(
+            !text.contains(&"A".repeat(64)),
+            "the token is not echoed: {}",
+            text.len()
         );
     }
 
