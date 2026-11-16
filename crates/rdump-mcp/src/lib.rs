@@ -165,11 +165,15 @@ type SharedSessions = Arc<Mutex<SessionMap>>;
 type SharedProgressSinks = Arc<Mutex<HashMap<String, SearchProgressSink>>>;
 /// Cancellation state keyed by JSON-RPC request id.
 type SharedCancellations = Arc<Mutex<HashMap<String, RequestCancellation>>>;
-/// Result of running the first page of a new search on the blocking pool.
-type FirstPageOutcome = McpResult<(
-    rdump::contracts::SearchResponse,
-    Option<CachedSearchSession>,
-)>;
+/// Result of running the first page of a new search on the blocking pool. A failure
+/// keeps rdump's typed classification (see [`rdump::request::classify_error`]).
+type FirstPageOutcome = Result<
+    (
+        rdump::contracts::SearchResponse,
+        Option<CachedSearchSession>,
+    ),
+    types::ContractError,
+>;
 
 /// The rdump MCP request handler.
 ///
@@ -289,6 +293,9 @@ impl RdumpServer {
             cancel_on_drop.disarm();
             return search_cancelled_result();
         };
+        // The wait for a search slot only: measured after the search, it included the
+        // search's own run time, so every slow search reported `queue_overload`.
+        let queue_wait_millis = elapsed_millis(queue_wait_started);
         if cancellation.is_cancelled() {
             cancel_on_drop.disarm();
             return search_cancelled_result();
@@ -309,14 +316,14 @@ impl RdumpServer {
                 pager_session_id,
                 Some(task_cancellation.clone()),
             )
-            .map_err(|err| McpError::tool_execution_failed("search", format!("{err:#}")))?;
+            .map_err(|err| rdump::request::classify_error(&err))?;
             let response = pager
                 .next_page(|event| {
                     if let Some(progress) = progress.as_ref() {
                         progress.emit(event);
                     }
                 })
-                .map_err(|err| McpError::tool_execution_failed("search", format!("{err:#}")))?;
+                .map_err(|err| rdump::request::classify_error(&err))?;
             let resumable = response.next_offset.is_some()
                 && !pager.is_finished()
                 && !task_cancellation.is_cancelled();
@@ -332,20 +339,12 @@ impl RdumpServer {
             Ok((response, session))
         })
         .await
-        .map_err(|err| {
-            rdump::request::contract_error(
-                types::ErrorCode::AsyncJoin,
-                format!("Search task failed to join: {err}"),
-                None,
-                true,
-                Some("Retry the request or lower concurrent search load.".to_string()),
-            )
-        });
+        .map_err(|err| join_error(&err));
         cancel_on_drop.disarm();
 
         match response {
             Ok(Ok((mut response, session))) => {
-                response.stats.semaphore_wait_millis = elapsed_millis(queue_wait_started);
+                response.stats.semaphore_wait_millis = queue_wait_millis;
                 self.maybe_attach_queue_overload_diagnostic(&mut response);
                 // Without a cached session (cancelled, or too large to keep),
                 // `next_offset` still lets the client rerun from that offset.
@@ -361,11 +360,9 @@ impl RdumpServer {
                 let text = format_search_response_text(&response);
                 tool_result(&response, text)
             },
-            Ok(Err(err)) => {
-                let error = rdump::request::classify_error_message(&err.to_string());
+            Ok(Err(error)) | Err(error) => {
                 tool_error_result(&error, format!("Search failed: {}", error.message))
             },
-            Err(error) => tool_error_result(&error, format!("Search failed: {}", error.message)),
         }
     }
 
@@ -393,6 +390,7 @@ impl RdumpServer {
             }
             return search_cancelled_result();
         };
+        let queue_wait_millis = elapsed_millis(queue_wait_started);
         let progress = request_id.and_then(|request_id| self.progress_emitter(request_id));
 
         let response = tokio::task::spawn_blocking({
@@ -402,13 +400,13 @@ impl RdumpServer {
                 metrics: Arc::clone(&self.session_metrics),
             };
             let session_id = session_id.to_owned();
-            move || -> McpResult<rdump::contracts::SearchResponse> {
+            move || -> Result<rdump::contracts::SearchResponse, types::ContractError> {
                 let _permit = permit;
                 next_session_page(&cache, &session_id, offset, progress.as_ref())
             }
         })
         .await
-        .map_err(|err| McpError::tool_execution_failed("search", format!("{err:#}")));
+        .map_err(|err| join_error(&err));
         if let Some(guard) = cancel_on_drop.as_mut() {
             guard.disarm();
         }
@@ -418,9 +416,16 @@ impl RdumpServer {
         // error.
         let mut response = match response {
             Ok(Ok(response)) => response,
-            Ok(Err(err)) | Err(err) => return continuation_error_result(err.to_string()),
+            Ok(Err(error)) | Err(error) => {
+                let text = if error.field.as_deref() == Some("continuation_token") {
+                    format!("Invalid continuation: {}", error.message)
+                } else {
+                    format!("Search failed: {}", error.message)
+                };
+                return tool_error_result(&error, text);
+            },
         };
-        response.stats.semaphore_wait_millis = elapsed_millis(queue_wait_started);
+        response.stats.semaphore_wait_millis = queue_wait_millis;
         self.maybe_attach_queue_overload_diagnostic(&mut response);
         let text = format_search_response_text(&response);
         tool_result(&response, text)
@@ -634,6 +639,7 @@ impl RdumpServer {
             ),
             path: None,
         });
+        response.stats.diagnostics = response.stats.diagnostics.saturating_add(1);
     }
 
     fn session_cache_text(&self) -> String {
@@ -826,7 +832,7 @@ fn explain_query_blocking(
             tool_result(&response, text)
         },
         Err(err) => {
-            let error = rdump::request::classify_error_message(&err.to_string());
+            let error = rdump::request::classify_error(&err);
             tool_error_result(&error, format!("Explain failed: {}", error.message))
         },
     }
@@ -953,7 +959,7 @@ fn next_session_page(
     session_id: &str,
     offset: usize,
     progress: Option<&SearchProgressEmitter>,
-) -> McpResult<rdump::contracts::SearchResponse> {
+) -> Result<rdump::contracts::SearchResponse, types::ContractError> {
     let now = Instant::now();
     let mut cached = {
         let mut guard = lock_sessions(&cache.sessions);
@@ -961,7 +967,7 @@ fn next_session_page(
         let Some(cached) = guard.remove(session_id) else {
             drop(guard);
             drop(expired);
-            return Err(McpError::invalid_request(format!(
+            return Err(continuation_error(format!(
                 "Unknown continuation session `{session_id}`"
             )));
         };
@@ -969,7 +975,7 @@ fn next_session_page(
         drop(expired);
         if session_expired(&cached, cache.ttl, now) {
             let _previous_expired = cache.metrics.evicted_ttl.fetch_add(1, Ordering::Relaxed);
-            return Err(McpError::invalid_request(format!(
+            return Err(continuation_error(format!(
                 "Continuation session `{session_id}` expired after {}s of inactivity",
                 cache.ttl.as_secs()
             )));
@@ -977,7 +983,7 @@ fn next_session_page(
         let cursor = cached.pager.current_offset();
         if offset != cursor {
             drop(lock_sessions(&cache.sessions).insert(session_id.to_owned(), cached));
-            return Err(McpError::invalid_request(format!(
+            return Err(continuation_error(format!(
                 "Continuation offset `{offset}` does not match the live session cursor `{cursor}`"
             )));
         }
@@ -1004,8 +1010,9 @@ fn next_session_page(
         }
         drop(guard);
     }
-    let mut response =
-        page.map_err(|err| McpError::tool_execution_failed("search", format!("{err:#}")))?;
+    // A page that fails keeps rdump's classification (a budget, I/O, or cancellation
+    // failure is not an unusable continuation token).
+    let mut response = page.map_err(|err| rdump::request::classify_error(&err))?;
     if !finished {
         response.continuation_token = response
             .next_offset
@@ -1305,7 +1312,9 @@ impl McpHandler for RdumpServer {
                     &rdump::request::language_capability_matrix(),
                     "rdump language capability matrix".to_string(),
                 ),
-                _ => Err(McpError::tool_not_found(&name)),
+                // MCP 2025-06-18 ("Error Handling" under Tools): an unknown tool is
+                // `-32602` Invalid params; turbomcp's `tool_not_found` is `-32001`.
+                _ => Err(McpError::invalid_params(format!("Unknown tool: {name}"))),
             }
         }
     }
@@ -1391,7 +1400,9 @@ impl McpHandler for RdumpServer {
                 "search_workflow" => Ok(PromptResult::user(
                     "1. Validate the query.\n2. Explain it to confirm preset expansion and cost.\n3. Search with `output=summary` first.\n4. Escalate to `snippets` or `full` only when needed.\n5. Respect `schema_version`, diagnostics, and typed error codes in structured output.",
                 )),
-                _ => Err(McpError::prompt_not_found(&name)),
+                // MCP 2025-06-18 (Prompts, "Error Handling"): an invalid prompt name is
+                // `-32602` Invalid params; turbomcp's `prompt_not_found` is `-32003`.
+                _ => Err(McpError::invalid_params(format!("Unknown prompt: {name}"))),
             }
         }
     }
@@ -1478,14 +1489,30 @@ async fn load_config_blocking() -> McpResult<rdump::config::Config> {
 
 /// The tool result for a continuation token or session that cannot be used.
 fn continuation_error_result(message: String) -> McpResult<ToolResult> {
-    let error = rdump::request::contract_error(
+    let error = continuation_error(message);
+    tool_error_result(&error, format!("Invalid continuation: {}", error.message))
+}
+
+/// The `invalid_request` error for an unusable `continuation_token`.
+fn continuation_error(message: String) -> types::ContractError {
+    rdump::request::contract_error(
         types::ErrorCode::InvalidRequest,
         message,
         Some("continuation_token".to_string()),
         false,
         Some("Rerun the search without `continuation_token` (use `offset` to resume).".to_string()),
-    );
-    tool_error_result(&error, format!("Invalid continuation: {}", error.message))
+    )
+}
+
+/// The `async_join` error for a search task that panicked or was aborted.
+fn join_error(err: &tokio::task::JoinError) -> types::ContractError {
+    rdump::request::contract_error(
+        types::ErrorCode::AsyncJoin,
+        format!("Search task failed to join: {err}"),
+        None,
+        true,
+        Some("Retry the request or lower concurrent search load.".to_string()),
+    )
 }
 
 /// The tool result for a search cancelled before it started executing.
@@ -2492,7 +2519,16 @@ mod tests {
         let result = server
             .call_tool("no_such_tool", Value::Null, &RequestContext::stdio())
             .await;
-        assert!(result.is_err(), "unknown tools are a protocol error");
+        let err = result.expect_err("unknown tools are a protocol error");
+        // Eighth-pass audit: this was turbomcp's `-32001`, not the spec's `-32602`.
+        assert_eq!(err.jsonrpc_code(), -32602, "{err}");
+        assert!(err.to_string().contains("no_such_tool"), "{err}");
+
+        let prompt = server
+            .get_prompt("no_such_prompt", None, &RequestContext::stdio())
+            .await
+            .expect_err("unknown prompts are a protocol error");
+        assert_eq!(prompt.jsonrpc_code(), -32602, "{prompt}");
     }
 
     #[tokio::test]
@@ -2529,5 +2565,255 @@ mod tests {
                 .is_err(),
             "unknown resources are rejected"
         );
+    }
+
+    /// The structured error of an `isError` tool result.
+    fn tool_error(result: &ToolResult) -> types::ContractError {
+        assert_eq!(result.is_error, Some(true), "expected a tool error");
+        let content = result
+            .structured_content
+            .clone()
+            .expect("tool errors carry structured content");
+        serde_json::from_value(content.get("error").cloned().expect("an error field"))
+            .expect("an error envelope")
+    }
+
+    /// Eighth-pass audit (OBS): a failed search was flattened into a
+    /// `tool_execution_failed` string and re-classified by keyword, so an undefined
+    /// preset (`invalid_request` in rdump, CLI exit 2) came back as `search_execution`,
+    /// a broken config file as `search_execution` instead of `config`, a missing root
+    /// whose path contains "query" as `query_validation`, and every message carried
+    /// turbomcp's `Tool 'search' failed: … (operation: tool_execution)` wrapper.
+    #[tokio::test]
+    async fn a_failed_search_keeps_rdumps_error_class() {
+        let server = RdumpServer::default();
+        let root = tempfile::tempdir().expect("tempdir");
+        let preset = server
+            .search_tool(
+                SearchArgs {
+                    query: Some("ext:rs".to_string()),
+                    root: Some(root.path().display().to_string()),
+                    presets: Some(vec!["no-such-preset".to_string()]),
+                    ..SearchArgs::default()
+                },
+                None,
+            )
+            .await
+            .expect("a tool result");
+        let preset = tool_error(&preset);
+        assert_eq!(preset.code, types::ErrorCode::InvalidRequest, "{preset:?}");
+        assert!(
+            !preset.message.contains("Tool 'search' failed")
+                && !preset.message.contains("operation: tool_execution"),
+            "no transport wrapper in the contract message: {}",
+            preset.message
+        );
+
+        let missing_root = root.path().join("query_results");
+        let missing = server
+            .search_tool(
+                SearchArgs {
+                    query: Some("ext:rs".to_string()),
+                    root: Some(missing_root.display().to_string()),
+                    ..SearchArgs::default()
+                },
+                None,
+            )
+            .await
+            .expect("a tool result");
+        let missing = tool_error(&missing);
+        assert_ne!(
+            missing.code,
+            types::ErrorCode::QueryValidation,
+            "a path containing `query` is not a query problem: {missing:?}"
+        );
+        assert!(
+            missing.message.contains("os error"),
+            "the io cause is kept: {}",
+            missing.message
+        );
+
+        // The public `search::run_search*` helpers kept only the top-level message.
+        let request = build_search_request(SearchArgs {
+            query: Some("ext:rs".to_string()),
+            root: Some(missing_root.display().to_string()),
+            ..SearchArgs::default()
+        })
+        .expect("a well-formed request");
+        let helper = search::run_search(request).expect_err("the root is missing");
+        assert!(helper.to_string().contains("os error"), "{helper}");
+
+        let explain = server
+            .explain_query_tool(ExplainQueryArgs {
+                query: "ext:rs".to_string(),
+                presets: vec!["no-such-preset".to_string()],
+            })
+            .await
+            .expect("a tool result");
+        let explain = tool_error(&explain);
+        assert_eq!(
+            explain.code,
+            types::ErrorCode::InvalidRequest,
+            "{explain:?}"
+        );
+    }
+
+    /// A backend whose reads of one file fail, for a page that fails mid-session.
+    #[derive(Debug)]
+    struct FailingRead {
+        inner: FakeBackend,
+        failing: PathBuf,
+    }
+
+    impl SearchBackend for FailingRead {
+        fn normalize_root(&self, root: &Path) -> Result<PathBuf> {
+            self.inner.normalize_root(root)
+        }
+        fn discover(&self, request: &DiscoveryRequest) -> Result<DiscoveryReport> {
+            self.inner.discover(request)
+        }
+        fn normalize_path(
+            &self,
+            root: &Path,
+            display_root: &Path,
+            path: &Path,
+        ) -> Result<BackendPathIdentity> {
+            self.inner.normalize_path(root, display_root, path)
+        }
+        fn stat(&self, path: &Path) -> Result<BackendMetadata> {
+            self.inner.stat(path)
+        }
+        fn read_bytes(&self, path: &Path) -> Result<Vec<u8>> {
+            if path.ends_with(&self.failing) {
+                return Err(anyhow::Error::new(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "denied",
+                ))
+                .context(format!("Failed to read {}", path.display())));
+            }
+            self.inner.read_bytes(path)
+        }
+    }
+
+    /// Eighth-pass audit (OBS): a continuation page that failed in the search itself
+    /// (here an I/O error under `fail_fast`) was reported as an unusable
+    /// `continuation_token` (`invalid_request`, "rerun without the token").
+    #[tokio::test]
+    async fn a_failing_continuation_page_is_not_an_invalid_token() {
+        let root = PathBuf::from("/virtual");
+        let backend = FailingRead {
+            inner: FakeBackend::new(
+                root.clone(),
+                [
+                    (PathBuf::from("a.txt"), b"hello a\n".to_vec()),
+                    (PathBuf::from("b.txt"), b"hello b\n".to_vec()),
+                ],
+            ),
+            failing: PathBuf::from("b.txt"),
+        };
+        let server =
+            RdumpServer::with_search_runtime(rdump::SearchRuntime::with_backend(Arc::new(backend)));
+        let first = decode_response(
+            server
+                .search_tool(
+                    SearchArgs {
+                        error_mode: Some(types::ErrorMode::FailFast),
+                        ..one_per_page(&root)
+                    },
+                    None,
+                )
+                .await
+                .expect("first page"),
+        );
+        let token = first.continuation_token.expect("the search is paged");
+        let second = server
+            .search_tool(
+                SearchArgs {
+                    continuation_token: Some(token),
+                    ..SearchArgs::default()
+                },
+                None,
+            )
+            .await
+            .expect("a tool result");
+        let error = tool_error(&second);
+        assert_eq!(error.code, types::ErrorCode::SearchExecution, "{error:?}");
+        assert_ne!(error.field.as_deref(), Some("continuation_token"));
+        assert!(error.message.contains("denied"), "{}", error.message);
+    }
+
+    /// A backend whose reads take `delay`, for a search that runs longer than the
+    /// queue-overload threshold.
+    #[derive(Debug)]
+    struct SlowRead {
+        inner: FakeBackend,
+        delay: Duration,
+    }
+
+    impl SearchBackend for SlowRead {
+        fn normalize_root(&self, root: &Path) -> Result<PathBuf> {
+            self.inner.normalize_root(root)
+        }
+        fn discover(&self, request: &DiscoveryRequest) -> Result<DiscoveryReport> {
+            self.inner.discover(request)
+        }
+        fn normalize_path(
+            &self,
+            root: &Path,
+            display_root: &Path,
+            path: &Path,
+        ) -> Result<BackendPathIdentity> {
+            self.inner.normalize_path(root, display_root, path)
+        }
+        fn stat(&self, path: &Path) -> Result<BackendMetadata> {
+            self.inner.stat(path)
+        }
+        fn read_bytes(&self, path: &Path) -> Result<Vec<u8>> {
+            std::thread::sleep(self.delay);
+            self.inner.read_bytes(path)
+        }
+    }
+
+    /// Eighth-pass audit (OBS): `semaphore_wait_millis` was measured after the search
+    /// finished, so it was the whole request time, and a lone search that ran longer than
+    /// the 200 ms threshold carried a `queue_overload` diagnostic although it never
+    /// waited; the added diagnostic was also missing from `stats.diagnostics`.
+    #[tokio::test]
+    async fn a_slow_search_that_never_queued_reports_no_queue_wait() {
+        let root = PathBuf::from("/virtual");
+        let backend = SlowRead {
+            inner: FakeBackend::new(
+                root.clone(),
+                [(PathBuf::from("a.txt"), b"hello\n".to_vec())],
+            ),
+            delay: Duration::from_millis(400),
+        };
+        let server =
+            RdumpServer::with_search_runtime(rdump::SearchRuntime::with_backend(Arc::new(backend)));
+        let response = decode_response(
+            server
+                .search_tool(one_per_page(&root), None)
+                .await
+                .expect("a search result"),
+        );
+        assert!(
+            response.stats.semaphore_wait_millis < 200,
+            "{}",
+            response.stats.semaphore_wait_millis
+        );
+        assert!(
+            response
+                .diagnostics
+                .iter()
+                .all(|diagnostic| diagnostic.kind != "queue_overload"),
+            "{:?}",
+            response.diagnostics
+        );
+        assert_eq!(response.stats.diagnostics, response.diagnostics.len());
+
+        let mut overloaded = response;
+        overloaded.stats.semaphore_wait_millis = u64::MAX;
+        server.maybe_attach_queue_overload_diagnostic(&mut overloaded);
+        assert_eq!(overloaded.stats.diagnostics, overloaded.diagnostics.len());
     }
 }

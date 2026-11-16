@@ -31,7 +31,9 @@ rdump's own `RDUMP_MAX_SEARCH_MILLIS` applies only to a search that ends up with
 (the server default disabled and no client budget or profile); an invalid value then fails that
 search with an error naming the variable.
 
-The library settings `RDUMP_SEARCH_CHANNEL_CAPACITY` and `RDUMP_LOG_DIAGNOSTICS` apply as well.
+`RDUMP_LOG_DIAGNOSTICS` is a CLI setting and `RDUMP_SEARCH_CHANNEL_CAPACITY` sizes the library's async
+streams; `rdump-mcp` uses neither (its diagnostics are in each response's `diagnostics`, and it
+writes to stderr only to report a fatal error).
 
 ## Troubleshooting
 

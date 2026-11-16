@@ -275,7 +275,8 @@ where
         "mcp-search",
         |event| progress(event),
     )
-    .map_err(|err| McpError::tool_execution_failed("search", err.to_string()))
+    // `{err:#}` keeps the cause chain (for example the `io::Error` under a missing root).
+    .map_err(|err| McpError::tool_execution_failed("search", format!("{err:#}")))
 }
 
 /// Renders a search response as the human-readable text content of a tool result.

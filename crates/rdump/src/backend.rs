@@ -463,7 +463,7 @@ impl SearchBackend for RealFsSearchBackend {
     fn normalize_root(&self, root: &Path) -> Result<PathBuf> {
         let canonical = dunce::canonicalize(root).with_context(|| {
             format!(
-                "root path '{}' does not exist or is not accessible.",
+                "root path '{}' does not exist or is not accessible",
                 root.display()
             )
         })?;
@@ -543,7 +543,7 @@ impl SearchBackend for RealFsSearchBackend {
                 Err(err) => {
                     unreadable_entries += 1;
                     diagnostics.push(SearchDiagnostic::walk_warning(
-                        None,
+                        walk_error_path(&err),
                         format!("Could not access entry: {err}"),
                     ));
                     continue;
@@ -865,6 +865,22 @@ struct RootIgnorePatterns {
     unignore_globset: Option<GlobSet>,
 }
 
+/// The path a directory-walk error concerns, when the walker recorded one.
+fn walk_error_path(err: &ignore::Error) -> Option<PathBuf> {
+    match err {
+        ignore::Error::WithPath { path, .. } => Some(path.clone()),
+        ignore::Error::WithDepth { err, .. } | ignore::Error::WithLineNumber { err, .. } => {
+            walk_error_path(err)
+        },
+        ignore::Error::Loop { child, .. } => Some(child.clone()),
+        ignore::Error::Partial(errors) => errors.iter().find_map(walk_error_path),
+        ignore::Error::Io(_)
+        | ignore::Error::Glob { .. }
+        | ignore::Error::UnrecognizedFileType(_)
+        | ignore::Error::InvalidDefinition => None,
+    }
+}
+
 fn analyze_discovery_impl(
     request: &DiscoveryRequest,
     interrupt: &DiscoveryInterrupt,
@@ -983,13 +999,10 @@ fn analyze_discovery_impl(
                     report.root_boundary_excluded += 1;
                 }
             },
-            Err(err) => {
-                report.unreadable_entries += 1;
-                report.diagnostics.push(SearchDiagnostic::walk_warning(
-                    None,
-                    format!("Could not access entry: {err}"),
-                ));
-            },
+            // Unreadable entries are counted and reported by the search walk in `discover`,
+            // which prunes ignored and hidden trees; reporting them here as well listed every
+            // unreadable directory twice.
+            Err(_) => {},
         }
     }
 
