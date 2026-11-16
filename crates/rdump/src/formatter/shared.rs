@@ -312,13 +312,30 @@ pub(crate) fn print_markdown_fenced_content(
     with_line_numbers: bool,
     start_line_number: usize,
 ) -> Result<()> {
-    writeln!(writer, "```{extension}")?;
+    let fence = markdown_fence(content);
+    writeln!(writer, "{fence}{}", markdown_info_string(extension))?;
     print_plain_content(writer, content, with_line_numbers, start_line_number)?;
     if !content.is_empty() && !content.ends_with('\n') && !content.ends_with('\r') {
         writeln!(writer)?;
     }
-    writeln!(writer, "```")?;
+    writeln!(writer, "{fence}")?;
     Ok(())
+}
+
+/// A backtick fence longer than any backtick run in `text` (at least three), so the text
+/// cannot close it.
+pub(crate) fn markdown_fence(text: &str) -> String {
+    let longest_run = text.split(|ch| ch != '`').map(str::len).max().unwrap_or(0);
+    "`".repeat(longest_run.max(2) + 1)
+}
+
+/// `extension` reduced to plain characters (`[A-Za-z0-9_+-]`): an info string containing a
+/// backtick is not a fence in CommonMark, and other characters could start a new line.
+pub(crate) fn markdown_info_string(extension: &str) -> String {
+    extension
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '+' | '-'))
+        .collect()
 }
 
 /// `ls -l`-style permission string; Unix only (other platforms report read-only state in
@@ -538,5 +555,31 @@ mod bounds_tests {
             content,
             "rendered without escapes"
         );
+    }
+}
+
+#[cfg(test)]
+mod markdown_fence_tests {
+    use super::print_markdown_fenced_content;
+
+    fn fenced(content: &str, extension: &str) -> String {
+        let mut out = Vec::new();
+        print_markdown_fenced_content(&mut out, content, extension, false, 0).unwrap();
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn file_text_cannot_close_its_markdown_fence() {
+        let out = fenced("a\n```\n# injected heading\n", "rs");
+        let fence = out.lines().next().unwrap().trim_end_matches("rs");
+        assert!(fence.len() > 3, "fence must outgrow the text's backtick run: {out}");
+        assert_eq!(out.lines().last(), Some(fence), "{out}");
+        assert_eq!(out.matches(fence).count(), 2, "{out}");
+    }
+
+    #[test]
+    fn an_extension_cannot_break_its_fence_info_string() {
+        let out = fenced("x\n", "r`s x");
+        assert_eq!(out.lines().next(), Some("```rsx"), "{out}");
     }
 }

@@ -482,10 +482,7 @@ fn write_markdown_document(
                     .path
                     .extension()
                     .and_then(|extension| extension.to_str())
-                    .unwrap_or("")
-                    .chars()
-                    .filter(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '+' | '-'))
-                    .collect(),
+                    .map_or_else(String::new, super::shared::markdown_info_string),
                 PackContent::Snippets | PackContent::Outline => "text".to_string(),
             };
             write_fenced(out, &info, body)?;
@@ -502,8 +499,7 @@ fn write_markdown_document(
 /// Writes `text` in a fenced block whose fence is longer than any backtick run in `text`,
 /// so the text cannot close it.
 fn write_fenced(out: &mut Vec<u8>, info: &str, text: &str) -> Result<()> {
-    let longest_run = text.split(|ch| ch != '`').map(str::len).max().unwrap_or(0);
-    let fence = "`".repeat(longest_run.max(2) + 1);
+    let fence = super::shared::markdown_fence(text);
     writeln!(out, "{fence}{info}")?;
     out.extend_from_slice(text.as_bytes());
     if !text.is_empty() && !text.ends_with('\n') {
