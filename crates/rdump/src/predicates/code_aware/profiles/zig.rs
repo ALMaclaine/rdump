@@ -32,7 +32,7 @@ pub(super) fn create_zig_profile() -> LanguageProfile {
     set_query(
         &mut queries,
         PredicateKey::Comment,
-        "(line_comment) @match".to_string(),
+        "(comment) @match".to_string(),
     );
     set_query(
         &mut queries,

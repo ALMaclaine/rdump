@@ -22,18 +22,18 @@ pub(super) fn create_ocaml_profile() -> LanguageProfile {
         "(type_binding name: (type_constructor) @match)".to_string(),
     );
 
-    // `open Module` treated as import; match identifiers.
+    // `open Module` is the import statement.
     set_query(
         &mut queries,
         PredicateKey::Import,
-        "(identifier) @match".to_string(),
+        "(open_module) @match".to_string(),
     );
 
-    // Calls - approximate by identifiers.
+    // Calls: the applied function's name (`map` in `List.map f xs`).
     set_query(
         &mut queries,
         PredicateKey::Call,
-        "(identifier) @match".to_string(),
+        "(application_expression function: (value_path (value_name) @match))".to_string(),
     );
 
     // Module definitions: `module Stack = struct ... end` captures `Stack`.

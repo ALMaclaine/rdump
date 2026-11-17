@@ -433,6 +433,90 @@ fn canonical_profile_id(alias: &'static str, profile: &LanguageProfile) -> &'sta
 mod tests {
     use super::*;
 
+    /// The text of every `@match` capture of `key`'s query for language `id` over `source`.
+    fn captures(id: &str, key: &PredicateKey, source: &str) -> Vec<String> {
+        let entry = list_canonical_language_profiles()
+            .into_iter()
+            .find(|entry| entry.id == id)
+            .unwrap_or_else(|| panic!("no language `{id}`"));
+        let text = entry
+            .profile
+            .queries
+            .get(key)
+            .unwrap_or_else(|| panic!("{id} has no `{}` query", key.as_ref()));
+        let query = tree_sitter::Query::new(&entry.profile.language, text)
+            .unwrap_or_else(|error| panic!("{id} `{}`: {error}", key.as_ref()));
+        let mut parser = tree_sitter::Parser::new();
+        parser.set_language(&entry.profile.language).unwrap();
+        let tree = parser.parse(source, None).unwrap();
+        let Some(index) = query.capture_index_for_name("match") else {
+            return Vec::new();
+        };
+        let mut cursor = tree_sitter::QueryCursor::new();
+        let mut found = Vec::new();
+        let mut matches = cursor.matches(&query, tree.root_node(), source.as_bytes());
+        while let Some(found_match) = tree_sitter::StreamingIterator::next(&mut matches) {
+            for capture in found_match.captures.iter().filter(|c| c.index == index) {
+                found.push(
+                    capture
+                        .node
+                        .utf8_text(source.as_bytes())
+                        .unwrap()
+                        .to_string(),
+                );
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn ocaml_import_and_call_capture_open_statements_and_applied_names() {
+        let source = "open List\nlet total xs = fold_left ( + ) 0 (List.map succ xs)\n";
+        assert_eq!(captures("ml", &PredicateKey::Import, source), ["open List"]);
+        let calls = captures("ml", &PredicateKey::Call, source);
+        assert!(calls.contains(&"fold_left".to_string()), "{calls:?}");
+        assert!(calls.contains(&"map".to_string()), "{calls:?}");
+        assert!(
+            !calls.contains(&"xs".to_string()),
+            "a parameter is not a call: {calls:?}"
+        );
+    }
+
+    #[test]
+    fn zig_comment_captures_comments() {
+        let source = "// top\nconst x = 1; // trailing\n";
+        assert_eq!(
+            captures("zig", &PredicateKey::Comment, source),
+            ["// top", "// trailing"]
+        );
+    }
+
+    /// Every predicate query of every profile compiles against its grammar. A query naming a
+    /// node type or field the grammar lacks fails at search time, so a predicate silently
+    /// errors on every file of that language.
+    #[test]
+    fn every_query_compiles_against_its_grammar() {
+        let mut failures = Vec::new();
+        for entry in list_canonical_language_profiles() {
+            let mut queries: Vec<_> = entry.profile.queries.iter().collect();
+            queries.sort_by_key(|(key, _)| key.as_ref().to_string());
+            for (key, query) in queries {
+                if query.trim().is_empty() {
+                    continue;
+                }
+                if let Err(error) = tree_sitter::Query::new(&entry.profile.language, query) {
+                    failures.push(format!("{} `{}`: {error}", entry.id, key.as_ref()));
+                }
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "{} queries do not compile:\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
+    }
+
     #[test]
     fn canonical_language_profiles_pass_lint() {
         let issues = lint_language_profiles();
