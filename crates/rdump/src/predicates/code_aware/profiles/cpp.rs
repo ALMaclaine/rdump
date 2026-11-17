@@ -47,11 +47,6 @@ pub(super) fn create_cpp_profile() -> LanguageProfile {
 
     let macro_query = "[(preproc_def name: (identifier) @match) (preproc_function_def name: (identifier) @match)]";
 
-    set_query(
-        &mut queries,
-        PredicateKey::Def,
-        [class_query, struct_query, enum_query, func_query].join("\n"),
-    );
     set_query(&mut queries, PredicateKey::Class, class_query.to_string());
     set_query(&mut queries, PredicateKey::Struct, struct_query.to_string());
     set_query(&mut queries, PredicateKey::Enum, enum_query.to_string());
@@ -106,6 +101,7 @@ pub(super) fn create_cpp_profile() -> LanguageProfile {
         extensions: vec!["cpp", "cc", "cxx", "hpp", "hh", "hxx"],
         language,
         queries,
+        def_is_union: false,
     }
 }
 
@@ -126,7 +122,7 @@ fn return_declarators(inner: &str) -> Vec<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use crate::parser::PredicateKey;
 
     /// Sorted captures of `key` over `source`.
@@ -136,7 +132,7 @@ mod tests {
         found
     }
 
-    const SOURCE: &str = r#"
+    pub(in super::super) const SOURCE: &str = r#"
 #include <vector>
 #include "local.h"
 #define LIMIT 10

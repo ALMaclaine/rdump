@@ -365,7 +365,7 @@ This is a general list. Use `rdump lang list` and `rdump lang describe <language
 
 | Key | Example | Description | Supported In |
 | :--- | :--- | :--- | :--- |
-| `def` | `def:User` | Finds a definition by name. Which kinds count varies by language (C, C++, C#, Go, Scala and Swift include functions; Rust and Java do not); `rdump lang describe` lists them. | All |
+| `def` | `def:User` | Finds where a name is defined, whatever the kind: every function, class, struct, enum, trait, interface, protocol, object, type, module and macro the language's other predicates find (not `impl` blocks). HTML (any tag), CSS (selectors) and SQL (created objects) keep their own meaning. | All |
 | `func`| `func:get_user` | Finds a function or method definition. | All except CSS, HTML |
 | `import`| `import:serde` | Finds an import/use/require/include statement (SQL: any reference to the object). | All |
 | `call`| `call:println` | Finds a call site by the callee's name. | All except HTML |

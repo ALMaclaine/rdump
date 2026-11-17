@@ -28,16 +28,6 @@ pub(super) fn create_rust_profile() -> LanguageProfile {
     let macro_query = "(macro_definition name: (identifier) @match)";
     let module_query = "(mod_item name: (identifier) @match)";
 
-    let def_query = [
-        struct_query,
-        enum_query,
-        trait_query,
-        type_query,
-        module_query,
-    ]
-    .join("\n");
-
-    set_query(&mut queries, PredicateKey::Def, def_query);
     set_query(&mut queries, PredicateKey::Struct, struct_query.to_string());
     set_query(&mut queries, PredicateKey::Enum, enum_query.to_string());
     set_query(&mut queries, PredicateKey::Trait, trait_query.to_string());
@@ -106,11 +96,12 @@ pub(super) fn create_rust_profile() -> LanguageProfile {
         extensions: vec!["rs"],
         language,
         queries,
+        def_is_union: false,
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use crate::parser::PredicateKey;
 
     /// Sorted captures of `key` over `source`.
@@ -120,7 +111,7 @@ mod tests {
         found
     }
 
-    const SOURCE: &str = r#"
+    pub(in super::super) const SOURCE: &str = r#"
 use std::collections::HashMap;
 use crate::a::{b, c as d};
 pub struct Point<T> { x: T }
@@ -159,7 +150,10 @@ fn run(param: Point<i32>) {
         assert_eq!(got(&PredicateKey::Macro, SOURCE), ["square"]);
         assert_eq!(
             got(&PredicateKey::Def, SOURCE),
-            ["Color", "Id", "Point", "Shape", "Unit", "inner"]
+            [
+                "Color", "Id", "Point", "Shape", "Unit", "area", "area", "helper", "inner", "new",
+                "run", "square"
+            ]
         );
         assert_eq!(
             got(&PredicateKey::Func, SOURCE),

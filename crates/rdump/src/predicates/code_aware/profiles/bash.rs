@@ -11,7 +11,6 @@ pub(super) fn create_bash_profile() -> LanguageProfile {
 
     // --- Definitions ---
     let func_query = "(function_definition name: (word) @match)";
-    set_query(&mut queries, PredicateKey::Def, func_query.to_string());
     set_query(&mut queries, PredicateKey::Func, func_query.to_string());
 
     // --- Imports: `source FILE` and `. FILE`, captured whole so `import:lib.sh` matches.
@@ -46,11 +45,12 @@ pub(super) fn create_bash_profile() -> LanguageProfile {
         extensions: vec!["sh", "bash"],
         language,
         queries,
+        def_is_union: false,
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use crate::parser::PredicateKey;
 
     /// Sorted captures of `key` over `source`.
@@ -60,7 +60,7 @@ mod tests {
         found
     }
 
-    const SOURCE: &str = r#"#!/bin/bash
+    pub(in super::super) const SOURCE: &str = r#"#!/bin/bash
 source ./lib.sh
 . "$HOME/env"
 function deploy() { echo "grep $1"; build_it --fast | grep ok; }

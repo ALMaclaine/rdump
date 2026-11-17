@@ -222,6 +222,10 @@ fn collect_definitions(
         || deadline.is_some_and(|deadline| Instant::now() >= deadline) || code_aware.is_cancelled();
     let mut found = FoundDefinitions::new();
     for (rank, key) in DEFINITION_KEYS.iter().enumerate() {
+        // `def:` is usually the union of the queries above; running it again only adds work.
+        if *key == PredicateKey::Def && plan.profile.def_is_union {
+            continue;
+        }
         if stop() {
             return Ok((found, true));
         }

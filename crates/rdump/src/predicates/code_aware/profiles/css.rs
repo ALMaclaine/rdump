@@ -51,6 +51,7 @@ pub(super) fn create_css_profile() -> LanguageProfile {
         extensions: vec!["css"],
         language,
         queries,
+        def_is_union: false,
     }
 }
 

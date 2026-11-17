@@ -102,17 +102,6 @@ pub(super) fn create_elixir_profile() -> LanguageProfile {
     let protocol_query = alias_definition_query("defprotocol");
     let impl_query = alias_definition_query("defimpl");
 
-    set_query(
-        &mut queries,
-        PredicateKey::Def,
-        [
-            module_query.as_str(),
-            protocol_query.as_str(),
-            func_query.as_str(),
-            macro_query.as_str(),
-        ]
-        .join("\n"),
-    );
     set_query(&mut queries, PredicateKey::Func, func_query);
     set_query(&mut queries, PredicateKey::Macro, macro_query);
     set_query(&mut queries, PredicateKey::Module, module_query);
@@ -145,15 +134,16 @@ pub(super) fn create_elixir_profile() -> LanguageProfile {
         extensions: vec!["ex", "exs"],
         language,
         queries,
+        def_is_union: false,
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::captures;
     use crate::parser::PredicateKey;
 
-    const SOURCE: &str = r#"defmodule MyApp.Worker do
+    pub(in super::super) const SOURCE: &str = r#"defmodule MyApp.Worker do
   @moduledoc "a worker"
   import Enum
   alias MyApp.Repo

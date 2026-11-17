@@ -21,11 +21,6 @@ pub(super) fn create_ruby_profile() -> LanguageProfile {
     ]
     ";
 
-    set_query(
-        &mut queries,
-        PredicateKey::Def,
-        [class_query, module_query, func_query].join("\n"),
-    );
     set_query(&mut queries, PredicateKey::Class, class_query.to_string());
     set_query(&mut queries, PredicateKey::Module, module_query.to_string());
     set_query(&mut queries, PredicateKey::Func, func_query.to_string());
@@ -64,15 +59,16 @@ pub(super) fn create_ruby_profile() -> LanguageProfile {
         extensions: vec!["rb"],
         language,
         queries,
+        def_is_union: false,
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::captures;
     use crate::parser::PredicateKey;
 
-    const SOURCE: &str = r#"require 'json'
+    pub(in super::super) const SOURCE: &str = r#"require 'json'
 require_relative "lib/util"
 # A client.
 module Api

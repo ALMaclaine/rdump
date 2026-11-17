@@ -26,7 +26,6 @@ pub(super) fn create_lua_profile() -> LanguageProfile {
         ] .)
         (expression_list . value: (function_definition) .))
     ";
-    set_query(&mut queries, PredicateKey::Def, func_query.to_string());
     set_query(&mut queries, PredicateKey::Func, func_query.to_string());
 
     // --- Imports: `require(...)` calls, captured whole so `import:json` matches the module.
@@ -67,11 +66,12 @@ pub(super) fn create_lua_profile() -> LanguageProfile {
         extensions: vec!["lua"],
         language,
         queries,
+        def_is_union: false,
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use crate::parser::PredicateKey;
 
     /// Sorted captures of `key` over `source`.
@@ -81,7 +81,7 @@ mod tests {
         found
     }
 
-    const SOURCE: &str = r#"
+    pub(in super::super) const SOURCE: &str = r#"
 local json = require("json")
 local sub = require "mod.sub"
 local function helper(a) return a end

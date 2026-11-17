@@ -25,11 +25,6 @@ pub(super) fn create_zig_profile() -> LanguageProfile {
         "(struct_declaration) (enum_declaration) (union_declaration) (opaque_declaration) (error_set_declaration)",
     );
 
-    set_query(
-        &mut queries,
-        PredicateKey::Def,
-        [func_query.as_str(), type_query.as_str()].join("\n"),
-    );
     set_query(&mut queries, PredicateKey::Func, func_query);
     set_query(&mut queries, PredicateKey::Struct, struct_query);
     set_query(&mut queries, PredicateKey::Enum, enum_query);
@@ -68,15 +63,16 @@ pub(super) fn create_zig_profile() -> LanguageProfile {
         extensions: vec!["zig"],
         language,
         queries,
+        def_is_union: false,
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::captures;
     use crate::parser::PredicateKey;
 
-    const SOURCE: &str = r#"const std = @import("std");
+    pub(in super::super) const SOURCE: &str = r#"const std = @import("std");
 // A point.
 const Point = struct { x: i32, y: i32 };
 const Color = enum { red, green };

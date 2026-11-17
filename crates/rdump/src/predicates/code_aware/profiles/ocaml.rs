@@ -31,18 +31,10 @@ pub(super) fn create_ocaml_profile() -> LanguageProfile {
     let type_query = "(type_binding name: (type_constructor) @match)";
     let module_query = "(module_binding (module_name) @match)";
 
-    set_query(
-        &mut queries,
-        PredicateKey::Def,
-        [
-            value_query.as_str(),
-            class_query,
-            type_query,
-            module_query,
-            "(method_definition (method_name) @match)",
-        ]
-        .join("\n"),
-    );
+    // `def:` is the union of the definition predicates (`profiles::with_unified_def`) plus
+    // this: every top-level `let` is a definition, so plain values (`let version = "1"`)
+    // count as well as functions.
+    set_query(&mut queries, PredicateKey::Def, value_query);
     set_query(&mut queries, PredicateKey::Func, func_query);
     set_query(&mut queries, PredicateKey::Class, class_query.to_string());
     // Type definitions: `type color = ...` captures `color`.
@@ -82,11 +74,12 @@ pub(super) fn create_ocaml_profile() -> LanguageProfile {
         extensions: vec!["ml", "mli"],
         language,
         queries,
+        def_is_union: false,
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use crate::parser::PredicateKey;
 
     /// Sorted captures of `key` over `source`.
@@ -96,7 +89,7 @@ mod tests {
         found
     }
 
-    const SOURCE: &str = r#"
+    pub(in super::super) const SOURCE: &str = r#"
 open List
 let version = "1.0"
 let add x y = x + y

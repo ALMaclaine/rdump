@@ -87,11 +87,6 @@ pub(super) fn create_javascript_profile() -> LanguageProfile {
 
     let class_query = "(class_declaration name: (identifier) @match)";
 
-    set_query(
-        &mut queries,
-        PredicateKey::Def,
-        [class_query, FUNC_QUERY].join("\n"),
-    );
     set_query(&mut queries, PredicateKey::Class, class_query.to_string());
     set_query(&mut queries, PredicateKey::Func, FUNC_QUERY.to_string());
     set_query(&mut queries, PredicateKey::Import, IMPORT_QUERY.to_string());
@@ -121,15 +116,16 @@ pub(super) fn create_javascript_profile() -> LanguageProfile {
         extensions: vec!["js"],
         language,
         queries,
+        def_is_union: false,
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::captures;
     use crate::parser::PredicateKey;
 
-    const SOURCE: &str = r#"import React, { useState } from 'react';
+    pub(in super::super) const SOURCE: &str = r#"import React, { useState } from 'react';
 const fs = require('fs');
 var legacy = require("legacy");
 require('./side-effect');

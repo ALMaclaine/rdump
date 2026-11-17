@@ -246,6 +246,10 @@ pub(super) fn execute_captures(
     if (timed_out || past_deadline()) && !settings.is_cancelled() {
         record_budget_exhaustion(context, settings, "query evaluation");
     }
+    // One node can be captured by several patterns of one query (`def:` unites the
+    // definition predicates, which overlap), so each range is reported once.
+    ranges.sort_by_key(|range| (range.start_byte, range.end_byte));
+    ranges.dedup();
 
     Ok(MatchResult::Hunks(ranges))
 }

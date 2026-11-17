@@ -1189,7 +1189,7 @@ pub struct MatchInfo {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct OutlineEntry {
     /// The predicate whose query found the definition (`func`, `class`, `struct`, ...;
-    /// `def` when only the generic definition query did).
+    /// `def` when only a language's own `def:` patterns did, e.g. OCaml values or HTML tags).
     pub kind: String,
     /// The definition's name as written in the source.
     pub name: String,

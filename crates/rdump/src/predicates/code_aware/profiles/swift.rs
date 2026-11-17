@@ -33,19 +33,6 @@ pub(super) fn create_swift_profile() -> LanguageProfile {
 
     let protocol_query = "(protocol_declaration name: (type_identifier) @match)";
 
-    set_query(
-        &mut queries,
-        PredicateKey::Def,
-        [
-            class_query,
-            struct_query,
-            enum_query,
-            type_query,
-            func_query,
-            protocol_query,
-        ]
-        .join("\n"),
-    );
     set_query(&mut queries, PredicateKey::Class, class_query.to_string());
     set_query(&mut queries, PredicateKey::Struct, struct_query.to_string());
     set_query(&mut queries, PredicateKey::Enum, enum_query.to_string());
@@ -85,11 +72,12 @@ pub(super) fn create_swift_profile() -> LanguageProfile {
         extensions: vec!["swift"],
         language,
         queries,
+        def_is_union: false,
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use crate::parser::PredicateKey;
 
     /// Sorted captures of `key` over `source`.
@@ -99,7 +87,7 @@ mod tests {
         found
     }
 
-    const SOURCE: &str = r#"
+    pub(in super::super) const SOURCE: &str = r#"
 import Foundation
 import struct Swift.Array
 class Box<T> {

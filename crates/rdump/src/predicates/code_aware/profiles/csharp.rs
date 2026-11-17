@@ -34,19 +34,6 @@ pub(super) fn create_csharp_profile() -> LanguageProfile {
     // `using Ids = List<int>;` is C#'s type alias.
     let type_query = "(using_directive name: (identifier) @match)";
 
-    set_query(
-        &mut queries,
-        PredicateKey::Def,
-        [
-            class_query,
-            struct_query,
-            enum_query,
-            interface_query,
-            namespace_query,
-            func_query,
-        ]
-        .join("\n"),
-    );
     set_query(&mut queries, PredicateKey::Class, class_query.to_string());
     set_query(&mut queries, PredicateKey::Struct, struct_query.to_string());
     set_query(&mut queries, PredicateKey::Enum, enum_query.to_string());
@@ -111,11 +98,12 @@ pub(super) fn create_csharp_profile() -> LanguageProfile {
         extensions: vec!["cs", "csx"],
         language,
         queries,
+        def_is_union: false,
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use crate::parser::PredicateKey;
 
     /// Sorted captures of `key` over `source`.
@@ -125,7 +113,7 @@ mod tests {
         found
     }
 
-    const SOURCE: &str = r#"
+    pub(in super::super) const SOURCE: &str = r#"
 using System;
 using static System.Math;
 using Ids = System.Collections.Generic.List<int>;

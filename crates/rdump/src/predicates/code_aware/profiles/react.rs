@@ -67,15 +67,16 @@ pub(super) fn create_react_profile() -> LanguageProfile {
         extensions: vec!["jsx", "tsx"],
         language,
         queries,
+        def_is_union: false,
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::captures;
     use crate::parser::PredicateKey;
 
-    const SOURCE: &str = r#"import React, { memo, forwardRef, useState } from 'react';
+    pub(in super::super) const SOURCE: &str = r#"import React, { memo, forwardRef, useState } from 'react';
 
 export function App({ title }: Props) {
   const [count, setCount] = useState(0);

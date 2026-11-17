@@ -21,18 +21,6 @@ pub(super) fn create_php_profile() -> LanguageProfile {
     ]
     ";
 
-    set_query(
-        &mut queries,
-        PredicateKey::Def,
-        [
-            class_query,
-            interface_query,
-            trait_query,
-            enum_query,
-            func_query,
-        ]
-        .join("\n"),
-    );
     set_query(&mut queries, PredicateKey::Class, class_query.to_string());
     set_query(
         &mut queries,
@@ -93,15 +81,16 @@ pub(super) fn create_php_profile() -> LanguageProfile {
         extensions: vec!["php", "phtml"],
         language,
         queries,
+        def_is_union: false,
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::captures;
     use crate::parser::PredicateKey;
 
-    const SOURCE: &str = r#"<?php
+    pub(in super::super) const SOURCE: &str = r#"<?php
 namespace App\Http;
 
 use App\Models\User;
