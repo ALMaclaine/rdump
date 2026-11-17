@@ -363,10 +363,10 @@ These are `rdump`'s most powerful feature. They parse the code with `tree-sitter
 | `type`       | `type:UserID`               | Finds a `type` alias definition.                                                                        |
 | `impl`       | `impl:User`                 | Finds an `impl` block (Rust).                                                                           |
 | `macro`      | `macro:println`             | Finds a macro definition or invocation (Rust).                                                          |
-| `component`  | `component:Button`          | **React:** Finds a JSX element definition (e.g., `<Button ... />`).                                     |
+| `component`  | `component:Button`          | **React:** Finds a component definition: a capitalized function, `memo`/`forwardRef` wrapper, or `Component` class. |
 | `element`    | `element:div`               | **React:** Finds a specific JSX element by its tag name (e.g., `<div>`).                                |
-| `hook`       | `hook:useState`             | **React:** Finds a call to a standard React hook.                                                       |
-| `customhook` | `customhook:useAuth`        | **React:** Finds a call to a custom hook (a function starting with `use`).                              |
+| `hook`       | `hook:useState`             | **React:** Finds a hook call: `use(...)` or `useX(...)`, also through a member (`React.useState`).        |
+| `customhook` | `customhook:useAuth`        | **React:** Finds a custom hook *definition* (a function named `useX`).                                  |
 | `prop`       | `prop:onClick`              | **React:** Finds a JSX prop (attribute) being passed to a component.                                    |
 
 

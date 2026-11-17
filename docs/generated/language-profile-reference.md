@@ -88,7 +88,7 @@ Generated from live tree-sitter profiles. Capture convention: `@match`.
 - Support tier: `partial`
 - Aliases: `css`
 - Extensions: `css`
-- Semantic predicates: `call, comment, def, import, str, type`
+- Semantic predicates: `call, comment, def, import, str`
 - Caveats:
   - CSS semantic coverage is partial and focuses on selectors and declarations, not cascade resolution.
   - Support tier is partial; some language constructs may not produce semantic captures yet.
@@ -100,7 +100,6 @@ Generated from live tree-sitter profiles. Capture convention: `@match`.
 - `def`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
 - `import`: Substring match against captured text by default. `semantic_match_mode` can tighten this to exact, prefix, regex, or wildcard semantics.
 - `str`: Substring match against captured text by default. `semantic_match_mode` can tighten this to exact, prefix, regex, or wildcard semantics.
-- `type`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
 
 ## Elixir (ex)
 
@@ -146,14 +145,13 @@ Generated from live tree-sitter profiles. Capture convention: `@match`.
 - Support tier: `partial`
 - Aliases: `html`
 - Extensions: `html, htm`
-- Semantic predicates: `call, comment, def, import, str`
+- Semantic predicates: `comment, def, import, str`
 - Caveats:
   - HTML semantic coverage is partial and focuses on structural nodes rather than browser/runtime behavior.
   - Support tier is partial; some language constructs may not produce semantic captures yet.
 
 ### Matching Rules
 
-- `call`: Substring match against captured text by default. `semantic_match_mode` can tighten this to exact, prefix, regex, or wildcard semantics.
 - `comment`: Substring match against captured text by default. `semantic_match_mode` can tighten this to exact, prefix, regex, or wildcard semantics.
 - `def`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
 - `import`: Substring match against captured text by default. `semantic_match_mode` can tighten this to exact, prefix, regex, or wildcard semantics.
@@ -261,7 +259,7 @@ Generated from live tree-sitter profiles. Capture convention: `@match`.
 - Support tier: `stable`
 - Aliases: `php`
 - Extensions: `php, phtml`
-- Semantic predicates: `call, class, comment, def, func, import, interface, str, trait`
+- Semantic predicates: `call, class, comment, def, enum, func, import, interface, str, trait`
 - Caveats: none recorded
 
 ### Matching Rules
@@ -270,6 +268,7 @@ Generated from live tree-sitter profiles. Capture convention: `@match`.
 - `class`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
 - `comment`: Substring match against captured text by default. `semantic_match_mode` can tighten this to exact, prefix, regex, or wildcard semantics.
 - `def`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
+- `enum`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
 - `func`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
 - `import`: Substring match against captured text by default. `semantic_match_mode` can tighten this to exact, prefix, regex, or wildcard semantics.
 - `interface`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
@@ -299,20 +298,27 @@ Generated from live tree-sitter profiles. Capture convention: `@match`.
 - Support tier: `stable`
 - Aliases: `jsx, tsx`
 - Extensions: `jsx, tsx`
-- Semantic predicates: `comment, component, customhook, element, hook, import, prop, str`
+- Semantic predicates: `call, class, comment, component, customhook, def, element, enum, func, hook, import, interface, prop, str, type`
 - Caveats:
   - React-specific predicates are only available on JSX/TSX profiles and remain more permissive than language-core predicates.
 
 ### Matching Rules
 
+- `call`: Substring match against captured text by default. `semantic_match_mode` can tighten this to exact, prefix, regex, or wildcard semantics.
+- `class`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
 - `comment`: Substring match against captured text by default. `semantic_match_mode` can tighten this to exact, prefix, regex, or wildcard semantics.
 - `component`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
 - `customhook`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode=wildcard` enables shell-style `*` matching.
+- `def`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
 - `element`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
+- `enum`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
+- `func`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
 - `hook`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode=wildcard` enables shell-style `*` matching.
 - `import`: Substring match against captured text by default. `semantic_match_mode` can tighten this to exact, prefix, regex, or wildcard semantics.
+- `interface`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
 - `prop`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
 - `str`: Substring match against captured text by default. `semantic_match_mode` can tighten this to exact, prefix, regex, or wildcard semantics.
+- `type`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
 
 ## Ruby (rb)
 
@@ -363,7 +369,7 @@ Generated from live tree-sitter profiles. Capture convention: `@match`.
 - Support tier: `partial`
 - Aliases: `sql`
 - Extensions: `sql`
-- Semantic predicates: `call, comment, def, func, import, str`
+- Semantic predicates: `call, comment, def, func, import, str, type`
 - Caveats:
   - SQL dialect selection is heuristic unless overridden; enable strict mode to fail instead of falling back.
   - Support tier is partial; some language constructs may not produce semantic captures yet.
@@ -376,13 +382,14 @@ Generated from live tree-sitter profiles. Capture convention: `@match`.
 - `func`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
 - `import`: Substring match against captured text by default. `semantic_match_mode` can tighten this to exact, prefix, regex, or wildcard semantics.
 - `str`: Substring match against captured text by default. `semantic_match_mode` can tighten this to exact, prefix, regex, or wildcard semantics.
+- `type`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
 
 ## SQL (MySQL) (sqlmysql)
 
 - Support tier: `stable`
 - Aliases: `sqlmysql`
 - Extensions: `mysql`
-- Semantic predicates: `call, comment, def, func, import, str`
+- Semantic predicates: `call, comment, def, func, import, str, type`
 - Caveats:
   - SQL dialect selection is heuristic unless overridden; enable strict mode to fail instead of falling back.
 
@@ -394,13 +401,14 @@ Generated from live tree-sitter profiles. Capture convention: `@match`.
 - `func`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
 - `import`: Substring match against captured text by default. `semantic_match_mode` can tighten this to exact, prefix, regex, or wildcard semantics.
 - `str`: Substring match against captured text by default. `semantic_match_mode` can tighten this to exact, prefix, regex, or wildcard semantics.
+- `type`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
 
 ## SQL (Postgres) (sqlpg)
 
 - Support tier: `stable`
 - Aliases: `sqlpg`
 - Extensions: `psql, pgsql`
-- Semantic predicates: `call, comment, def, func, import, str`
+- Semantic predicates: `call, comment, def, func, import, str, type`
 - Caveats: none recorded
 
 ### Matching Rules
@@ -411,13 +419,14 @@ Generated from live tree-sitter profiles. Capture convention: `@match`.
 - `func`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
 - `import`: Substring match against captured text by default. `semantic_match_mode` can tighten this to exact, prefix, regex, or wildcard semantics.
 - `str`: Substring match against captured text by default. `semantic_match_mode` can tighten this to exact, prefix, regex, or wildcard semantics.
+- `type`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
 
 ## SQL (SQLite) (sqlsqlite)
 
 - Support tier: `stable`
 - Aliases: `sqlsqlite`
 - Extensions: `sqlite`
-- Semantic predicates: `call, comment, def, func, import, str`
+- Semantic predicates: `call, comment, def, func, import, str, type`
 - Caveats:
   - SQL dialect selection is heuristic unless overridden; enable strict mode to fail instead of falling back.
 
@@ -429,6 +438,7 @@ Generated from live tree-sitter profiles. Capture convention: `@match`.
 - `func`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
 - `import`: Substring match against captured text by default. `semantic_match_mode` can tighten this to exact, prefix, regex, or wildcard semantics.
 - `str`: Substring match against captured text by default. `semantic_match_mode` can tighten this to exact, prefix, regex, or wildcard semantics.
+- `type`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
 
 ## Scala (scala)
 
