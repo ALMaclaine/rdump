@@ -430,44 +430,46 @@ fn canonical_profile_id(alias: &'static str, profile: &LanguageProfile) -> &'sta
 }
 
 #[cfg(test)]
+/// Test helper shared by every profile's tests: the text of every `@match` capture of `key`'s
+/// query for language `id` over `source`, in match order.
+pub(super) fn captures(id: &str, key: &PredicateKey, source: &str) -> Vec<String> {
+    let entry = list_canonical_language_profiles()
+        .into_iter()
+        .find(|entry| entry.id == id)
+        .unwrap_or_else(|| panic!("no language `{id}`"));
+    let text = entry
+        .profile
+        .queries
+        .get(key)
+        .unwrap_or_else(|| panic!("{id} has no `{}` query", key.as_ref()));
+    let query = tree_sitter::Query::new(&entry.profile.language, text)
+        .unwrap_or_else(|error| panic!("{id} `{}`: {error}", key.as_ref()));
+    let mut parser = tree_sitter::Parser::new();
+    parser.set_language(&entry.profile.language).unwrap();
+    let tree = parser.parse(source, None).unwrap();
+    let Some(index) = query.capture_index_for_name("match") else {
+        return Vec::new();
+    };
+    let mut cursor = tree_sitter::QueryCursor::new();
+    let mut found = Vec::new();
+    let mut matches = cursor.matches(&query, tree.root_node(), source.as_bytes());
+    while let Some(found_match) = tree_sitter::StreamingIterator::next(&mut matches) {
+        for capture in found_match.captures.iter().filter(|c| c.index == index) {
+            found.push(
+                capture
+                    .node
+                    .utf8_text(source.as_bytes())
+                    .unwrap()
+                    .to_string(),
+            );
+        }
+    }
+    found
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The text of every `@match` capture of `key`'s query for language `id` over `source`.
-    fn captures(id: &str, key: &PredicateKey, source: &str) -> Vec<String> {
-        let entry = list_canonical_language_profiles()
-            .into_iter()
-            .find(|entry| entry.id == id)
-            .unwrap_or_else(|| panic!("no language `{id}`"));
-        let text = entry
-            .profile
-            .queries
-            .get(key)
-            .unwrap_or_else(|| panic!("{id} has no `{}` query", key.as_ref()));
-        let query = tree_sitter::Query::new(&entry.profile.language, text)
-            .unwrap_or_else(|error| panic!("{id} `{}`: {error}", key.as_ref()));
-        let mut parser = tree_sitter::Parser::new();
-        parser.set_language(&entry.profile.language).unwrap();
-        let tree = parser.parse(source, None).unwrap();
-        let Some(index) = query.capture_index_for_name("match") else {
-            return Vec::new();
-        };
-        let mut cursor = tree_sitter::QueryCursor::new();
-        let mut found = Vec::new();
-        let mut matches = cursor.matches(&query, tree.root_node(), source.as_bytes());
-        while let Some(found_match) = tree_sitter::StreamingIterator::next(&mut matches) {
-            for capture in found_match.captures.iter().filter(|c| c.index == index) {
-                found.push(
-                    capture
-                        .node
-                        .utf8_text(source.as_bytes())
-                        .unwrap()
-                        .to_string(),
-                );
-            }
-        }
-        found
-    }
 
     #[test]
     fn ocaml_import_and_call_capture_open_statements_and_applied_names() {
