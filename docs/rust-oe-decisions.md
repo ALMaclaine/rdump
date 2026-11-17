@@ -334,6 +334,11 @@ Decisions recorded in this pass:
     React components follow React's naming rule or a `memo`/`forwardRef`/`Component` marker. In
     tree-sitter 0.26 a capture on an alternation nested in another alternation (`[[a b] @match
     c]`) matches only its first branch, so every branch carries its own `@match`.
+  - **Tokenizer in releases (2026-11-17):** release archives stay without the `tokenizer`
+    feature. `bytes_div_4` overestimates by about 10% on code, which errs on the safe side for a
+    budget, and exact counts are not worth about 33 MB per binary and 5 exempted crates for
+    every user. Agents that need exact counts install with `--features tokenizer`; responses
+    always name the estimator used.
   - **Fuzzing:** `prompt_output` covers xml, pack, markdown and `XmlRenderer` (outline items
     through `XmlRenderer`; `Format::Outline` itself is not fuzzed because it parses with
     tree-sitter on every input). Its first run found nothing; `rql_parse`, extended for
@@ -645,6 +650,5 @@ Decisions recorded in this pass:
 | The fuzz graph is checked by cargo-deny (`deny-fuzz.toml`) but not cargo-vet (fuzz-only crates: `arbitrary`, `libfuzzer-sys`) | DEPS | accepted |
 | No LICENSE file although every crate declares `license = "MIT"`; packages and release archives ship without the notice | standards §1 | **owner**: add `LICENSE` with the copyright holder line |
 | CLI templates (`--template`, minijinja) for custom rendering | API | deferred past 0.2.0 (2026-11-16): pack + `--pack-instructions`, `--format json \| jq` and `rdump::render::Renderer` cover the uses; templates would freeze contract field names a second time and add a dependency. Additive, so it can land in a minor release if users ask |
-| Release archives (`rdump`, `rdump-mcp`) are built without the `tokenizer` feature | DEPS, API | **owner**: decide whether agents get exact token counts by default (+33 MB per binary, 5 more vetted-by-exemption crates) |
 | `def:` includes functions in C, C++, C#, Go, Scala and Swift but not Rust or Java (Lua, Bash, OCaml: all definitions) | standards §4 | **owner**: unify `def:` across languages (a behaviour change), or keep it per language as documented |
 | RUSTSEC-2026-0543: chrono is unmaintained (2026-11-17). Ignored in all three deny configs; rdump uses it for file times and `modified:` dates, and rdump-mcp gets it through turbomcp -> schemars regardless | DEPS | move rdump's own use to `jiff` or `time`; drop the ignore when turbomcp no longer pulls chrono |
