@@ -116,6 +116,7 @@
           "func",
           "import",
           "interface",
+          "module",
           "str",
           "struct",
           "type"
@@ -167,8 +168,10 @@
           "func",
           "import",
           "macro",
+          "module",
           "str",
-          "struct"
+          "struct",
+          "type"
         ]
       },
       "semantic_caveats": [],
@@ -515,6 +518,7 @@
         ],
         "semantic": [
           "call",
+          "class",
           "comment",
           "def",
           "func",
@@ -911,6 +915,7 @@
           "class",
           "comment",
           "def",
+          "enum",
           "func",
           "import",
           "object",
@@ -953,10 +958,13 @@
           "class",
           "comment",
           "def",
+          "enum",
           "func",
           "import",
           "protocol",
-          "str"
+          "str",
+          "struct",
+          "type"
         ]
       },
       "semantic_caveats": [
