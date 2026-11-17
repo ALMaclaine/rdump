@@ -1,5 +1,4 @@
 use anyhow::{Context, Result};
-use chrono::{DateTime, Local};
 use rdump_contracts::SearchItem;
 use serde::Serialize;
 use std::io::Write;
@@ -9,7 +8,7 @@ use syntect::util::LinesWithEndings;
 use crate::backend::{RealFsSearchBackend, SearchBackend};
 use crate::formatter::shared::{
     ContentStyle, content_notice, content_state_label, display_path_text, escape_human_text,
-    format_size, format_timestamp, get_contextual_line_ranges_from_matches,
+    format_size, format_unix_millis, get_contextual_line_ranges_from_matches,
     print_content_with_style, print_markdown_fenced_content, snippet_range_for_match,
 };
 use crate::tokens::TokenCounter;
@@ -99,10 +98,7 @@ pub fn print_contract_path_items(
                 let size_str = format_size(metadata.size_bytes);
                 let time_str = metadata
                     .modified_unix_millis
-                    .and_then(|millis| {
-                        chrono::TimeZone::timestamp_millis_opt(&Local, millis).single()
-                    })
-                    .map(|modified| format_timestamp(modified, time_format))
+                    .and_then(|millis| format_unix_millis(millis, time_format))
                     .unwrap_or_else(|| "-".to_string());
                 writeln!(
                     writer,
@@ -436,8 +432,7 @@ fn print_find_paths(
         let size_str = format_size(metadata.size_bytes);
         let time_str = metadata
             .modified_unix_millis
-            .and_then(|millis| chrono::TimeZone::timestamp_millis_opt(&Local, millis).single())
-            .map(|modified: DateTime<Local>| format_timestamp(modified, time_format))
+            .and_then(|millis| format_unix_millis(millis, time_format))
             .unwrap_or_else(|| "-".to_string());
 
         writeln!(
@@ -462,8 +457,7 @@ fn print_find_results(
             let size_str = format_size(snapshot.len);
             let time_str = snapshot
                 .modified_unix_millis
-                .and_then(|millis| chrono::TimeZone::timestamp_millis_opt(&Local, millis).single())
-                .map(|modified| format_timestamp(modified, time_format))
+                .and_then(|millis| format_unix_millis(millis, time_format))
                 .unwrap_or_else(|| "-".to_string());
 
             writeln!(
