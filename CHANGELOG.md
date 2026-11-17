@@ -61,7 +61,8 @@ additive: `rdump::pack`, `rdump::request::resolve_limits` (now public), and in r
 `CapabilityMetadata::token_estimators`, `SearchArgs::token_estimator`, `TokenEstimatorFlag`,
 `PackRequest::token_estimator`, `PackArgs::token_estimator` and `rdump::tokens::TokenCounter`.
 `--format summary` lines gain a trailing `tokens_estimate=` column. Also reported:
-`rdump::request::ResolvedLimits::max_total_tokens`; `rdump_mcp::types::SearchArgs::outline_all`;
+`rdump::request::ResolvedLimits::max_total_tokens`; `rdump_mcp::types::SearchArgs::{outline_all,
+token_estimator}` (22 fields in all since crates.io 0.1.0);
 and `Format::{Paths, Cat, Find}` change discriminant (`as isize` casts) because the new formats
 sit before them. Rechecked with cargo-semver-checks 0.51.0 against crates.io after this work:
 every reported major change is listed here.
