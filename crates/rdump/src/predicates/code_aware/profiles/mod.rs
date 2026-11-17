@@ -379,7 +379,6 @@ impl OutlineSupport {
 #[must_use]
 pub fn outline_support_for_language(name: &str) -> OutlineSupport {
     match name {
-        "Haskell" | "Elixir" | "Zig" => OutlineSupport::Unsupported,
         "HTML" | "CSS" => OutlineSupport::Partial,
         name if name.starts_with("SQL") => OutlineSupport::Partial,
         _ => OutlineSupport::Signatures,

@@ -107,7 +107,7 @@ Generated from live tree-sitter profiles. Capture convention: `@match`.
 - Support tier: `stable`
 - Aliases: `ex, exs`
 - Extensions: `ex, exs`
-- Semantic predicates: `call, comment, def, func, import, module, protocol, str`
+- Semantic predicates: `call, comment, def, func, impl, import, macro, module, protocol, str`
 - Caveats: none recorded
 
 ### Matching Rules
@@ -116,7 +116,9 @@ Generated from live tree-sitter profiles. Capture convention: `@match`.
 - `comment`: Substring match against captured text by default. `semantic_match_mode` can tighten this to exact, prefix, regex, or wildcard semantics.
 - `def`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
 - `func`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
+- `impl`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
 - `import`: Substring match against captured text by default. `semantic_match_mode` can tighten this to exact, prefix, regex, or wildcard semantics.
+- `macro`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
 - `module`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
 - `protocol`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
 - `str`: Substring match against captured text by default. `semantic_match_mode` can tighten this to exact, prefix, regex, or wildcard semantics.
@@ -164,13 +166,14 @@ Generated from live tree-sitter profiles. Capture convention: `@match`.
 - Support tier: `experimental`
 - Aliases: `hs, lhs`
 - Extensions: `hs, lhs`
-- Semantic predicates: `call, comment, def, func, import, module, str, type`
+- Semantic predicates: `call, class, comment, def, func, import, module, str, type`
 - Caveats:
   - This profile is experimental; expect narrower predicate coverage and fewer regression fixtures.
 
 ### Matching Rules
 
 - `call`: Substring match against captured text by default. `semantic_match_mode` can tighten this to exact, prefix, regex, or wildcard semantics.
+- `class`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
 - `comment`: Substring match against captured text by default. `semantic_match_mode` can tighten this to exact, prefix, regex, or wildcard semantics.
 - `def`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
 - `func`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
@@ -319,7 +322,7 @@ Generated from live tree-sitter profiles. Capture convention: `@match`.
 - Support tier: `stable`
 - Aliases: `rb`
 - Extensions: `rb`
-- Semantic predicates: `call, class, comment, def, func, import, module, str, type`
+- Semantic predicates: `call, class, comment, def, func, import, module, str`
 - Caveats: none recorded
 
 ### Matching Rules
@@ -332,7 +335,6 @@ Generated from live tree-sitter profiles. Capture convention: `@match`.
 - `import`: Substring match against captured text by default. `semantic_match_mode` can tighten this to exact, prefix, regex, or wildcard semantics.
 - `module`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
 - `str`: Substring match against captured text by default. `semantic_match_mode` can tighten this to exact, prefix, regex, or wildcard semantics.
-- `type`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
 
 ## Rust (rs)
 

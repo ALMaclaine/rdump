@@ -244,14 +244,16 @@
           "comment",
           "def",
           "func",
+          "impl",
           "import",
+          "macro",
           "module",
           "protocol",
           "str"
         ]
       },
       "semantic_caveats": [],
-      "outline": "none"
+      "outline": "signatures"
     },
     {
       "id": "go",
@@ -359,6 +361,7 @@
         ],
         "semantic": [
           "call",
+          "class",
           "comment",
           "def",
           "func",
@@ -371,7 +374,7 @@
       "semantic_caveats": [
         "This profile is experimental; expect narrower predicate coverage and fewer regression fixtures."
       ],
-      "outline": "none"
+      "outline": "signatures"
     },
     {
       "id": "java",
@@ -680,8 +683,7 @@
           "func",
           "import",
           "module",
-          "str",
-          "type"
+          "str"
         ]
       },
       "semantic_caveats": [],
@@ -1043,7 +1045,7 @@
         ]
       },
       "semantic_caveats": [],
-      "outline": "none"
+      "outline": "signatures"
     }
   ]
 }

@@ -348,6 +348,9 @@ fn finish(mut outline: FileOutline, context: &mut FileContext) -> FileOutline {
 /// `type_declaration`, `export_statement`), so the signature keeps its leading keyword.
 /// It never climbs into a body, a block, or the file's root node.
 fn definition_node(name: Node<'_>) -> Node<'_> {
+    if let Some(call) = elixir_defining_call(name) {
+        return call;
+    }
     let mut node = name.parent().unwrap_or(name);
     let can_climb_to = |parent: Node<'_>| parent.parent().is_some() && !is_body_kind(parent.kind());
     while node.kind().contains("declarator") {
@@ -363,6 +366,25 @@ fn definition_node(name: Node<'_>) -> Node<'_> {
         node = parent;
     }
     node
+}
+
+/// The Elixir macro call (`def`, `defmodule`, …) whose first argument holds `name`.
+///
+/// An Elixir definition head (`name(args)`, `name(args) when guard`, a bare `name`, or a
+/// module alias) is an argument of the defining macro call, so the definition, keyword
+/// included, is that call. Only tree-sitter-elixir has `call` nodes with a `target` field.
+fn elixir_defining_call(name: Node<'_>) -> Option<Node<'_>> {
+    let mut node = name;
+    for _ in 0..3 {
+        let parent = node.parent()?;
+        if parent.kind() == "arguments" {
+            let call = parent.parent()?;
+            return (call.kind() == "call" && call.child_by_field_name("target").is_some())
+                .then_some(call);
+        }
+        node = parent;
+    }
+    None
 }
 
 /// Builds the outline entry for `definition`, named by `name`.
@@ -435,11 +457,37 @@ fn direct_body(node: Node<'_>) -> Option<Node<'_>> {
         return Some(body);
     }
     let mut cursor = node.walk();
-    node.named_children(&mut cursor)
+    if let Some(body) = node
+        .named_children(&mut cursor)
         .find(|child| is_body_kind(child.kind()))
+    {
+        return Some(body);
+    }
+    // Zig containers (`struct { … }`) have no body node: the body opens at their `{`.
+    if ZIG_CONTAINERS.contains(&node.kind()) {
+        let mut token_cursor = node.walk();
+        return node
+            .children(&mut token_cursor)
+            .find(|child| child.kind() == "{");
+    }
+    None
 }
 
+/// Zig container kinds whose fields follow their `{` directly. Other grammars with these
+/// kinds (C#, Java, PHP, TypeScript enums) have a body child, found first.
+const ZIG_CONTAINERS: [&str; 5] = [
+    "struct_declaration",
+    "enum_declaration",
+    "union_declaration",
+    "opaque_declaration",
+    "error_set_declaration",
+];
+
 /// Whether a node kind is a definition body in the supported grammars.
+///
+/// Haskell's `match` (`= expr`), constructors and class/instance declaration lists, and
+/// Elixir's `keywords` (the `, do: expr` of a one-line definition), are bodies too; those
+/// kinds occur only in those grammars.
 fn is_body_kind(kind: &str) -> bool {
     kind.contains("body")
         || kind == "block"
@@ -447,6 +495,16 @@ fn is_body_kind(kind: &str) -> bool {
         || kind.ends_with("declaration_list")
         || kind == "compound_statement"
         || kind == "do_block"
+        || matches!(
+            kind,
+            "match"
+                | "class_declarations"
+                | "instance_declarations"
+                | "data_constructors"
+                | "newtype_constructor"
+                | "gadt_constructors"
+                | "keywords"
+        )
 }
 
 /// Replaces each run of whitespace with one space and trims both ends.
@@ -454,10 +512,12 @@ fn collapse_whitespace(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Drops a trailing opening brace, which belongs to the body.
+/// Drops a trailing opening brace, which belongs to the body, or the comma before an
+/// Elixir one-line body (`def name(x), do: x`).
 fn trim_signature(signature: &str) -> String {
     let trimmed = signature.trim_end();
     let trimmed = trimmed.strip_suffix('{').unwrap_or(trimmed).trim_end();
+    let trimmed = trimmed.strip_suffix(',').unwrap_or(trimmed).trim_end();
     trimmed.to_string()
 }
 

@@ -10,12 +10,14 @@ pub(super) fn create_ruby_profile() -> LanguageProfile {
     let mut queries = HashMap::new();
 
     // --- Definitions ---
-    let class_query = "(class name: (constant) @match)";
-    let module_query = "(module name: (constant) @match)";
+    // A namespaced name (`class Api::Client`) is named by its last constant.
+    let class_query = "[(class name: (constant) @match) (class name: (scope_resolution name: (constant) @match))]";
+    let module_query = "[(module name: (constant) @match) (module name: (scope_resolution name: (constant) @match))]";
+    // Any method name: identifiers, `valid?`/`save!`, setters (`name=`) and operators.
     let func_query = "
     [
-      (method name: (identifier) @match)
-      (singleton_method name: (identifier) @match)
+      (method name: (_) @match)
+      (singleton_method name: (_) @match)
     ]
     ";
 
@@ -25,16 +27,17 @@ pub(super) fn create_ruby_profile() -> LanguageProfile {
         [class_query, module_query, func_query].join("\n"),
     );
     set_query(&mut queries, PredicateKey::Class, class_query.to_string());
-    set_query(&mut queries, PredicateKey::Type, module_query.to_string());
     set_query(&mut queries, PredicateKey::Module, module_query.to_string());
     set_query(&mut queries, PredicateKey::Func, func_query.to_string());
 
     // --- Imports ---
-    // Ruby import-like statements (`require`, `require_relative`) are method calls; we approximate by matching identifiers.
+    // `require`, `require_relative`, `load` and `autoload` are method calls; the whole call
+    // is the import statement.
     set_query(
         &mut queries,
         PredicateKey::Import,
-        "(identifier) @match".to_string(),
+        r#"(call method: (identifier) @_method (#any-of? @_method "require" "require_relative" "load" "autoload")) @match"#
+            .to_string(),
     );
 
     // --- Calls ---
@@ -61,5 +64,71 @@ pub(super) fn create_ruby_profile() -> LanguageProfile {
         extensions: vec!["rb"],
         language,
         queries,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::captures;
+    use crate::parser::PredicateKey;
+
+    const SOURCE: &str = r#"require 'json'
+require_relative "lib/util"
+# A client.
+module Api
+  class Client::Http < Base
+    def fetch(url)
+      body = JSON.parse(get(url))
+      log "fetched"
+      body
+    end
+
+    def valid?; true; end
+    def self.build; new; end
+  end
+end
+"#;
+
+    fn of(key: &PredicateKey) -> Vec<String> {
+        captures("rb", key, SOURCE)
+    }
+
+    #[test]
+    fn definitions_are_named() {
+        assert_eq!(of(&PredicateKey::Module), ["Api"]);
+        assert_eq!(of(&PredicateKey::Class), ["Http"]);
+        assert_eq!(of(&PredicateKey::Func), ["fetch", "valid?", "build"]);
+        let defs = of(&PredicateKey::Def);
+        for not_a_definition in ["url", "body", "Base", "JSON", "Client"] {
+            assert!(
+                !defs.contains(&not_a_definition.to_string()),
+                "{not_a_definition}: {defs:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn imports_are_whole_require_calls_only() {
+        assert_eq!(
+            of(&PredicateKey::Import),
+            ["require 'json'", "require_relative \"lib/util\""]
+        );
+    }
+
+    #[test]
+    fn calls_are_method_names() {
+        assert_eq!(
+            of(&PredicateKey::Call),
+            ["require", "require_relative", "parse", "get", "log"]
+        );
+    }
+
+    #[test]
+    fn comments_and_strings() {
+        assert_eq!(of(&PredicateKey::Comment), ["# A client."]);
+        assert_eq!(
+            of(&PredicateKey::Str),
+            ["'json'", "\"lib/util\"", "\"fetched\""]
+        );
     }
 }

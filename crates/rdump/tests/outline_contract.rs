@@ -113,6 +113,36 @@ const SIGNATURE_LANGUAGES: &[LanguageCase] = &[
         "func alpha(x: Int) -> Int { SENTINEL_BODY(); return x }\nclass Beta { func m() { SENTINEL_BODY() } }\n",
         "func alpha(x: Int) -> Int",
     ),
+    (
+        "a.ex",
+        "defmodule Beta do\n  def alpha(x) when x > 0 do\n    SENTINEL_BODY()\n  end\n  defp gamma(y), do: SENTINEL_BODY(y)\nend\n",
+        "def alpha(x) when x > 0",
+    ),
+    (
+        "b.ex",
+        "defmodule Delta do\n  defp gamma(y), do: SENTINEL_BODY(y)\n  def zero, do: SENTINEL_BODY\nend\n",
+        "defp gamma(y)",
+    ),
+    (
+        "a.hs",
+        "module Beta where\n\nalpha :: Int -> Int\nalpha x = sentinel_body x\n\ndata Shape = Circle { sentinel_radius :: Double }\n\nclass Gamma a where\n  delta x = sentinel_body x\n",
+        "alpha x",
+    ),
+    (
+        "b.hs",
+        "data Shape = Circle { sentinel_radius :: Double }\n",
+        "data Shape =",
+    ),
+    (
+        "a.zig",
+        "fn alpha(x: u32) u32 {\n    SENTINEL_BODY();\n    return x;\n}\nconst Beta = struct { sentinel_field: u32 };\n",
+        "fn alpha(x: u32) u32",
+    ),
+    (
+        "b.zig",
+        "const Beta = struct { sentinel_field: u32 };\n",
+        "const Beta = struct",
+    ),
 ];
 
 /// Languages whose outline lists only an opening line or name (`partial`), with the
@@ -127,17 +157,10 @@ const PARTIAL_LANGUAGES: &[LanguageCase] = &[
     ("a.sql", "CREATE TABLE beta (sentinel_body INT);\n", "beta"),
 ];
 
-/// Languages whose definition queries match any identifier: no outline at all.
+/// Files with no language profile: no outline at all.
 const UNSUPPORTED_LANGUAGES: &[(&str, &str)] = &[
-    (
-        "a.ex",
-        "defmodule Beta do\n  def alpha(x) do\n    SENTINEL_BODY()\n  end\nend\n",
-    ),
-    ("a.hs", "alpha :: Int -> Int\nalpha x = sentinelBody x\n"),
-    (
-        "a.zig",
-        "fn alpha(x: u32) u32 { SENTINEL_BODY(); return x; }\n",
-    ),
+    ("a.txt", "alpha SENTINEL_BODY\n"),
+    ("b.unknownext", "fn alpha() { SENTINEL_BODY }\n"),
 ];
 
 fn write_files(files: &[(&str, &str)]) -> tempfile::TempDir {
@@ -201,7 +224,7 @@ fn no_signature_contains_its_body_in_any_supported_language() {
 }
 
 #[test]
-fn languages_without_definition_queries_have_no_outline() {
+fn files_without_a_language_profile_have_no_outline() {
     let temp = write_files(UNSUPPORTED_LANGUAGES);
     let stdout = stdout_of(&mut outline(temp.path(), "name:*", &[]));
     assert!(
@@ -342,11 +365,13 @@ fn lang_describe_reports_outline_support() {
         .assert()
         .success()
         .stdout(contains("Outline: signatures"));
-    let _zig = isolated::rdump()
-        .args(["lang", "describe", "zig"])
-        .assert()
-        .success()
-        .stdout(contains("Outline: none"));
+    for language in ["zig", "elixir", "haskell"] {
+        let _assert = isolated::rdump()
+            .args(["lang", "describe", language])
+            .assert()
+            .success()
+            .stdout(contains("Outline: signatures"));
+    }
     let _css = isolated::rdump()
         .args(["lang", "describe", "css"])
         .assert()
