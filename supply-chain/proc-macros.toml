@@ -15,6 +15,7 @@
 "clap_derive@4.5.55" = "rdump CLI argument definitions"
 "displaydoc@0.2.5" = "ICU/url error Display derives, via idna"
 "futures-macro@0.3.32" = "futures select!/join! macros (rdump async API, tests)"
+"jiff-static@0.2.46" = "jiff dependency behind `cfg(any())`: listed by the lockfile, never built"
 "munge_macro@0.4.7" = "rkyv field destructuring, via turbomcp"
 "pest_derive@2.8.6" = "RQL grammar parser generation (rdump parser.rs)"
 "ptr_meta_derive@0.3.1" = "rkyv pointer metadata derives, via turbomcp"

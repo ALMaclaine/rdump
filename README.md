@@ -349,7 +349,7 @@ Your shell (Bash, Zsh, etc.) interprets characters like `&` and `|` before `rdum
 | `in` | `in:"src/api"` | Matches if a file is in the *exact* directory `src/api`. Not recursive. |
 | `in` | `in:"src/**"` | With a glob, matches files recursively under `src`. |
 | `size`| `size:>=10kb` | Filters by size. Operators: `>`, `<`, `=`. Units: `b`, `kb`, `mb`, `gb`. |
-| `modified`| `modified:>2d` | Filters by modification time. `>2d`: changed within the last 2 days (newer than now − 2d); `<2d`: older than that; `=` matches a date. Units: `s`, `m`, `h`, `d`, `w`, `y`. |
+| `modified`| `modified:>2d` | Filters by modification time. `>2d`: changed within the last 2 days (newer than now − 2d); `<2d`: older than that; `=` matches a date. Units: `s`, `m`, `h`, `d`, `w`, `y`. Absolute values (`2024-03-15`, `"2024-03-15 12:00:00"`) are local times in the system time zone (`TZ`, else the system setting; an unknown `TZ` means UTC); a time that falls in a DST gap or repeats in a fold is rejected. |
 | `changed`| `changed:main` | Files git reports as changed. `changed:worktree` (or `changed:""`): differs from `HEAD` in the index or working tree, plus untracked files that are not ignored (in a repository with no commits, every tracked and untracked file). `changed:staged`: the index against `HEAD`. Any other value is a revision (`HEAD~3`, `main`, a commit id): the working tree against that commit, plus untracked files. Deleted files are not listed, since there is nothing to read. A branch named `staged` or `worktree` is written `refs/heads/staged`. Needs `git` on `PATH` and a search root inside a git work tree; otherwise the query is rejected (`query_validation`, exit 2). Only queries that use `changed:` run git. |
 
 ### Predicate Reference: Content

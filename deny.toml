@@ -28,11 +28,11 @@ ignore = [
     # crate-provided bytes); no external bincode input is accepted.
     # Revalidate when syntect publishes a release without bincode 1.x.
     { id = "RUSTSEC-2025-0141", reason = "syntect embedded dumps only; no untrusted bincode input" },
-    # chrono is unmaintained (2026-11-17), with no successor release. rdump formats file times
-    # and parses `modified:` dates with it; rdump-mcp also gets it through turbomcp -> schemars
-    # (`chrono04`). Not a vulnerability. Revalidate when turbomcp drops it; move rdump's own use
-    # to jiff or time (open gap in docs/rust-oe-decisions.md).
-    { id = "RUSTSEC-2026-0543", reason = "unmaintained, not vulnerable; transitive via turbomcp/schemars; replacement tracked" },
+    # chrono is unmaintained (2026-11-17), with no successor release. rdump no longer uses it
+    # (times and `modified:` dates use jiff); it remains only in rdump-mcp's graph, through
+    # turbomcp -> schemars (`chrono04`). Not a vulnerability. Remove this entry when turbomcp
+    # drops it.
+    { id = "RUSTSEC-2026-0543", reason = "unmaintained, not vulnerable; only via turbomcp -> schemars in rdump-mcp" },
 ]
 
 [licenses]

@@ -1,7 +1,6 @@
 //! Rendering helpers shared by the raw and report formatters.
 
 use anyhow::{Result, anyhow};
-use chrono::{DateTime, Local, Utc};
 use std::fmt::Write as _;
 use std::io::{self, Write};
 use std::ops::Range as StdRange;
@@ -382,16 +381,69 @@ fn approx_f64(value: u64) -> f64 {
     high * 4_294_967_296.0 + low
 }
 
-pub(crate) fn format_timestamp(timestamp: DateTime<Local>, format: TimeFormat) -> String {
-    match format {
-        TimeFormat::Local => timestamp.format("%b %d %H:%M").to_string(),
-        TimeFormat::Utc => timestamp
-            .with_timezone(&Utc)
-            .format("%Y-%m-%d %H:%M:%S UTC")
-            .to_string(),
-        TimeFormat::Iso => timestamp.to_rfc3339(),
-        TimeFormat::Unix => timestamp.timestamp().to_string(),
-    }
+/// Formats a modification time given as Unix milliseconds for `--format find`, or `None` when
+/// it is outside the representable range (years beyond ±9999).
+///
+/// The output matches what rdump printed with chrono: `local` is `%b %d %H:%M` in the system
+/// time zone, `utc` is `%Y-%m-%d %H:%M:%S UTC`, `iso` is RFC 3339 in the system time zone with
+/// milliseconds only when non-zero and the offset rounded to whole minutes, and `unix` is whole
+/// seconds rounded down. Years outside 0-9999 carry an explicit sign.
+pub(crate) fn format_unix_millis(millis: i64, format: TimeFormat) -> Option<String> {
+    format_unix_millis_in(millis, format, &jiff::tz::TimeZone::system())
+}
+
+/// [`format_unix_millis`] with `local` as the local time zone.
+fn format_unix_millis_in(
+    millis: i64,
+    format: TimeFormat,
+    local: &jiff::tz::TimeZone,
+) -> Option<String> {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let timestamp = jiff::Timestamp::from_millisecond(millis).ok()?;
+    let zone = if matches!(format, TimeFormat::Utc) {
+        jiff::tz::TimeZone::UTC
+    } else {
+        local.clone()
+    };
+    let zoned = timestamp.to_zoned(zone);
+    let year = i32::from(zoned.year());
+    let year = if (0..=9999).contains(&year) {
+        format!("{year:04}")
+    } else {
+        format!("{year:+05}")
+    };
+    let (month, day) = (zoned.month(), zoned.day());
+    let (hour, minute, second) = (zoned.hour(), zoned.minute(), zoned.second());
+    Some(match format {
+        TimeFormat::Local => {
+            let name = usize::try_from(month - 1)
+                .ok()
+                .and_then(|index| MONTHS.get(index))?;
+            format!("{name} {day:02} {hour:02}:{minute:02}")
+        },
+        TimeFormat::Utc => {
+            format!("{year}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02} UTC")
+        },
+        TimeFormat::Iso => {
+            let millisecond = millis.rem_euclid(1000);
+            let fraction = if millisecond == 0 {
+                String::new()
+            } else {
+                format!(".{millisecond:03}")
+            };
+            let offset = zoned.offset().seconds();
+            let sign = if offset < 0 { '-' } else { '+' };
+            let minutes = (offset.unsigned_abs() + 30) / 60;
+            format!(
+                "{year}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}{fraction}{sign}{:02}:{:02}",
+                minutes / 60,
+                minutes % 60
+            )
+        },
+        TimeFormat::Unix => millis.div_euclid(1000).to_string(),
+    })
 }
 
 fn merge_line_ranges(mut line_ranges: Vec<StdRange<usize>>) -> Vec<StdRange<usize>> {
@@ -584,5 +636,120 @@ mod markdown_fence_tests {
     fn an_extension_cannot_break_its_fence_info_string() {
         let out = fenced("x\n", "r`s x");
         assert_eq!(out.lines().next(), Some("```rsx"), "{out}");
+    }
+}
+
+#[cfg(test)]
+mod time_format_tests {
+    use super::format_unix_millis_in;
+    use crate::TimeFormat;
+    use jiff::tz::TimeZone;
+
+    fn all(millis: i64, local: &TimeZone) -> [Option<String>; 4] {
+        [
+            TimeFormat::Local,
+            TimeFormat::Utc,
+            TimeFormat::Iso,
+            TimeFormat::Unix,
+        ]
+        .map(|format| format_unix_millis_in(millis, format, local))
+    }
+
+    fn some(texts: [&str; 4]) -> [Option<String>; 4] {
+        texts.map(|text| Some(text.to_string()))
+    }
+
+    fn new_york() -> TimeZone {
+        TimeZone::get("America/New_York").unwrap()
+    }
+
+    #[test]
+    fn every_format_matches_the_chrono_output() {
+        // 2024-03-10T07:00:00.123Z, the first second of EDT in New York.
+        assert_eq!(
+            all(1_710_054_000_123, &TimeZone::UTC),
+            some([
+                "Mar 10 07:00",
+                "2024-03-10 07:00:00 UTC",
+                "2024-03-10T07:00:00.123+00:00",
+                "1710054000",
+            ])
+        );
+        assert_eq!(
+            all(1_710_054_000_000, &new_york()),
+            some([
+                "Mar 10 03:00",
+                "2024-03-10 07:00:00 UTC",
+                "2024-03-10T03:00:00-04:00",
+                "1710054000",
+            ])
+        );
+        // One millisecond earlier is still EST.
+        assert_eq!(
+            format_unix_millis_in(1_710_053_999_999, TimeFormat::Iso, &new_york()).as_deref(),
+            Some("2024-03-10T01:59:59.999-05:00")
+        );
+    }
+
+    #[test]
+    fn times_before_the_epoch_round_down_to_whole_seconds() {
+        assert_eq!(
+            all(-1, &TimeZone::UTC),
+            some([
+                "Dec 31 23:59",
+                "1969-12-31 23:59:59 UTC",
+                "1969-12-31T23:59:59.999+00:00",
+                "-1",
+            ])
+        );
+        assert_eq!(
+            format_unix_millis_in(-1_000, TimeFormat::Unix, &TimeZone::UTC).as_deref(),
+            Some("-1")
+        );
+        assert_eq!(
+            format_unix_millis_in(-1_001, TimeFormat::Unix, &TimeZone::UTC).as_deref(),
+            Some("-2")
+        );
+    }
+
+    #[test]
+    fn a_local_mean_time_offset_is_rounded_to_whole_minutes() {
+        // New York kept local mean time (-04:56:02) until 1883.
+        assert_eq!(
+            all(-3_786_782_400_000, &new_york()),
+            some([
+                "Jan 01 07:03",
+                "1850-01-01 12:00:00 UTC",
+                "1850-01-01T07:03:58-04:56",
+                "-3786782400",
+            ])
+        );
+    }
+
+    #[test]
+    fn years_are_padded_and_signed_like_chrono() {
+        // 0500-01-01T00:00:00Z and -0001-01-01T00:00:00Z.
+        assert_eq!(
+            format_unix_millis_in(-46_388_678_400_000, TimeFormat::Utc, &TimeZone::UTC).as_deref(),
+            Some("0500-01-01 00:00:00 UTC")
+        );
+        assert_eq!(
+            format_unix_millis_in(-62_198_755_200_000, TimeFormat::Iso, &TimeZone::UTC).as_deref(),
+            Some("-0001-01-01T00:00:00+00:00")
+        );
+    }
+
+    #[test]
+    fn times_outside_the_representable_range_are_not_formatted() {
+        // 9999-06-01 is representable; 10000-01-01 is not (chrono printed `+10000-…`).
+        assert_eq!(
+            format_unix_millis_in(253_383_811_200_000, TimeFormat::Utc, &TimeZone::UTC).as_deref(),
+            Some("9999-06-01 00:00:00 UTC")
+        );
+        assert_eq!(
+            all(253_402_300_800_000, &TimeZone::UTC),
+            [None, None, None, None]
+        );
+        assert_eq!(all(i64::MIN, &TimeZone::UTC), [None, None, None, None]);
     }
 }

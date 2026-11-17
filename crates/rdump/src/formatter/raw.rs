@@ -1,5 +1,4 @@
 use anyhow::{Context, Result};
-use chrono::Local;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -10,7 +9,7 @@ type MatchedFile = (PathBuf, Vec<Range>);
 
 use crate::backend::{RealFsSearchBackend, SearchBackend};
 use crate::formatter::shared::{
-    ContentStyle, display_path_text, format_size, format_timestamp, get_contextual_line_ranges,
+    ContentStyle, display_path_text, format_size, format_unix_millis, get_contextual_line_ranges,
     print_content_with_style, print_markdown_fenced_content, print_plain_content,
     report_stderr_note,
 };
@@ -249,8 +248,7 @@ fn print_find_format(
         let size_str = format_size(metadata.size_bytes);
         let time_str = metadata
             .modified_unix_millis
-            .and_then(|millis| chrono::TimeZone::timestamp_millis_opt(&Local, millis).single())
-            .map(|modified| format_timestamp(modified, time_format))
+            .and_then(|millis| format_unix_millis(millis, time_format))
             .unwrap_or_else(|| "-".to_string());
 
         writeln!(

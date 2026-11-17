@@ -9,7 +9,6 @@
 use assert_cmd as _;
 #[cfg(feature = "tokenizer")]
 use bpe_openai as _;
-use chrono as _;
 #[cfg(feature = "cli")]
 use clap as _;
 use dirs as _;
@@ -19,6 +18,7 @@ use futures as _;
 use glob as _;
 use globset as _;
 use ignore as _;
+use jiff as _;
 use pest as _;
 use pest_derive as _;
 use predicates as _;

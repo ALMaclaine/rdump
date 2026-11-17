@@ -52,7 +52,10 @@ pest_derive = "2.8.6"
 glob = "0.3.3"
 dirs = "6.0.0"
 toml = "1.0.6"
-chrono = { version = "0.4.44", features = ["serde"] }
+# Local time zone (`TZ`, `/etc/localtime`, the Windows time zone) for `modified:` dates and
+# `--format find` times. `tzdb-zoneinfo` reads the system tzdb; `tzdb-bundle-platform` bundles
+# one only where the platform has none (Windows, wasm).
+jiff = { version = "0.2.38", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 tree-sitter = "0.26.6"
 tree-sitter-c = "0.24.1"
 tree-sitter-cpp = "0.23.4"
