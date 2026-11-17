@@ -201,6 +201,13 @@ every reported major change is listed here.
   objects) keep their own `def:`; OCaml also counts plain top-level values. A node captured by
   more than one pattern of a query is now one match (Go `type Empty struct{}` was two `def:`
   matches).
+- rdump uses jiff instead of chrono (RUSTSEC-2026-0543, unmaintained) for `modified:` dates and
+  `--format find` times; output and accepted forms are unchanged (checked by a differential run
+  of about 600k inputs under 12 time zones before chrono was removed) except: absolute years
+  beyond ±9999 are rejected and times beyond them print `-` (chrono went to ±262143); on days
+  with a midnight time-zone transition, local midnight follows the tz database (America/Sao_Paulo
+  2018-11-04 is now rejected and 1987-02-14 accepted); an unknown `TZ` means UTC, as in the C
+  library, not `/etc/localtime`; an out-of-range file time no longer panics `modified:=<date>`.
 - Query audit meaning changes: C# `type:` is a `using` alias (it was namespaces, now `module:`);
   Scala `type:` is a `type` alias (it was objects, still `object:`); Ruby `type:` (a duplicate
   of `module:`), CSS `type:` (a duplicate of `def:`) and HTML `call:` (an empty query) are

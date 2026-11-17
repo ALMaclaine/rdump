@@ -345,6 +345,13 @@ Decisions recorded in this pass:
     budget, and exact counts are not worth about 33 MB per binary and 5 exempted crates for
     every user. Agents that need exact counts install with `--features tokenizer`; responses
     always name the estimator used.
+  - **Dates and times (2026-11-17):** jiff (`std`, `tz-system`, `tzdb-zoneinfo`,
+    `tzdb-bundle-platform` for Windows/wasm) replaced chrono after RUSTSEC-2026-0543. The
+    `modified:` parser reproduces chrono's `%Y-%m-%d[ %H:%M:%S]` rules exactly (a 600k-input
+    differential under 12 zones before chrono was removed); find output is byte-identical. The
+    four deliberate differences (years past ±9999, midnight-transition days, unknown `TZ` means
+    UTC, no panic on out-of-range mtimes) are tested. jiff 0.2.46 is published through GitHub
+    trusted publishing, so the existing BurntSushi user trust does not cover it: 7 exemptions.
   - **Fuzzing:** `prompt_output` covers xml, pack, markdown and `XmlRenderer` (outline items
     through `XmlRenderer`; `Format::Outline` itself is not fuzzed because it parses with
     tree-sitter on every input). Its first run found nothing; `rql_parse`, extended for
@@ -629,7 +636,7 @@ Decisions recorded in this pass:
 
 | Gap | Rule | Owner decision needed |
 | --- | --- | --- |
-| 185 cargo-vet exemptions are unaudited (179 from adoption, dev-only `roxmltree` for the XML tests, 5 for the optional `tokenizer` feature); publisher trust expires 2027-11-14 | DEPS | review/replace with audits or imports; decide when `vet` becomes required |
+| 192 cargo-vet exemptions are unaudited (179 from adoption, dev-only `roxmltree` for the XML tests, 5 for the optional `tokenizer` feature, 7 for jiff and portable-atomic); publisher trust expires 2027-11-14 | DEPS | review/replace with audits or imports; decide when `vet` becomes required |
 | Windows test lane informational; macOS/Windows/`/dev/full` tests not run in CI yet | CI-6 | promote after the first green runs |
 | MCP root confinement is opt-in and lexical (canonical prefix), not race-free | INPUT-5 | set `RDUMP_MCP_ALLOWED_ROOTS` in deployments; OS sandboxing if stronger isolation is needed |
 | Full `rust-oe check` not in GitHub CI (rust-oe-cli is on the private Kellnr registry); CI runs the offline `guidance-lock` subset, which cannot see upstream changes or recompute the config fingerprint | TOOLS | run `cargo xtask guidance` locally before release |
@@ -656,4 +663,4 @@ Decisions recorded in this pass:
 | The fuzz graph is checked by cargo-deny (`deny-fuzz.toml`) but not cargo-vet (fuzz-only crates: `arbitrary`, `libfuzzer-sys`) | DEPS | accepted |
 | No LICENSE file although every crate declares `license = "MIT"`; packages and release archives ship without the notice | standards §1 | **owner**: add `LICENSE` with the copyright holder line |
 | CLI templates (`--template`, minijinja) for custom rendering | API | deferred past 0.2.0 (2026-11-16): pack + `--pack-instructions`, `--format json \| jq` and `rdump::render::Renderer` cover the uses; templates would freeze contract field names a second time and add a dependency. Additive, so it can land in a minor release if users ask |
-| RUSTSEC-2026-0543: chrono is unmaintained (2026-11-17). Ignored in all three deny configs; rdump uses it for file times and `modified:` dates, and rdump-mcp gets it through turbomcp -> schemars regardless | DEPS | move rdump's own use to `jiff` or `time`; drop the ignore when turbomcp no longer pulls chrono |
+| chrono (RUSTSEC-2026-0543, unmaintained) remains only in rdump-mcp's graph, through turbomcp -> schemars (`chrono04`); the deny ignore stays for that path | DEPS | drop the ignore when turbomcp no longer pulls chrono |
