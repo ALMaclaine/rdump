@@ -92,6 +92,7 @@ fn make_profile(dialect: SqlDialect, display_name: &'static str) -> LanguageProf
         extensions: extensions_for_dialect(dialect),
         language: sql_language(),
         queries: base_sql_queries(),
+        def_is_union: false,
     }
 }
 

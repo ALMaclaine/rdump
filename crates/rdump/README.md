@@ -349,7 +349,7 @@ These are `rdump`'s most powerful feature. They parse the code with `tree-sitter
 
 | Key          | Example                     | Description                                                                                             |
 | :----------- | :-------------------------- | :------------------------------------------------------------------------------------------------------ |
-| `def`        | `def:User`                  | Finds a generic definition (e.g., a `class` in Python, a `struct` in Rust, a `type` in Go).             |
+| `def`        | `def:User`                  | Finds any definition of the name: function, class, struct, enum, type, module, ... (not `impl` blocks). |
 | `func`       | `func:get_user`             | Finds a function or method definition.                                                                  |
 | `import`     | `import:serde`              | Finds an import, `use`, or `require` statement.                                                         |
 | `call`       | `call:println`              | Finds a function or method call site.                                                                   |

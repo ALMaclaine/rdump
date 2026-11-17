@@ -31,18 +31,6 @@ pub(super) fn create_c_profile() -> LanguageProfile {
     );
     let macro_query = "[(preproc_def name: (identifier) @match) (preproc_function_def name: (identifier) @match)]";
 
-    set_query(
-        &mut queries,
-        PredicateKey::Def,
-        [
-            func_query,
-            struct_query,
-            union_query,
-            enum_query,
-            type_query,
-        ]
-        .join("\n"),
-    );
     set_query(&mut queries, PredicateKey::Func, func_query.to_string());
     set_query(
         &mut queries,
@@ -83,6 +71,7 @@ pub(super) fn create_c_profile() -> LanguageProfile {
         extensions: vec!["c", "h"],
         language,
         queries,
+        def_is_union: false,
     }
 }
 
@@ -98,7 +87,7 @@ pub(super) fn pointer_declarators(inner: &str, depth: usize) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use crate::parser::PredicateKey;
 
     /// Sorted captures of `key` over `source`.
@@ -108,7 +97,7 @@ mod tests {
         found
     }
 
-    const SOURCE: &str = r#"
+    pub(in super::super) const SOURCE: &str = r#"
 #include <stdio.h>
 #include "local.h"
 #define LIMIT 10
@@ -152,8 +141,8 @@ int prototype(int);
         assert_eq!(
             got(&PredicateKey::Def, SOURCE),
             [
-                "add", "binop", "color", "handler", "lines", "name", "node_ptr", "point", "row",
-                "run", "size", "value",
+                "LIMIT", "SQUARE", "add", "binop", "color", "handler", "lines", "name", "node_ptr",
+                "point", "row", "run", "size", "value"
             ]
         );
     }

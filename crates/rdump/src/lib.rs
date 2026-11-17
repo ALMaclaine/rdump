@@ -1949,7 +1949,7 @@ pub struct SearchArgs {
     ///
     /// CODE-AWARE PREDICATES for supported languages:
     /// ```text
-    /// def:<str>               - A generic definition (class, struct, enum, etc.)
+    /// def:<str>               - Any definition (function, class, struct, type, etc.)
     /// func:<str>              - A function or method
     /// import:<str>            - An import or use statement
     /// call:<str>              - A function or method call site

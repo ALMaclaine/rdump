@@ -19,19 +19,6 @@ pub(super) fn create_scala_profile() -> LanguageProfile {
     // Concrete methods and abstract declarations (`def area: Double` in a trait).
     let func_query = "[(function_definition name: (identifier) @match) (function_declaration name: (identifier) @match)]";
 
-    set_query(
-        &mut queries,
-        PredicateKey::Def,
-        [
-            class_query,
-            object_query,
-            trait_query,
-            enum_query,
-            type_query,
-            func_query,
-        ]
-        .join("\n"),
-    );
     set_query(&mut queries, PredicateKey::Class, class_query.to_string());
     set_query(&mut queries, PredicateKey::Type, type_query.to_string());
     set_query(&mut queries, PredicateKey::Object, object_query.to_string());
@@ -88,11 +75,12 @@ pub(super) fn create_scala_profile() -> LanguageProfile {
         extensions: vec!["scala"],
         language,
         queries,
+        def_is_union: false,
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use crate::parser::PredicateKey;
 
     /// Sorted captures of `key` over `source`.
@@ -102,7 +90,7 @@ mod tests {
         found
     }
 
-    const SOURCE: &str = r#"
+    pub(in super::super) const SOURCE: &str = r#"
 package app.core
 import scala.collection.mutable
 import a.{b, c => d}

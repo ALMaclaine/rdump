@@ -55,6 +55,7 @@ pub(super) fn create_html_profile() -> LanguageProfile {
         extensions: vec!["html", "htm"],
         language,
         queries,
+        def_is_union: false,
     }
 }
 

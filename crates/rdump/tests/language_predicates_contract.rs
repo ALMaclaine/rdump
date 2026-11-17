@@ -88,3 +88,66 @@ fn predicates_match_their_construct_and_not_a_same_named_identifier() {
         );
     }
 }
+
+/// `def:` finds a function in every language: Rust, Java, TypeScript and React left
+/// functions out of `def:` before it became the union of the definition predicates.
+#[test]
+fn def_finds_functions_in_every_language() {
+    let cases = [
+        ("lib.rs", "pub fn handle() {}\n"),
+        ("Main.java", "class Main { void handle() {} }\n"),
+        ("main.ts", "export function handle(): void {}\n"),
+        ("App.tsx", "export const handle = () => <div />;\n"),
+        ("main.go", "package main\n\nfunc handle() {}\n"),
+        ("main.py", "def handle():\n    pass\n"),
+    ];
+    for (name, content) in cases {
+        let temp = tempfile::tempdir().expect("tempdir");
+        std::fs::write(temp.path().join(name), content).expect("fixture");
+        let output = isolated::rdump()
+            .current_dir(temp.path())
+            .args([
+                "search",
+                "--color",
+                "never",
+                "--format",
+                "paths",
+                "def:handle",
+            ])
+            .output()
+            .expect("run rdump");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(
+            stdout.lines().collect::<Vec<_>>(),
+            [format!("./{name}")],
+            "{name}: stderr {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+/// A name captured by two definition predicates (Go `type Empty struct{}` is both a `type:`
+/// and a `struct:`) is one `def:` match, not two.
+#[test]
+fn a_definition_found_by_two_predicates_is_one_def_match() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    std::fs::write(
+        temp.path().join("a.go"),
+        "package p\n\ntype Empty struct{}\n",
+    )
+    .expect("fixture");
+    let output = isolated::rdump()
+        .current_dir(temp.path())
+        .args([
+            "search",
+            "--color",
+            "never",
+            "--format",
+            "summary",
+            "def:Empty",
+        ])
+        .output()
+        .expect("run rdump");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("\tmatches=1\t"), "{stdout}");
+}

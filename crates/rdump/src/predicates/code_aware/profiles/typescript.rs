@@ -18,9 +18,6 @@ pub(super) fn set_typescript_queries(queries: &mut HashMap<PredicateKey, String>
     let type_query = "(type_alias_declaration name: (type_identifier) @match)";
     let enum_query = "(enum_declaration name: (identifier) @match)";
 
-    let def_query = [class_query, interface_query, type_query, enum_query].join("\n");
-    set_query(queries, PredicateKey::Def, def_query);
-
     set_query(queries, PredicateKey::Class, class_query.to_string());
     set_query(
         queries,
@@ -64,15 +61,16 @@ pub(super) fn create_typescript_profile() -> LanguageProfile {
         extensions: vec!["ts"],
         language,
         queries,
+        def_is_union: false,
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::captures;
     use crate::parser::PredicateKey;
 
-    const SOURCE: &str = r#"import { A } from './a';
+    pub(in super::super) const SOURCE: &str = r#"import { A } from './a';
 import type { B } from "./b";
 import fs = require("fs");
 const lazy = import('./lazy');
@@ -112,7 +110,20 @@ const y = users(); useEffect(() => {});
         assert_eq!(get(&PredicateKey::Enum), ["Color", "Flag"]);
         assert_eq!(
             get(&PredicateKey::Def),
-            ["Shape", "Id", "Color", "Flag", "Base", "Circle"]
+            [
+                "Shape",
+                "Id",
+                "Color",
+                "Flag",
+                "Base",
+                "Circle",
+                "constructor",
+                "area",
+                "main",
+                "gen",
+                "arrow",
+                "useThing"
+            ]
         );
     }
 

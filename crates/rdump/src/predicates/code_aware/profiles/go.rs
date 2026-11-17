@@ -19,11 +19,6 @@ pub(super) fn create_go_profile() -> LanguageProfile {
     let interface_query =
         "(type_declaration (type_spec name: (type_identifier) @match type: (interface_type)))";
 
-    set_query(
-        &mut queries,
-        PredicateKey::Def,
-        [type_query, func_query].join("\n"),
-    );
     set_query(&mut queries, PredicateKey::Struct, struct_query.to_string());
     set_query(
         &mut queries,
@@ -58,11 +53,12 @@ pub(super) fn create_go_profile() -> LanguageProfile {
         extensions: vec!["go"],
         language,
         queries,
+        def_is_union: false,
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use crate::parser::PredicateKey;
 
     /// Sorted captures of `key` over `source`.
@@ -72,7 +68,7 @@ mod tests {
         found
     }
 
-    const SOURCE: &str = r#"
+    pub(in super::super) const SOURCE: &str = r#"
 package main
 
 import "fmt"

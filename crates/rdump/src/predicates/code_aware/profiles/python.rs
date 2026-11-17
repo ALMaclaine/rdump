@@ -12,11 +12,6 @@ pub(super) fn create_python_profile() -> LanguageProfile {
     let class_query = "(class_definition name: (identifier) @match)";
     let func_query = "(function_definition name: (identifier) @match)";
 
-    set_query(
-        &mut queries,
-        PredicateKey::Def,
-        [class_query, func_query].join("\n"),
-    );
     set_query(&mut queries, PredicateKey::Class, class_query.to_string());
     set_query(&mut queries, PredicateKey::Func, func_query.to_string());
 
@@ -64,15 +59,16 @@ pub(super) fn create_python_profile() -> LanguageProfile {
         extensions: vec!["py"],
         language,
         queries,
+        def_is_union: false,
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::captures;
     use crate::parser::PredicateKey;
 
-    const SOURCE: &str = r#"import os
+    pub(in super::super) const SOURCE: &str = r#"import os
 import numpy as np
 from typing import List, Optional
 from . import sibling

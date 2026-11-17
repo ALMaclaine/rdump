@@ -35,11 +35,6 @@ pub(super) fn create_haskell_profile() -> LanguageProfile {
     ";
     let class_query = "(class name: (name) @match)";
 
-    set_query(
-        &mut queries,
-        PredicateKey::Def,
-        [func_query, type_query, class_query].join("\n"),
-    );
     set_query(&mut queries, PredicateKey::Func, func_query.to_string());
     set_query(&mut queries, PredicateKey::Type, type_query.to_string());
     set_query(&mut queries, PredicateKey::Class, class_query.to_string());
@@ -90,15 +85,16 @@ pub(super) fn create_haskell_profile() -> LanguageProfile {
         extensions: vec!["hs", "lhs"],
         language,
         queries,
+        def_is_union: false,
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::captures;
     use crate::parser::PredicateKey;
 
-    const SOURCE: &str = r#"module Main (main) where
+    pub(in super::super) const SOURCE: &str = r#"module Main (main) where
 
 import qualified Data.Map as M
 import Data.List (sort)

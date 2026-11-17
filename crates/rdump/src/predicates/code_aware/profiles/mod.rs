@@ -32,6 +32,53 @@ mod typescript;
 mod zig;
 
 /// Set the tree-sitter query for `key`, replacing any query set earlier for that key.
+/// The predicates whose captures are definitions. `def:` is their union in every language
+/// except those in [`keeps_own_def`]; `impl` is not listed, because an impl block does not
+/// define its type's name.
+pub(crate) const DEFINITION_PREDICATES: [PredicateKey; 12] = [
+    PredicateKey::Func,
+    PredicateKey::Class,
+    PredicateKey::Struct,
+    PredicateKey::Enum,
+    PredicateKey::Interface,
+    PredicateKey::Trait,
+    PredicateKey::Protocol,
+    PredicateKey::Object,
+    PredicateKey::Type,
+    PredicateKey::Module,
+    PredicateKey::Macro,
+    PredicateKey::Component,
+];
+
+/// Whether the language named `name` keeps its own `def:` query. HTML (`def:` is any tag),
+/// CSS (selectors) and SQL (created objects) have no definition predicates to unite.
+fn keeps_own_def(name: &str) -> bool {
+    matches!(name, "HTML" | "CSS") || name.starts_with("SQL")
+}
+
+/// Sets `profile`'s `def:` to the union of its [`DEFINITION_PREDICATES`] queries, so `def:`
+/// means "where this name is defined" in every language and a definition predicate added
+/// later is part of it automatically. A `def:` query the profile set itself is kept as an
+/// extra (OCaml: plain top-level values). Each query is a separate top-level pattern, so
+/// joining never nests an alternation (a capture on a nested alternation matches only its
+/// first branch in tree-sitter 0.26).
+fn with_unified_def(mut profile: LanguageProfile) -> LanguageProfile {
+    if keeps_own_def(profile.name) {
+        return profile;
+    }
+    let mut parts: Vec<String> = DEFINITION_PREDICATES
+        .iter()
+        .filter_map(|key| profile.queries.get(key))
+        .filter(|query| !query.trim().is_empty())
+        .cloned()
+        .collect();
+    let extra = profile.queries.get(&PredicateKey::Def).cloned();
+    profile.def_is_union = extra.is_none() && !parts.is_empty();
+    parts.extend(extra);
+    let _replaced = profile.queries.insert(PredicateKey::Def, parts.join("\n"));
+    profile
+}
+
 pub(super) fn set_query(
     queries: &mut HashMap<PredicateKey, String>,
     key: PredicateKey,
@@ -50,6 +97,9 @@ pub struct LanguageProfile {
     pub(super) language: tree_sitter::Language,
     /// Tree-sitter query per supported semantic predicate; each marks hits with `@match`.
     pub queries: HashMap<PredicateKey, String>,
+    /// Whether `def:` is exactly the union of the definition predicates (set by
+    /// [`with_unified_def`]), so the outline need not run it again.
+    pub(super) def_is_union: bool,
 }
 
 /// One language in the deduplicated catalog, with every registry key that maps to it.
@@ -113,6 +163,9 @@ pub(super) static LANGUAGE_PROFILES: LazyLock<HashMap<&'static str, LanguageProf
             (SqlDialect::Mysql.key(), sql::create_mysql_profile()),
             (SqlDialect::Sqlite.key(), sql::create_sqlite_profile()),
         ])
+        .into_iter()
+        .map(|(key, profile)| (key, with_unified_def(profile)))
+        .collect()
     });
 
 /// Returns a list of all configured language profiles.
@@ -430,7 +483,8 @@ fn canonical_profile_id(alias: &'static str, profile: &LanguageProfile) -> &'sta
 
 #[cfg(test)]
 /// Test helper shared by every profile's tests: the text of every `@match` capture of `key`'s
-/// query for language `id` over `source`, in match order.
+/// query for language `id` over `source`, in match order. Like search (`execute_captures`), a
+/// node captured by several patterns is reported once.
 pub(super) fn captures(id: &str, key: &PredicateKey, source: &str) -> Vec<String> {
     let entry = list_canonical_language_profiles()
         .into_iter()
@@ -451,9 +505,13 @@ pub(super) fn captures(id: &str, key: &PredicateKey, source: &str) -> Vec<String
     };
     let mut cursor = tree_sitter::QueryCursor::new();
     let mut found = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
     let mut matches = cursor.matches(&query, tree.root_node(), source.as_bytes());
     while let Some(found_match) = tree_sitter::StreamingIterator::next(&mut matches) {
         for capture in found_match.captures.iter().filter(|c| c.index == index) {
+            if !seen.insert((capture.node.start_byte(), capture.node.end_byte())) {
+                continue;
+            }
             found.push(
                 capture
                     .node
@@ -469,6 +527,7 @@ pub(super) fn captures(id: &str, key: &PredicateKey, source: &str) -> Vec<String
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
 
     #[test]
     fn ocaml_import_and_call_capture_open_statements_and_applied_names() {
@@ -490,6 +549,101 @@ mod tests {
             captures("zig", &PredicateKey::Comment, source),
             ["// top", "// trailing"]
         );
+    }
+
+    /// Each language's own fixture, for the tests that compare predicates across profiles.
+    fn fixtures() -> [(&'static str, &'static str); 20] {
+        [
+            ("Bash", bash::tests::SOURCE),
+            ("C", c::tests::SOURCE),
+            ("C++", cpp::tests::SOURCE),
+            ("C#", csharp::tests::SOURCE),
+            ("Elixir", elixir::tests::SOURCE),
+            ("Go", go::tests::SOURCE),
+            ("Haskell", haskell::tests::SOURCE),
+            ("Java", java::tests::SOURCE),
+            ("JavaScript", javascript::tests::SOURCE),
+            ("Lua", lua::tests::SOURCE),
+            ("OCaml", ocaml::tests::SOURCE),
+            ("PHP", php::tests::SOURCE),
+            ("Python", python::tests::SOURCE),
+            ("React", react::tests::SOURCE),
+            ("Ruby", ruby::tests::SOURCE),
+            ("Rust", rust::tests::SOURCE),
+            ("Scala", scala::tests::SOURCE),
+            ("Swift", swift::tests::SOURCE),
+            ("TypeScript", typescript::tests::SOURCE),
+            ("Zig", zig::tests::SOURCE),
+        ]
+    }
+
+    /// Sorted, deduplicated capture texts of `key` for the language named `name`.
+    fn capture_set(name: &str, key: &PredicateKey, source: &str) -> BTreeSet<String> {
+        let entry = list_canonical_language_profiles()
+            .into_iter()
+            .find(|entry| entry.profile.name == name)
+            .unwrap_or_else(|| panic!("no language named {name}"));
+        if !entry.profile.queries.contains_key(key) {
+            return BTreeSet::new();
+        }
+        captures(entry.id, key, source).into_iter().collect()
+    }
+
+    /// The outline skips `def:` only where it adds nothing: a profile with its own `def:`
+    /// (HTML, CSS, SQL) or with extra `def:` patterns (OCaml values) still runs it.
+    #[test]
+    fn def_is_marked_as_a_plain_union_only_where_it_adds_nothing() {
+        for entry in list_canonical_language_profiles() {
+            let adds = keeps_own_def(entry.profile.name) || entry.profile.name == "OCaml";
+            assert_eq!(
+                entry.profile.def_is_union, !adds,
+                "{} def_is_union",
+                entry.profile.name
+            );
+        }
+    }
+
+    /// `def:` finds every kind of definition the language's own definition predicates find
+    /// (functions included), and nothing those predicates do not: not `impl` blocks, not
+    /// calls. Only OCaml adds plain top-level values, which are `let` definitions like its
+    /// functions. HTML, CSS and SQL keep their own `def:` and are not listed.
+    #[test]
+    fn def_is_the_union_of_the_definition_predicates_in_every_language() {
+        let mut failures = Vec::new();
+        for (name, source) in fixtures() {
+            let def = capture_set(name, &PredicateKey::Def, source);
+            let mut union = BTreeSet::new();
+            for key in &DEFINITION_PREDICATES {
+                union.extend(capture_set(name, key, source));
+            }
+            let funcs = capture_set(name, &PredicateKey::Func, source);
+            if !funcs.is_subset(&def) {
+                let missing: Vec<_> = funcs.difference(&def).collect();
+                failures.push(format!("{name}: def misses functions {missing:?}"));
+            }
+            let missing: Vec<_> = union.difference(&def).collect();
+            if !missing.is_empty() {
+                failures.push(format!("{name}: def misses definitions {missing:?}"));
+            }
+            let extra: Vec<_> = def.difference(&union).collect();
+            if !extra.is_empty() && name != "OCaml" {
+                failures.push(format!("{name}: def has non-definitions {extra:?}"));
+            }
+            for other in [PredicateKey::Impl, PredicateKey::Call] {
+                let only: BTreeSet<_> = capture_set(name, &other, source)
+                    .difference(&union)
+                    .cloned()
+                    .collect();
+                let leaked: Vec<_> = only.intersection(&def).collect();
+                if !leaked.is_empty() {
+                    failures.push(format!(
+                        "{name}: def has `{}` names {leaked:?}",
+                        other.as_ref()
+                    ));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
     /// Every predicate query of every profile compiles against its grammar. A query naming a

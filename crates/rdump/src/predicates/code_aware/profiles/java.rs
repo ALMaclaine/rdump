@@ -17,11 +17,6 @@ pub(super) fn create_java_profile() -> LanguageProfile {
 
     set_query(
         &mut queries,
-        PredicateKey::Def,
-        format!("[ {class_query} {interface_query} {enum_query} ]"),
-    );
-    set_query(
-        &mut queries,
         PredicateKey::Class,
         format!("[ {class_query} ]"),
     );
@@ -76,11 +71,12 @@ pub(super) fn create_java_profile() -> LanguageProfile {
         extensions: vec!["java"],
         language,
         queries,
+        def_is_union: false,
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use crate::parser::PredicateKey;
 
     /// Sorted captures of `key` over `source`.
@@ -90,7 +86,7 @@ mod tests {
         found
     }
 
-    const SOURCE: &str = r#"
+    pub(in super::super) const SOURCE: &str = r#"
 package app.core;
 import java.util.List;
 import static java.lang.Math.max;
@@ -125,7 +121,9 @@ class Box<T> {
         assert_eq!(got(&PredicateKey::Enum, SOURCE), ["Color"]);
         assert_eq!(
             got(&PredicateKey::Def, SOURCE),
-            ["Box", "Color", "Marker", "Point", "Shape"]
+            [
+                "Box", "Box", "Color", "Marker", "Point", "Point", "Shape", "area", "put"
+            ]
         );
         assert_eq!(
             got(&PredicateKey::Func, SOURCE),
