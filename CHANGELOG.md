@@ -193,6 +193,14 @@ every reported major change is listed here.
 
 ### Behavior changes
 
+- `def:` finds where a name is defined whatever the kind, in every language: functions and
+  methods, classes, structs, enums, traits, interfaces, protocols, objects, types, modules and
+  macros (the union of the language's definition predicates; not `impl` blocks). Rust, Java,
+  TypeScript and React used to leave out functions; C, C++, C# and Haskell left out macros,
+  namespaces, aliases or the module header. HTML (any tag), CSS (selectors) and SQL (created
+  objects) keep their own `def:`; OCaml also counts plain top-level values. A node captured by
+  more than one pattern of a query is now one match (Go `type Empty struct{}` was two `def:`
+  matches).
 - Query audit meaning changes: C# `type:` is a `using` alias (it was namespaces, now `module:`);
   Scala `type:` is a `type` alias (it was objects, still `object:`); Ruby `type:` (a duplicate
   of `module:`), CSS `type:` (a duplicate of `def:`) and HTML `call:` (an empty query) are

@@ -334,6 +334,12 @@ Decisions recorded in this pass:
     React components follow React's naming rule or a `memo`/`forwardRef`/`Component` marker. In
     tree-sitter 0.26 a capture on an alternation nested in another alternation (`[[a b] @match
     c]`) matches only its first branch, so every branch carries its own `@match`.
+    `def:` is built in one place (`profiles::with_unified_def`) as the union of
+    `DEFINITION_PREDICATES`, so a definition predicate added later joins it automatically;
+    `impl:` is excluded because an impl block does not define its type's name. A profile's own
+    `def:` query is kept as an extra (OCaml top-level values); HTML, CSS and SQL keep theirs
+    outright. A query's captures are deduplicated by range. The outline skips `def:` where it is
+    a plain union (`def_is_union`), about 20% less `--outline-all` time on a large file.
   - **Tokenizer in releases (2026-11-17):** release archives stay without the `tokenizer`
     feature. `bytes_div_4` overestimates by about 10% on code, which errs on the safe side for a
     budget, and exact counts are not worth about 33 MB per binary and 5 exempted crates for
@@ -650,5 +656,4 @@ Decisions recorded in this pass:
 | The fuzz graph is checked by cargo-deny (`deny-fuzz.toml`) but not cargo-vet (fuzz-only crates: `arbitrary`, `libfuzzer-sys`) | DEPS | accepted |
 | No LICENSE file although every crate declares `license = "MIT"`; packages and release archives ship without the notice | standards §1 | **owner**: add `LICENSE` with the copyright holder line |
 | CLI templates (`--template`, minijinja) for custom rendering | API | deferred past 0.2.0 (2026-11-16): pack + `--pack-instructions`, `--format json \| jq` and `rdump::render::Renderer` cover the uses; templates would freeze contract field names a second time and add a dependency. Additive, so it can land in a minor release if users ask |
-| `def:` includes functions in C, C++, C#, Go, Scala and Swift but not Rust or Java (Lua, Bash, OCaml: all definitions) | standards §4 | **owner**: unify `def:` across languages (a behaviour change), or keep it per language as documented |
 | RUSTSEC-2026-0543: chrono is unmaintained (2026-11-17). Ignored in all three deny configs; rdump uses it for file times and `modified:` dates, and rdump-mcp gets it through turbomcp -> schemars regardless | DEPS | move rdump's own use to `jiff` or `time`; drop the ignore when turbomcp no longer pulls chrono |
