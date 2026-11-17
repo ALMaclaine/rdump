@@ -10,25 +10,51 @@ pub(super) fn create_swift_profile() -> LanguageProfile {
     let mut queries = HashMap::new();
 
     // --- Definitions ---
-    let class_query = "(class_declaration name: (type_identifier) @match)";
+    // The grammar parses class, actor, struct, enum and extension as `class_declaration`;
+    // `declaration_kind` tells them apart. Actors are classes.
+    let class_query = "
+    (class_declaration declaration_kind: \"class\" name: (type_identifier) @match)
+    (class_declaration declaration_kind: \"actor\" name: (type_identifier) @match)
+    ";
+    let struct_query =
+        "(class_declaration declaration_kind: \"struct\" name: (type_identifier) @match)";
+    let enum_query =
+        "(class_declaration declaration_kind: \"enum\" name: (type_identifier) @match)";
+    let type_query = "(typealias_declaration name: (type_identifier) @match)";
 
-    let func_query = "(function_declaration name: (simple_identifier) @match)";
-    let call_query = "(call_expression) @match";
+    // Functions, methods and protocol requirements (`func area() -> Double`).
+    let func_query = "[(function_declaration name: (simple_identifier) @match) (protocol_function_declaration name: (simple_identifier) @match)]";
+    // Callee names: plain (`print(x)`) and member (`self.store(x)`, `items.map { }`).
+    // Capturing the whole call made `call:` match its arguments too.
+    let call_query = "
+    (call_expression . (simple_identifier) @match)
+    (call_expression . (navigation_expression suffix: (navigation_suffix suffix: (simple_identifier) @match)))
+    ";
 
     let protocol_query = "(protocol_declaration name: (type_identifier) @match)";
 
     set_query(
         &mut queries,
         PredicateKey::Def,
-        [class_query, func_query, protocol_query].join("\n"),
+        [
+            class_query,
+            struct_query,
+            enum_query,
+            type_query,
+            func_query,
+            protocol_query,
+        ]
+        .join("\n"),
     );
     set_query(&mut queries, PredicateKey::Class, class_query.to_string());
+    set_query(&mut queries, PredicateKey::Struct, struct_query.to_string());
+    set_query(&mut queries, PredicateKey::Enum, enum_query.to_string());
+    set_query(&mut queries, PredicateKey::Type, type_query.to_string());
     set_query(
         &mut queries,
         PredicateKey::Protocol,
         protocol_query.to_string(),
     );
-    // Other type-level predicates (struct/enum/extension) omitted due to grammar tokens-only nodes.
     set_query(&mut queries, PredicateKey::Func, func_query.to_string());
 
     // --- Imports ---
@@ -59,5 +85,75 @@ pub(super) fn create_swift_profile() -> LanguageProfile {
         extensions: vec!["swift"],
         language,
         queries,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::parser::PredicateKey;
+
+    /// Sorted captures of `key` over `source`.
+    fn got(key: &PredicateKey, source: &str) -> Vec<String> {
+        let mut found = super::super::captures("swift", key, source);
+        found.sort();
+        found
+    }
+
+    const SOURCE: &str = r#"
+import Foundation
+import struct Swift.Array
+class Box<T> {
+    func put(_ value: T) {
+        print(value)
+        self.store(value)
+        items.map { $0 }
+        let count = value.count
+        // line comment
+        let s = "hi \(value)"
+    }
+}
+actor Bank {}
+struct Point { var x: Int }
+enum Color { case red }
+extension Point { func length() -> Int { 0 } }
+protocol Shape { func area() -> Double }
+typealias Id = Int
+"#;
+
+    #[test]
+    fn class_struct_and_enum_are_told_apart() {
+        // The grammar parses class, actor, struct, enum and extension as `class_declaration`.
+        assert_eq!(got(&PredicateKey::Class, SOURCE), ["Bank", "Box"]);
+        assert_eq!(got(&PredicateKey::Struct, SOURCE), ["Point"]);
+        assert_eq!(got(&PredicateKey::Enum, SOURCE), ["Color"]);
+        assert_eq!(got(&PredicateKey::Protocol, SOURCE), ["Shape"]);
+        assert_eq!(got(&PredicateKey::Type, SOURCE), ["Id"]);
+    }
+
+    #[test]
+    fn functions_include_protocol_requirements() {
+        assert_eq!(got(&PredicateKey::Func, SOURCE), ["area", "length", "put"]);
+        assert_eq!(
+            got(&PredicateKey::Def, SOURCE),
+            [
+                "Bank", "Box", "Color", "Id", "Point", "Shape", "area", "length", "put",
+            ]
+        );
+    }
+
+    #[test]
+    fn calls_capture_callee_names_not_whole_calls() {
+        // A whole-call capture made `call:value` match `print(value)`.
+        assert_eq!(got(&PredicateKey::Call, SOURCE), ["map", "print", "store"]);
+    }
+
+    #[test]
+    fn imports_comments_and_strings_capture_whole_nodes() {
+        assert_eq!(
+            got(&PredicateKey::Import, SOURCE),
+            ["import Foundation", "import struct Swift.Array"]
+        );
+        assert_eq!(got(&PredicateKey::Comment, SOURCE), ["// line comment"]);
+        assert_eq!(got(&PredicateKey::Str, SOURCE), ["\"hi \\(value)\""]);
     }
 }

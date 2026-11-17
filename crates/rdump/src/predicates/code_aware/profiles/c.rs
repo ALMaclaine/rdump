@@ -9,30 +9,26 @@ pub(super) fn create_c_profile() -> LanguageProfile {
     let language = tree_sitter_c::LANGUAGE.into();
     let mut queries = HashMap::new();
 
-    let func_query = "
-    [
-        (function_definition
-            declarator: (function_declarator
-                declarator: (identifier) @match))
-        (function_definition
-            declarator: (pointer_declarator
-                declarator: (function_declarator
-                    declarator: (identifier) @match)))
-    ]
-    ";
-    let struct_query = "(struct_specifier name: (type_identifier) @match)";
-    let union_query = "(union_specifier name: (type_identifier) @match)";
-    let enum_query = "(enum_specifier name: (type_identifier) @match)";
-    let type_query = "
-    [
-        (type_definition declarator: (type_identifier) @match)
-        (type_definition declarator: (identifier) @match)
-        (type_definition declarator: (pointer_declarator declarator: (identifier) @match))
-        (type_definition declarator: (pointer_declarator declarator: (function_declarator declarator: (identifier) @match)))
-        (type_definition declarator: (array_declarator declarator: (identifier) @match))
-        (type_definition declarator: (function_declarator declarator: (identifier) @match))
-    ]
-    ";
+    // A function's name sits under its return type's pointer declarators (`char **f()`).
+    let func_query = &format!(
+        "(function_definition declarator: [{}])",
+        pointer_declarators("(function_declarator declarator: (identifier) @match)", 3)
+    );
+    // Only specifiers with a body define the type; `struct point p` merely names it.
+    let struct_query =
+        "(struct_specifier name: (type_identifier) @match body: (field_declaration_list))";
+    let union_query =
+        "(union_specifier name: (type_identifier) @match body: (field_declaration_list))";
+    let enum_query = "(enum_specifier name: (type_identifier) @match body: (enumerator_list))";
+    // A typedef's new name is always a `type_identifier`, possibly under pointer, array or
+    // function declarators (`*node_ptr`, `arr[4]`, `fn_t(int)`, `(*handler)(int)`).
+    let type_query = &format!(
+        "(type_definition declarator: [{} {} {} {}])",
+        pointer_declarators("(type_identifier) @match", 2),
+        "(array_declarator declarator: (type_identifier) @match)",
+        "(function_declarator declarator: (type_identifier) @match)",
+        "(function_declarator declarator: (parenthesized_declarator (pointer_declarator declarator: (type_identifier) @match)))",
+    );
     let macro_query = "[(preproc_def name: (identifier) @match) (preproc_function_def name: (identifier) @match)]";
 
     set_query(
@@ -87,5 +83,99 @@ pub(super) fn create_c_profile() -> LanguageProfile {
         extensions: vec!["c", "h"],
         language,
         queries,
+    }
+}
+
+/// `inner`, then `inner` under one to `depth` nested `pointer_declarator`s, as alternatives.
+pub(super) fn pointer_declarators(inner: &str, depth: usize) -> String {
+    let mut alternatives = vec![inner.to_string()];
+    let mut current = inner.to_string();
+    for _ in 0..depth {
+        current = format!("(pointer_declarator declarator: {current})");
+        alternatives.push(current.clone());
+    }
+    alternatives.join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::parser::PredicateKey;
+
+    /// Sorted captures of `key` over `source`.
+    fn got(key: &PredicateKey, source: &str) -> Vec<String> {
+        let mut found = super::super::captures("c", key, source);
+        found.sort();
+        found
+    }
+
+    const SOURCE: &str = r#"
+#include <stdio.h>
+#include "local.h"
+#define LIMIT 10
+#define SQUARE(x) ((x) * (x))
+struct point { int x; };
+union value { int i; };
+enum color { RED };
+typedef unsigned long size;
+typedef struct node *node_ptr;
+typedef int (*handler)(int);
+typedef int row[4];
+typedef int binop(int, int);
+int add(int a, int b) { return a + b; }
+static char *name(void) { return 0; }
+char **lines(void) { return 0; }
+void run(struct point p) {
+    int local = add(p.x, LIMIT);
+    printf("%d\n", local);
+    p.callback(1);
+    ptr->hook();
+    // line comment
+    /* block comment */
+}
+int prototype(int);
+"#;
+
+    #[test]
+    fn definitions_capture_their_names() {
+        assert_eq!(
+            got(&PredicateKey::Func, SOURCE),
+            ["add", "lines", "name", "run"]
+        );
+        // `struct point p` and `struct node *` name a type; they do not define it.
+        assert_eq!(got(&PredicateKey::Struct, SOURCE), ["point", "value"]);
+        assert_eq!(got(&PredicateKey::Enum, SOURCE), ["color"]);
+        assert_eq!(
+            got(&PredicateKey::Type, SOURCE),
+            ["binop", "handler", "node_ptr", "row", "size"]
+        );
+        assert_eq!(got(&PredicateKey::Macro, SOURCE), ["LIMIT", "SQUARE"]);
+        assert_eq!(
+            got(&PredicateKey::Def, SOURCE),
+            [
+                "add", "binop", "color", "handler", "lines", "name", "node_ptr", "point", "row",
+                "run", "size", "value",
+            ]
+        );
+    }
+
+    #[test]
+    fn calls_capture_callees_not_arguments_or_fields() {
+        assert_eq!(
+            got(&PredicateKey::Call, SOURCE),
+            ["add", "callback", "hook", "printf"]
+        );
+    }
+
+    #[test]
+    fn includes_comments_and_strings_capture_whole_nodes() {
+        assert_eq!(
+            got(&PredicateKey::Import, SOURCE),
+            ["#include \"local.h\"\n", "#include <stdio.h>\n"]
+        );
+        assert_eq!(
+            got(&PredicateKey::Comment, SOURCE),
+            ["/* block comment */", "// line comment"]
+        );
+        assert!(got(&PredicateKey::Str, SOURCE).contains(&"\"%d\\n\"".to_string()));
     }
 }
