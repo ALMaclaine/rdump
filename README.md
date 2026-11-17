@@ -365,18 +365,21 @@ This is a general list. Use `rdump lang list` and `rdump lang describe <language
 
 | Key | Example | Description | Supported In |
 | :--- | :--- | :--- | :--- |
-| `def` | `def:User` | Finds a generic definition (class, struct, trait, etc.). | All |
-| `func`| `func:get_user` | Finds a function or method definition. | All |
-| `import`| `import:serde` | Finds an import/use/require statement. | All |
-| `call`| `call:println` | Finds a function or method call site. | All |
-| `struct`| `struct:Point` | Finds a `struct` definition. | Rust, Go |
-| `class`| `class:ApiHandler`| Finds a `class` definition. | Python, JS, TS, Java |
-| `enum`| `enum:Status` | Finds an `enum` definition. | Rust, TS, Java, PHP |
-| `trait` | `trait:Runnable` | Finds a `trait` definition. | Rust |
-| `impl` | `impl:User` | Finds an `impl` block. | Rust |
-| `type` | `type:UserID` | Finds a `type` alias. | Rust, TS, Go |
-| `interface`| `interface:Serializable`| Finds an `interface` definition. | TS, Go, Java |
-| `macro` | `macro:println` | Finds a macro definition. | Rust |
+| `def` | `def:User` | Finds a definition by name. Which kinds count varies by language (C, C++, C#, Go, Scala and Swift include functions; Rust and Java do not); `rdump lang describe` lists them. | All |
+| `func`| `func:get_user` | Finds a function or method definition. | All except CSS, HTML |
+| `import`| `import:serde` | Finds an import/use/require/include statement (SQL: any reference to the object). | All |
+| `call`| `call:println` | Finds a call site by the callee's name. | All except HTML |
+| `struct`| `struct:Point` | Finds a `struct` definition. | Rust, Go, C, C++, C#, Swift, Zig |
+| `class`| `class:ApiHandler`| Finds a `class` definition. | Python, JS, TS, React, Java, C#, C++, PHP, Ruby, Scala, Swift, Haskell, OCaml |
+| `enum`| `enum:Status` | Finds an `enum` definition. | Rust, TS, React, Java, C, C++, C#, PHP, Scala, Swift, Zig |
+| `trait` | `trait:Runnable` | Finds a `trait` definition. | Rust, PHP, Scala |
+| `impl` | `impl:User` | Finds an `impl` block (Elixir: `defimpl`). | Rust, Elixir |
+| `type` | `type:UserID` | Finds a type alias or type definition. | Rust, TS, React, Go, C, C++, C#, Scala, Swift, Haskell, OCaml, SQL, Zig |
+| `interface`| `interface:Serializable`| Finds an `interface` definition. | TS, React, Go, Java, C#, PHP |
+| `module` | `module:Auth` | Finds a module or namespace definition. | Rust, C++, C#, Elixir, Haskell, OCaml, Ruby |
+| `protocol` | `protocol:Codable` | Finds a protocol definition. | Swift, Elixir |
+| `object` | `object:Config` | Finds an `object` definition. | Scala |
+| `macro` | `macro:println` | Finds a macro definition. | Rust, C, C++, Elixir |
 | `comment`| `comment:TODO` | Finds text within any comment node. | All |
 | `str` | `str:"api_key"` | Finds text within any string literal node. | All |
 
