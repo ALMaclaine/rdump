@@ -371,7 +371,7 @@ This is a general list. Use `rdump lang list` and `rdump lang describe <language
 | `call`| `call:println` | Finds a function or method call site. | All |
 | `struct`| `struct:Point` | Finds a `struct` definition. | Rust, Go |
 | `class`| `class:ApiHandler`| Finds a `class` definition. | Python, JS, TS, Java |
-| `enum`| `enum:Status` | Finds an `enum` definition. | Rust, TS, Java |
+| `enum`| `enum:Status` | Finds an `enum` definition. | Rust, TS, Java, PHP |
 | `trait` | `trait:Runnable` | Finds a `trait` definition. | Rust |
 | `impl` | `impl:User` | Finds an `impl` block. | Rust |
 | `type` | `type:UserID` | Finds a `type` alias. | Rust, TS, Go |
@@ -382,13 +382,13 @@ This is a general list. Use `rdump lang list` and `rdump lang describe <language
 
 ### Predicate Reference: React-Specific
 
-For files with `.jsx` and `.tsx` extensions.
+For files with `.jsx` and `.tsx` extensions. These files also support every TypeScript predicate (`def`, `func`, `class`, `interface`, `type`, `enum`, `import`, `call`, `comment`, `str`).
 
 | Key | Example | Description |
 | :--- | :--- | :--- |
-| `component` | `component:App` | Finds a React component definition (class, function, or memoized). |
+| `component` | `component:App` | Finds a React component definition: a function or function value with a capitalized name, a `memo`/`forwardRef`-wrapped component, or a class extending `Component`/`PureComponent`. |
 | `element` | `element:div` | Finds a JSX element tag (e.g., `div`, `MyComponent`). |
-| `hook` | `hook:useState` | Finds a call to a hook (any function starting with `use...`). |
+| `hook` | `hook:useState` | Finds a hook call: `use(...)` or `useX(...)`, also through a member (`React.useState`); `users()` is not a hook. |
 | `customhook`| `customhook:useAuth`| Finds the *definition* of a custom hook. |
 | `prop` | `prop:onClick` | Finds a prop being passed to a JSX element. |
 

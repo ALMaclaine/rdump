@@ -66,3 +66,84 @@ pub(super) fn create_python_profile() -> LanguageProfile {
         queries,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::captures;
+    use crate::parser::PredicateKey;
+
+    const SOURCE: &str = r#"import os
+import numpy as np
+from typing import List, Optional
+from . import sibling
+
+@decorator
+def top(a, b):
+    """doc"""
+    x = helper(a)
+    obj.method(b)
+    return x.attr
+
+async def fetch():
+    await client.get("u")
+
+class Outer(Base):
+    class Inner:
+        def method(self):
+            pass
+    @property
+    def prop(self):
+        return f"val {self.x}"
+
+lam = lambda q: q
+# a comment
+s = 'single' + b"bytes"
+"#;
+
+    fn get(key: &PredicateKey) -> Vec<String> {
+        captures("py", key, SOURCE)
+    }
+
+    #[test]
+    fn definitions_include_decorated_async_and_nested_forms() {
+        assert_eq!(get(&PredicateKey::Func), ["top", "fetch", "method", "prop"]);
+        assert_eq!(get(&PredicateKey::Class), ["Outer", "Inner"]);
+        assert_eq!(
+            get(&PredicateKey::Def),
+            ["top", "fetch", "Outer", "Inner", "method", "prop"]
+        );
+    }
+
+    #[test]
+    fn imports_are_whole_statements() {
+        assert_eq!(
+            get(&PredicateKey::Import),
+            [
+                "import os",
+                "import numpy as np",
+                "from typing import List, Optional",
+                "from . import sibling"
+            ]
+        );
+    }
+
+    #[test]
+    fn calls_name_callees_but_not_attribute_reads_or_parameters() {
+        assert_eq!(get(&PredicateKey::Call), ["helper", "method", "get"]);
+    }
+
+    #[test]
+    fn comments_and_strings() {
+        assert_eq!(get(&PredicateKey::Comment), ["# a comment"]);
+        assert_eq!(
+            get(&PredicateKey::Str),
+            [
+                "\"\"\"doc\"\"\"",
+                "\"u\"",
+                "f\"val {self.x}\"",
+                "'single'",
+                "b\"bytes\""
+            ]
+        );
+    }
+}

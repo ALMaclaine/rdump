@@ -203,8 +203,7 @@
           "comment",
           "def",
           "import",
-          "str",
-          "type"
+          "str"
         ]
       },
       "semantic_caveats": [
@@ -320,7 +319,6 @@
           "matches"
         ],
         "semantic": [
-          "call",
           "comment",
           "def",
           "import",
@@ -562,6 +560,7 @@
           "class",
           "comment",
           "def",
+          "enum",
           "func",
           "import",
           "interface",
@@ -636,14 +635,21 @@
           "matches"
         ],
         "semantic": [
+          "call",
+          "class",
           "comment",
           "component",
           "customhook",
+          "def",
           "element",
+          "enum",
+          "func",
           "hook",
           "import",
+          "interface",
           "prop",
-          "str"
+          "str",
+          "type"
         ]
       },
       "semantic_caveats": [
@@ -762,7 +768,8 @@
           "def",
           "func",
           "import",
-          "str"
+          "str",
+          "type"
         ]
       },
       "semantic_caveats": [
@@ -801,7 +808,8 @@
           "def",
           "func",
           "import",
-          "str"
+          "str",
+          "type"
         ]
       },
       "semantic_caveats": [
@@ -840,7 +848,8 @@
           "def",
           "func",
           "import",
-          "str"
+          "str",
+          "type"
         ]
       },
       "semantic_caveats": [],
@@ -876,7 +885,8 @@
           "def",
           "func",
           "import",
-          "str"
+          "str",
+          "type"
         ]
       },
       "semantic_caveats": [

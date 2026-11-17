@@ -13,12 +13,25 @@ pub(super) fn create_php_profile() -> LanguageProfile {
     let class_query = "(class_declaration name: (name) @match)";
     let interface_query = "(interface_declaration name: (name) @match)";
     let trait_query = "(trait_declaration name: (name) @match)";
-    let func_query = "(function_definition name: (name) @match)";
+    let enum_query = "(enum_declaration name: (name) @match)";
+    let func_query = "
+    [
+      (function_definition name: (name) @match)
+      (method_declaration name: (name) @match)
+    ]
+    ";
 
     set_query(
         &mut queries,
         PredicateKey::Def,
-        [class_query, interface_query, trait_query, func_query].join("\n"),
+        [
+            class_query,
+            interface_query,
+            trait_query,
+            enum_query,
+            func_query,
+        ]
+        .join("\n"),
     );
     set_query(&mut queries, PredicateKey::Class, class_query.to_string());
     set_query(
@@ -27,24 +40,37 @@ pub(super) fn create_php_profile() -> LanguageProfile {
         interface_query.to_string(),
     );
     set_query(&mut queries, PredicateKey::Trait, trait_query.to_string());
+    set_query(&mut queries, PredicateKey::Enum, enum_query.to_string());
     set_query(&mut queries, PredicateKey::Func, func_query.to_string());
 
-    // --- Imports ---
+    // --- Imports: namespace `use` declarations and include/require expressions ---
+    // (A trait's `use Logs;` inside a class body is a different node and is not an import.)
     set_query(
         &mut queries,
         PredicateKey::Import,
-        "(qualified_name) @match".to_string(),
+        "
+        [
+          (namespace_use_declaration) @match
+          (include_expression) @match
+          (include_once_expression) @match
+          (require_expression) @match
+          (require_once_expression) @match
+        ]
+        "
+        .to_string(),
     );
 
-    // --- Calls ---
+    // --- Calls: the callee's name (`strlen`, `->first`, `::query`, `new Post`) ---
     set_query(
         &mut queries,
         PredicateKey::Call,
         "
         [
-          (function_call_expression) @match
-          (member_call_expression) @match
-          (scoped_call_expression) @match
+          (function_call_expression function: [(name) @match (qualified_name (name) @match)])
+          (member_call_expression name: (name) @match)
+          (nullsafe_member_call_expression name: (name) @match)
+          (scoped_call_expression name: (name) @match)
+          (object_creation_expression [(name) @match (qualified_name (name) @match)])
         ]
         "
         .to_string(),
@@ -67,5 +93,113 @@ pub(super) fn create_php_profile() -> LanguageProfile {
         extensions: vec!["php", "phtml"],
         language,
         queries,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::captures;
+    use crate::parser::PredicateKey;
+
+    const SOURCE: &str = r#"<?php
+namespace App\Http;
+
+use App\Models\User;
+use Illuminate\Support\{Str, Arr};
+require_once 'vendor/autoload.php';
+include __DIR__ . '/helpers.php';
+
+interface Repo { public function find(int $id); }
+trait Logs { public function log($m) { error_log($m); } }
+enum Suit: string { case Hearts = 'H'; }
+
+final class UserController extends Controller implements Repo {
+    use Logs;
+    public function find(int $id) {
+        $user = User::query()->where('id', $id)->first();
+        $this->log("found {$id}");
+        $post = new \App\Models\Post();
+        $name = $user?->name;
+        $user?->touch();
+        return strlen($user->name);
+    }
+}
+
+function helper($a) { return \array_map(fn($v) => $v, $a); }
+// line
+# hash
+/* block */
+$s = 'single' . "double $a";
+"#;
+
+    fn get(key: &PredicateKey) -> Vec<String> {
+        captures("php", key, SOURCE)
+    }
+
+    #[test]
+    fn definitions_include_methods_and_enums() {
+        assert_eq!(get(&PredicateKey::Func), ["find", "log", "find", "helper"]);
+        assert_eq!(get(&PredicateKey::Class), ["UserController"]);
+        assert_eq!(get(&PredicateKey::Interface), ["Repo"]);
+        assert_eq!(get(&PredicateKey::Trait), ["Logs"]);
+        assert_eq!(get(&PredicateKey::Enum), ["Suit"]);
+        assert_eq!(
+            get(&PredicateKey::Def),
+            [
+                "Repo",
+                "find",
+                "Logs",
+                "log",
+                "Suit",
+                "UserController",
+                "find",
+                "helper"
+            ]
+        );
+    }
+
+    #[test]
+    fn imports_are_use_declarations_and_includes_not_every_qualified_name() {
+        assert_eq!(
+            get(&PredicateKey::Import),
+            [
+                r"use App\Models\User;",
+                r"use Illuminate\Support\{Str, Arr};",
+                "require_once 'vendor/autoload.php'",
+                "include __DIR__ . '/helpers.php'",
+            ]
+        );
+    }
+
+    #[test]
+    fn calls_capture_callee_names() {
+        assert_eq!(
+            get(&PredicateKey::Call),
+            [
+                "error_log",
+                "query",
+                "where",
+                "first",
+                "log",
+                "Post",
+                "touch",
+                "strlen",
+                "array_map"
+            ]
+        );
+    }
+
+    #[test]
+    fn comments_and_strings() {
+        assert_eq!(
+            get(&PredicateKey::Comment),
+            ["// line", "# hash", "/* block */"]
+        );
+        let strings = get(&PredicateKey::Str);
+        assert!(strings.contains(&"'single'".to_string()), "{strings:?}");
+        assert!(
+            strings.contains(&"\"double $a\"".to_string()),
+            "{strings:?}"
+        );
     }
 }
