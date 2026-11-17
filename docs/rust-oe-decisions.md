@@ -322,6 +322,18 @@ Decisions recorded in this pass:
     pager, `rdump::pack` and `rdump::render`. Pack budgets under a real tokenizer count each
     document's rendered text plus its tree lines (unshared, so conservative) and the fixed parts
     as text, with the byte slack charged one token per byte.
+  - **Language query audit (2026-11-17):** conventions are definitions capture the name,
+    `call:` the callee, `import:` the whole statement, `comment:`/`str:` the node. Every query
+    compiles (`every_query_compiles_against_its_grammar`) and every predicate has an
+    exact-capture fixture with negative cases in its profile file (shared `captures` helper).
+    A predicate with no real construct in a language is removed, not approximated. Deliberate
+    approximations: SQL `import:` is any object reference (existing searches rely on it); HTML
+    `def:` is any tag; CSS `def:` includes classes in pseudo-class arguments; Elixir calls in
+    typespec return types are reported; Haskell infix applications are not calls. Elixir
+    definitions, imports and attributes are macro calls, selected by target with `#any-of?`.
+    React components follow React's naming rule or a `memo`/`forwardRef`/`Component` marker. In
+    tree-sitter 0.26 a capture on an alternation nested in another alternation (`[[a b] @match
+    c]`) matches only its first branch, so every branch carries its own `@match`.
   - **Fuzzing:** `prompt_output` covers xml, pack, markdown and `XmlRenderer` (outline items
     through `XmlRenderer`; `Format::Outline` itself is not fuzzed because it parses with
     tree-sitter on every input). Its first run found nothing; `rql_parse`, extended for
@@ -632,8 +644,7 @@ Decisions recorded in this pass:
 | CLI default (interactive profile) has no execution deadline, so adversarial source can run a semantic predicate for minutes | standards §3 | accepted; use `--execution-budget-ms` / `--execution-profile agent` on untrusted trees |
 | The fuzz graph is checked by cargo-deny (`deny-fuzz.toml`) but not cargo-vet (fuzz-only crates: `arbitrary`, `libfuzzer-sys`) | DEPS | accepted |
 | No LICENSE file although every crate declares `license = "MIT"`; packages and release archives ship without the notice | standards §1 | **owner**: add `LICENSE` with the copyright holder line |
-| OCaml `import:` and `call:` queries use `(identifier)`, which tree-sitter-ocaml 0.24.2 lacks, so they error on `.ml` files | standards §4 | fix the queries (found during the outline work) |
-| Elixir, Haskell and Zig have no outline: their `def`/`func` queries match any identifier | standards §4 | rewrite those profiles' definition queries, or accept |
 | CLI templates (`--template`, minijinja) for custom rendering | API | deferred past 0.2.0 (2026-11-16): pack + `--pack-instructions`, `--format json \| jq` and `rdump::render::Renderer` cover the uses; templates would freeze contract field names a second time and add a dependency. Additive, so it can land in a minor release if users ask |
-| Zig `comment:` query is `(line_comment) @match`, but tree-sitter-zig names the node `comment`, so `comment:` on `.zig` files likely fails to compile | standards §4 | fix the query (found during comment removal) |
 | Release archives (`rdump`, `rdump-mcp`) are built without the `tokenizer` feature | DEPS, API | **owner**: decide whether agents get exact token counts by default (+33 MB per binary, 5 more vetted-by-exemption crates) |
+| `def:` includes functions in C, C++, C#, Go, Scala and Swift but not Rust or Java (Lua, Bash, OCaml: all definitions) | standards §4 | **owner**: unify `def:` across languages (a behaviour change), or keep it per language as documented |
+| RUSTSEC-2026-0543: chrono is unmaintained (2026-11-17). Ignored in all three deny configs; rdump uses it for file times and `modified:` dates, and rdump-mcp gets it through turbomcp -> schemars regardless | DEPS | move rdump's own use to `jiff` or `time`; drop the ignore when turbomcp no longer pulls chrono |

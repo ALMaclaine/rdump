@@ -165,7 +165,7 @@ fixed; D5 needed no change (`rayon` is a dev-dependency); D3 (signals) is accept
 | §1 toolchain/package | partial (D7) | edition 2024, resolver 3, MSRV, lockfile, fmt, `[workspace.lints]`, `cargo publish --dry-run` in `smoke`, build-script and proc-macro allow-lists, `cargo xtask package-contents` (no hidden files, no include or test reading outside the package; seventh pass found a developer-local `.claude/` file in published 0.1.11), lower bounds checked by `minimal-versions`. Gap: license file (D7, owner) |
 | §2 API/docs | implemented | crate docs, doctests, `# Errors`, docs.rs `all-features`, READMEs rewritten with a compiled options snippet |
 | §3 safety/FFI/concurrency | implemented | safe-only; async shutdown and cancellation above |
-| §4 verification/perf | implemented | see TEST, FUZZ, PERF |
+| §4 verification/perf | implemented | see TEST, FUZZ, PERF. Language queries: every query compiles against its grammar (`every_query_compiles_against_its_grammar`) and every predicate of every profile has an exact-capture test with negative cases (`profiles/*.rs` test modules), plus end-to-end checks in `language_predicates_contract.rs` |
 | §5 supply chain | partial | deny (three graphs), weekly advisories (three graphs), vet (fuzz graph excluded), build-script and proc-macro allow-lists; 179 vet exemptions unaudited; no `cargo-auditable` (accepted: binaries ship `SHA256SUMS`; proposed default: revisit with provenance) |
 | §6 operations/delivery | partial | release record = tag + CI run + `SHA256SUMS`; rollback = yank + new patch release (SECURITY.md). No service deployment |
 | §7 platform | implemented / partial | targets in CI-5/CI-6; no `no_std`/Wasm/TLS in scope |

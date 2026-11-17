@@ -94,8 +94,8 @@ every reported major change is listed here.
   whole-file matches, `--outline-all` and `outline_all: true` list every definition. Signatures
   stop at the body and are capped at 512 bytes. Outlines go through the parse gate, budgets and
   cancellation; `max_matches_per_file` caps definitions per item. `LanguageInfo::outline` and
-  `rdump lang describe` report support: `signatures`, `partial` (HTML, CSS, SQL) or `none`
-  (Elixir, Haskell, Zig).
+  `rdump lang describe` report support: `signatures` (every language with definitions, including
+  Elixir, Haskell and Zig after the query audit) or `partial` (HTML, CSS, SQL).
 - **`--format pack`:** one prompt-ready document: a summary (query, root, content mode, files and
   `files_omitted`, bytes, estimated tokens of the whole pack, status and truncation reason), a
   tree of the matched files, one document per result, notes, and `--pack-instructions` text.
@@ -154,11 +154,49 @@ every reported major change is listed here.
   outgrows the longest backtick run in the text, and the info string keeps only plain
   extension characters.
 - **Fixed:** OCaml `type:` never compiled (it used a node type the grammar lacks) and `module:`
-  could not match a module name; both now capture definition names. OCaml `import:` and `call:`
-  still use a node type the grammar lacks and error (open gap).
+  could not match a module name; both now capture definition names.
+- **Fixed: tree-sitter query audit (every language).** Every query now compiles against its
+  grammar (a test enforces it; OCaml `import:`/`call:` and Zig `comment:` named node types their
+  grammars lack and errored on every file), and every predicate of every profile has an
+  exact-capture test with negative cases. Queries that compiled but matched the wrong things:
+  - **Elixir, Haskell, Zig, Ruby:** definitions, calls and imports matched any identifier
+    (Elixir `def`/`func`/`call`/`import`/`module`/`protocol`, Haskell `def`/`func`/`type`/
+    `import`/`call`, Zig `def`/`func`/`struct`/`enum`/`type`/`call`, Ruby `import`), so
+    `func:handle` matched files whose only `handle` was a parameter. Haskell `module:` matched
+    every module reference, Zig `import:` every builtin. Ruby class and module names include
+    namespaced names (`Api::Client`) and `func:` any method name. Elixir, Haskell and Zig gain
+    outline signatures.
+  - **JavaScript/TypeScript/React:** `customhook:` matched every function; `hook:` matched
+    `users()`; `comment:` included regex literals; `func:` missed bound arrows, function
+    expressions, generators and `#private` methods; `class:` missed abstract classes; `import:`
+    missed `require` and `import()`. React `component:` matched handlers, helpers and hooks; it
+    now needs a capitalized name, a `memo`/`forwardRef` wrapper or a `Component` base, and
+    JSX/TSX files gain every TypeScript predicate.
+  - **PHP:** `import:` captured every qualified name; `call:` whole call expressions; `func:`
+    missed methods. **HTML:** `import:` captured only the tag name, so `import:jquery` never
+    matched. **CSS:** `def:` missed compound selectors; `str:` captured keywords. **SQL:**
+    `str:` captured numbers; `comment:` missed `/* */`; `def:` missed indexes, types, schemas,
+    sequences and triggers.
+  - **Scala, Swift, Bash:** `call:` captured whole calls or commands, so `call:x` matched any
+    call passing `x` (Bash `call:grep` matched `echo "grep $1"`). **Lua:** `import:` was every
+    call; **Bash:** `import:` every command. **Swift:** `class:` matched structs and enums.
+    **C/C++:** `struct:`/`enum:`/`class:` counted references and forward declarations; C++
+    `func:` missed methods, out-of-class definitions and destructors; C `type:` missed pointer
+    and function typedefs. **Rust:** `impl:` missed generic and path-qualified types; `call:`
+    missed `Foo::new()`, turbofish and path macros. **OCaml:** `def:`/`func:` captured `()`,
+    locals and plain values. **C#, Java, Go:** records, aliases, qualified namespaces, `new`
+    calls and raw strings were missed.
+
+  New predicates: Elixir `macro:`/`impl:`, Haskell `class:`, PHP `enum:`, CSS `call:`
+  (functions), SQL `type:`, C++ `type:`/`module:`, C# `module:`, Scala `enum:`, Swift
+  `struct:`/`enum:`/`type:`, OCaml `class:`.
 
 ### Behavior changes
 
+- Query audit meaning changes: C# `type:` is a `using` alias (it was namespaces, now `module:`);
+  Scala `type:` is a `type` alias (it was objects, still `object:`); Ruby `type:` (a duplicate
+  of `module:`), CSS `type:` (a duplicate of `def:`) and HTML `call:` (an empty query) are
+  removed. Every predicate listed under the audit returns different matches.
 - `rdump query normalize` and `rdump::parser::normalize_query` (and query simplification) refuse
   with exit 2, `invalid query syntax: normalized query is N bytes; …`, when the canonical form
   exceeds the 64 KiB query limit: alias expansion and quoting can lengthen a query, and they used
