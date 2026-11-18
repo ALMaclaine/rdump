@@ -465,9 +465,20 @@ fn outline_entry(
         kind: key.as_ref().to_string(),
         name,
         start_line: definition.start_position().row + 1,
-        end_line: definition.end_position().row + 1,
+        end_line: last_line(definition),
         signature,
         signature_truncated,
+    }
+}
+
+/// The 1-indexed last line of `node`. A node that ends with its line break (C's
+/// `#define M 1\n`) ends at column 0 of the next line, which holds none of it.
+fn last_line(node: Node<'_>) -> usize {
+    let (start, end) = (node.start_position(), node.end_position());
+    if end.column == 0 && end.row > start.row {
+        end.row
+    } else {
+        end.row + 1
     }
 }
 
@@ -641,6 +652,25 @@ mod tests {
             all: true,
             ..OutlineSettings::default()
         }
+    }
+
+    #[test]
+    fn a_definition_ending_with_its_line_break_ends_on_that_line() {
+        let outline = outline_file(
+            source(
+                "a.c",
+                "#define M 1\n#define F(x) (x)\nint f(void) {\n  return 0;\n}\n",
+                &[],
+            ),
+            &all_definitions(),
+        )
+        .expect("outline");
+        let lines: Vec<_> = outline
+            .definitions
+            .iter()
+            .map(|definition| (definition.start_line, definition.end_line))
+            .collect();
+        assert_eq!(lines, [(1, 1), (2, 2), (3, 5)]);
     }
 
     #[test]
