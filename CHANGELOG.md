@@ -197,7 +197,8 @@ every reported major change is listed here.
   - `.` matches any value for `call:`, `import:`, `comment:` and `str:` as documented; it used
     to match only text containing a dot, so `!import:.` listed files that do import.
   - Every extension a profile lists selects it: `.h` (C), `.htm`, `.phtml`, `.psql`, `.pgsql`,
-    `.mysql` and `.sqlite` matched no language at all.
+    `.mysql` matched no language at all. `.sqlite` is no longer claimed: such files are
+    SQLite databases, not SQL text (SQLite SQL in `.sql` files is still detected).
   - Shebangs are judged by the interpreter name (`#!/usr/bin/env sh` is Bash;
     `#!/home/shared/venv/bin/python` no longer is), and `deno`, `bun`, `ts-node` and `tsx`
     (also via `npx`/`bunx`/`pnpx`) select TypeScript.
@@ -237,6 +238,36 @@ every reported major change is listed here.
   `.bashrc`, `.bash_profile`, `.bash_login`, `.bash_logout` and `.profile` are Bash. Grammars:
   tree-sitter-scala 0.26.13 (parse errors on the Scala sample 82 files → 0), tree-sitter-swift
   0.7.4, tree-sitter-sequel 0.3.13.
+- **Fixed: native-parser language pass (every language).** A third pass checked rdump against
+  each language's own parser or an independent one (Python `ast`, Ruby Ripper, the TypeScript
+  compiler, clang, `syn`, `swiftc`, javac, `std.zig.Ast`, go/ast, luaparse, a PHP parser,
+  html.parser, tinycss2, shfmt, sqlglot), which also exposes grammar misparses:
+  - **C/C++:** calls through function pointers (`(*fn)(x)`) and functions returning
+    pointer-returning function pointers; C++ calls in direct initialisers (`T p(make(x));`).
+    False positives: C++ casts (`static_cast<T>(x)`) and `noexcept(…)` were calls, the `"C"`
+    of `extern "C"` a string.
+  - **Rust:** `impl:` on primitives and reference chains, trait associated types (`type
+    Item;`), unions as `struct:`, `(self.op)(x)` calls. **Java:** annotation elements as
+    `func:`, `super(…)`/`this(…)` as `call:`. **Go:** parenthesised callees (`(int8)(0)`).
+  - **Swift:** calls after `+ - * / %` (the grammar binds them tighter than the call), generic
+    constructors (`Box<T>(x)`), `associatedtype`. False positives: subscripts and `defer` were
+    calls. **Zig:** generic types in type positions (`*List(u8)`) are calls. False positives:
+    quoted identifiers (`@"enum"`) were strings; `const e: struct {…} = …` defined a struct.
+  - **JS/TS:** generic calls under a prefix operator (`await db.get<T>(k)`, `!isA<T>(x)`). False
+    positive: `await (x)(y)` was a call of `await`. **Python:** `type(obj)` in `type(obj).attr =
+    v`, which the grammar reads as a type alias. **Ruby:** operator methods called by name
+    (`a.-(b)`). **PHP:** parenthesised callees (`($this->handler)($x)`).
+  - **Bash:** `unset` and the declaration builtins (`export`, `local`, `declare`, `readonly`,
+    `typeset`) are calls; `\.`/`\source` are imports. **SQL:** a trigger's `EXECUTE FUNCTION
+    f()`. **HTML:** an attribute value starting with `<!--` (SSI `href="<!--#echo … -->"`) is a
+    string, not a comment.
+- **Fixed: robustness.** Outline and `--remove-comments` are linear in nesting depth (5,000
+  nested functions took 15 s to outline, now 0.06 s; comment removal on 1,000 took 35 s, now
+  0.01 s). `--semantic-match-mode case-insensitive` folds non-ASCII letters, as `contains:`
+  does. An outline entry for a definition ending with its own line break ends on that line (C
+  `#define M 1` was two lines). The outline shows Python `type` aliases and SQL `CREATE …`
+  statements with their keywords. `search --help` lists `module:`, `object:` and `protocol:`.
+  A shebang behind a UTF-8 byte-order mark selects its language.
 
 ### Behavior changes
 
@@ -266,6 +297,10 @@ every reported major change is listed here.
   adds named givens and member `val`/`var`s; Java and C# `def:` add packages and delegates; JS
   and TS `func:`/`def:` and outlines return the newly found functions; Bash `str:` matches
   heredoc bodies; extensionless `deno`/`bun` scripts use the TypeScript grammar.
+- Native-parser pass meaning changes: C++ `call:` no longer matches casts or `noexcept`; Swift
+  `call:` no longer matches subscripts or `defer`; Zig `str:` no longer matches quoted
+  identifiers; Rust `struct:` matches unions; Bash `call:` matches `export`, `local`,
+  `declare`, `readonly`, `typeset` and `unset`; Zig generic types in type positions are calls.
 - `rdump query normalize` and `rdump::parser::normalize_query` (and query simplification) refuse
   with exit 2, `invalid query syntax: normalized query is N bytes; …`, when the canonical form
   exceeds the 64 KiB query limit: alias expansion and quoting can lengthen a query, and they used

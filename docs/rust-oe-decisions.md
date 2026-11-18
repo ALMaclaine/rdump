@@ -336,6 +336,29 @@ Decisions recorded in this pass:
     (31%), Tailwind/SCSS at-rules in CSS. Tiers are unchanged; the evidence supports promoting
     Scala (0 parse errors and 0 misses on 923 files) and, with larger corpora, Haskell and
     OCaml `.ml`; Swift and the new `mli` profile stay experimental.
+  - **Native-parser language pass (2026-11-18):** the corpus pass compared against the same
+    grammar, so misparses agreed with themselves; this pass used each language's own parser
+    or an independent one as the oracle (Python `ast`, Ripper, the TypeScript compiler,
+    clang's JSON AST, `syn`, `swiftc -dump-parse`, javac, `std.zig.Ast`, go/ast, luaparse,
+    glayzzle php-parser, html.parser, tinycss2, shfmt, sqlglot; sqlglot is weak — it falls
+    back to opaque commands — so SQL results lean on comment and trigger checks). Go, Lua
+    and PHP now agree exactly; the rest differ only by convention or grammar limits. A query
+    may capture a node as `@exclude` to drop it from its `@match` hits when no tree-sitter
+    predicate can express the exclusion (C++ `extern "C"`, Zig `@"name"`); only search
+    honours it, so definition queries must not use it (`definition_queries_do_not_exclude`).
+    Deliberate: C/C++ function-like macro invocations are calls and `#define` bodies are not
+    searched; constructors are `func:` (Java, Swift); Ruby attribute assignments `a.b = x`
+    are calls of `b` and bare zero-argument calls are indistinguishable from locals; PHP
+    `isset` and `new self`/`new static` are calls; Python implicit string concatenation is
+    one `str:` per literal; Swift/Rust backtick-escaped names keep their backticks.
+    `.sqlite` is not claimed (real `.sqlite` files are databases). Grammar defects with no
+    fixed release, worth reporting upstream: tree-sitter-bash (an unmatched `[`/`]` in a
+    parameter-expansion pattern turns the rest of the file into ERROR; a leading-`\` line
+    joins the previous command; `for x do`), tree-sitter-lua (`--[[` at the start of a string
+    becomes a comment), tree-sitter-typescript (`typeof import("x")` in type arguments, bare
+    `&` in JSX text), tree-sitter-swift (`f(())`), tree-sitter-sequel (`ON CONFLICT … DO`,
+    `?1` parameters, `DO $$`), tree-sitter-rust (`pub type X;` in extern blocks), and
+    macro-attributed C++ declarations (`class _LIBCPP_TEMPLATE_VIS X`).
   - **Language query audit (2026-11-17):** conventions are definitions capture the name,
     `call:` the callee, `import:` the whole statement, `comment:`/`str:` the node. Every query
     compiles (`every_query_compiles_against_its_grammar`) and every predicate has an
