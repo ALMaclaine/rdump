@@ -29,7 +29,18 @@ pub(super) fn create_go_profile() -> LanguageProfile {
 
     // --- Functions & Calls ---
     set_query(&mut queries, PredicateKey::Func, func_query.to_string());
-    set_query(&mut queries, PredicateKey::Call, "(call_expression function: [ (identifier) @match (selector_expression field: (field_identifier) @match) ])".to_string());
+    // Callee names, including explicitly instantiated generics: the grammar parses `F[T](x)`
+    // and `pkg.F[T](x)` as type conversions and `a.b.F[T](x)` as a call of an index.
+    set_query(
+        &mut queries,
+        PredicateKey::Call,
+        "
+        (call_expression function: [ (identifier) @match (selector_expression field: (field_identifier) @match) ])
+        (call_expression function: (index_expression operand: [ (identifier) @match (selector_expression field: (field_identifier) @match) ]))
+        (type_conversion_expression type: (generic_type type: [ (type_identifier) @match (qualified_type name: (type_identifier) @match) ]))
+        "
+        .to_string(),
+    );
 
     // --- Other ---
     set_query(
@@ -122,6 +133,17 @@ func helper(n int) {}
             got(&PredicateKey::Call, SOURCE),
             ["Println", "grow", "helper", "len"]
         );
+    }
+
+    #[test]
+    fn calls_capture_explicitly_instantiated_generics() {
+        let source = "package p\nfunc f() {\n\
+                      \tMap[int, string](a)\n\
+                      \tslices.Sorted[T](b)\n\
+                      \tx.y.Reduce[T](c)\n\
+                      \tvar _ = (*T)(nil)\n\
+                      }\n";
+        assert_eq!(got(&PredicateKey::Call, source), ["Map", "Reduce", "Sorted"]);
     }
 
     #[test]
