@@ -402,17 +402,23 @@ fn outline_entry(
         String::from_utf8_lossy(source.get(range).unwrap_or_default()).into_owned()
     };
     let start = definition.start_byte();
-    let raw_signature = match body_start(definition) {
-        Some(body) if body > start => text(start..body),
+    // Up to the body, or the first line of a definition without one (`def empty; end`).
+    let end = match body_start(definition) {
+        Some(body) if body > start => body,
         _ => {
-            let definition_text = text(start..definition.end_byte());
-            definition_text
-                .lines()
-                .next()
-                .unwrap_or_default()
-                .to_string()
+            let rest = source.get(start..definition.end_byte()).unwrap_or_default();
+            start
+                + rest
+                    .iter()
+                    .position(|byte| *byte == b'\n')
+                    .unwrap_or(rest.len())
         },
     };
+    let raw_signature = without_comments(definition, start..end)
+        .into_iter()
+        .map(&text)
+        .collect::<Vec<_>>()
+        .join(" ");
     let (signature, signature_truncated) = cap_bytes(
         trim_signature(&collapse_whitespace(&raw_signature)),
         MAX_SIGNATURE_BYTES,
@@ -429,6 +435,38 @@ fn outline_entry(
         signature,
         signature_truncated,
     }
+}
+
+/// The parts of `range` (a signature) outside the comments in it. Comments between a
+/// header and its body (`def f(x):  # why`, Ruby/Lua doc comments, a comment between C#
+/// attributes) are extras the grammar puts before the body node, not part of the signature.
+fn without_comments(definition: Node<'_>, range: Range<usize>) -> Vec<Range<usize>> {
+    let mut parts = Vec::new();
+    let mut from = range.start;
+    let mut pending = vec![definition];
+    let mut comments = Vec::new();
+    while let Some(node) = pending.pop() {
+        if node.end_byte() <= range.start || node.start_byte() >= range.end {
+            continue;
+        }
+        if node.is_extra() && node.kind().contains("comment") {
+            comments.push(node.start_byte()..node.end_byte());
+            continue;
+        }
+        let mut cursor = node.walk();
+        pending.extend(node.children(&mut cursor));
+    }
+    comments.sort_by_key(|comment| comment.start);
+    for comment in comments {
+        if comment.start > from {
+            parts.push(from..comment.start.min(range.end));
+        }
+        from = from.max(comment.end);
+    }
+    if from < range.end {
+        parts.push(from..range.end);
+    }
+    parts
 }
 
 /// How many levels below a definition its body is looked for (Go's
@@ -663,6 +701,37 @@ mod tests {
             outline.skip_reasons,
             [SemanticSkipReason::ContentUnavailable]
         );
+    }
+
+    #[test]
+    fn signatures_leave_out_comments_before_the_body() {
+        let settings = all_definitions();
+        for (path, text, expected) in [
+            (
+                "a.py",
+                "def alpha(x):  # why\n    # more\n    return x\n",
+                vec!["def alpha(x):"],
+            ),
+            (
+                "a.rb",
+                "module Beta # doc\n  # more doc\n  X = 1\nend\n",
+                vec!["module Beta"],
+            ),
+            ("b.rb", "def empty # :nodoc:\nend\n", vec!["def empty"]),
+            (
+                "a.lua",
+                "local function gamma(a) -- a: thing\n  return a\nend\n",
+                vec!["local function gamma(a)"],
+            ),
+            (
+                "a.cs",
+                "class D {\n  [Fact] // note\n  [Trait(\"k\")]\n  void Delta() { }\n}\n",
+                vec!["class D", "[Fact] [Trait(\"k\")] void Delta()"],
+            ),
+        ] {
+            let outline = outline_file(source(path, text, &[]), &settings).expect("outline");
+            assert_eq!(signatures(&outline), expected, "{path}");
+        }
     }
 
     #[test]
