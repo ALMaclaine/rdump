@@ -77,6 +77,12 @@ pub(super) fn create_cpp_profile() -> LanguageProfile {
             .to_string(),
         "(call_expression function: (field_expression field: (template_method name: (field_identifier) @match)))"
             .to_string(),
+        // Through a parenthesised or dereferenced function pointer: `(fn)(x)`, `(*fn)(x)`,
+        // `(*ctx->fn)(x)`, `(obj.*pmf)(x)` is a pointer-to-member call and not named here.
+        "(call_expression function: (parenthesized_expression [(identifier) @match (field_expression field: (field_identifier) @match)]))"
+            .to_string(),
+        "(call_expression function: (parenthesized_expression (pointer_expression argument: [(identifier) @match (field_expression field: (field_identifier) @match)])))"
+            .to_string(),
     ];
     for name in callee_names {
         for depth in 0..=QUALIFIED_DEPTH {
@@ -239,6 +245,12 @@ void use(struct Point p) {
                 "sort",
             ]
         );
+    }
+
+    #[test]
+    fn calls_through_function_pointers_capture_the_pointer() {
+        let source = "void f(Fn fn, Ops *o) {\n(*fn)(1);\n(*o->run)(2);\n(fn)(3);\n}\n";
+        assert_eq!(got(&PredicateKey::Call, source), ["fn", "fn", "run"]);
     }
 
     #[test]

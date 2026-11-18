@@ -57,8 +57,23 @@ pub(super) fn create_c_profile() -> LanguageProfile {
     set_query(
         &mut queries,
         PredicateKey::Call,
-        "(call_expression function: [ (identifier) @match (field_expression field: (field_identifier) @match) ])"
-            .to_string(),
+        // Plain and member callees, also called through a dereferenced or parenthesised
+        // function pointer (`(*block)(x)`, `(*ctx->fn)(x)`, `(fn)(x)`).
+        "
+        (call_expression function: [
+            (identifier) @match
+            (field_expression field: (field_identifier) @match)
+        ])
+        (call_expression function: (parenthesized_expression [
+            (identifier) @match
+            (field_expression field: (field_identifier) @match)
+        ]))
+        (call_expression function: (parenthesized_expression (pointer_expression argument: [
+            (identifier) @match
+            (field_expression field: (field_identifier) @match)
+        ])))
+        "
+        .to_string(),
     );
 
     set_query(
@@ -168,6 +183,16 @@ int prototype(int);
         assert_eq!(
             got(&PredicateKey::Call, SOURCE),
             ["add", "callback", "hook", "printf"]
+        );
+    }
+
+    #[test]
+    fn calls_through_function_pointers_capture_the_pointer() {
+        let source = "void f(block_fn block, struct ops *o) {\n\
+                      (*block)(1);\n    (*o->encrypt)(2);\n    (block)(3);\n    (*(g()))(4);\n}\n";
+        assert_eq!(
+            got(&PredicateKey::Call, source),
+            ["block", "block", "encrypt", "g"]
         );
     }
 
