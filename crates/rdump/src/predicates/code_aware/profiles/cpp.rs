@@ -13,8 +13,11 @@ pub(super) fn create_cpp_profile() -> LanguageProfile {
     // Only specifiers with a body define the type; `class Foo;` and `struct Point p` name it.
     let class_query =
         "(class_specifier name: (type_identifier) @match body: (field_declaration_list))";
-    let struct_query =
-        "(struct_specifier name: (type_identifier) @match body: (field_declaration_list))";
+    // Unions count as structs, as in C.
+    let struct_query = "
+        (struct_specifier name: (type_identifier) @match body: (field_declaration_list))
+        (union_specifier name: (type_identifier) @match body: (field_declaration_list))
+    ";
     let enum_query = "(enum_specifier name: (type_identifier) @match body: (enumerator_list))";
 
     // Function and method definitions: free functions, in-class methods, constructors and
@@ -26,13 +29,17 @@ pub(super) fn create_cpp_profile() -> LanguageProfile {
     let declarator_names = format!(
         "[{names} (qualified_identifier name: [{names} (qualified_identifier name: [{names}])])]"
     );
-    let func_query = &return_declarators(&format!(
-        "(function_declarator declarator: {declarator_names})"
-    ))
-    .into_iter()
-    .map(|declarator| format!("(function_definition declarator: {declarator})"))
-    .collect::<Vec<_>>()
-    .join("\n");
+    let mut func_declarators =
+        return_declarators(&format!("(function_declarator declarator: {declarator_names})"));
+    // A function returning a function pointer: `int (*pick(int))(int) {...}`.
+    func_declarators.push(format!(
+        "(function_declarator declarator: (parenthesized_declarator (pointer_declarator declarator: (function_declarator declarator: {declarator_names}))))"
+    ));
+    let func_query = &func_declarators
+        .into_iter()
+        .map(|declarator| format!("(function_definition declarator: {declarator})"))
+        .collect::<Vec<_>>()
+        .join("\n");
 
     let type_query = &format!(
         "[(alias_declaration name: (type_identifier) @match) (type_definition declarator: [{} {} {} {}])]",
@@ -56,28 +63,34 @@ pub(super) fn create_cpp_profile() -> LanguageProfile {
     set_query(&mut queries, PredicateKey::Macro, macro_query.to_string());
 
     // --- Calls & Imports ---
-    // Callee names: plain, member (`a.f()`, `p->f()`), qualified (`std::sort`), template
-    // (`f<T>()`, `a.f<T>()`, `std::make_unique<T>()`) and `new T()`.
-    set_query(
-        &mut queries,
-        PredicateKey::Call,
-        "
-        (call_expression function: [
-            (identifier) @match
-            (template_function name: (identifier) @match)
-            (field_expression field: [
-                (field_identifier) @match
-                (template_method name: (field_identifier) @match)
-            ])
-            (qualified_identifier name: [
-                (identifier) @match
-                (template_function name: (identifier) @match)
-            ])
-        ])
-        (new_expression type: (type_identifier) @match)
-        "
-        .to_string(),
-    );
+    // Callee names: plain, member (`a.f()`, `p->f()`), qualified to any depth (`std::sort`,
+    // `std::this_thread::sleep_for`, `std::numeric_limits<T>::max`), template (`f<T>()`,
+    // `a.f<T>()`, `std::make_unique<T>()`) and the class of `new T()` (`new ns::Box<T>`).
+    // Each form is its own top-level pattern (see the alternation note above).
+    let callee_names = ["(identifier) @match", "(template_function name: (identifier) @match)"];
+    let mut call_patterns = vec![
+        "(call_expression function: (field_expression field: (field_identifier) @match))"
+            .to_string(),
+        "(call_expression function: (field_expression field: (template_method name: (field_identifier) @match)))"
+            .to_string(),
+    ];
+    for name in callee_names {
+        for depth in 0..=QUALIFIED_DEPTH {
+            call_patterns.push(format!(
+                "(call_expression function: {})",
+                qualified(name, depth)
+            ));
+        }
+    }
+    for class in [
+        "(type_identifier) @match",
+        "(template_type name: (type_identifier) @match)",
+    ] {
+        for depth in 0..=QUALIFIED_DEPTH {
+            call_patterns.push(format!("(new_expression type: {})", qualified(class, depth)));
+        }
+    }
+    set_query(&mut queries, PredicateKey::Call, call_patterns.join("\n"));
     set_query(
         &mut queries,
         PredicateKey::Import,
@@ -106,6 +119,16 @@ pub(super) fn create_cpp_profile() -> LanguageProfile {
 }
 
 /// `inner` as written and under one or two pointer or reference declarators.
+/// How many `::` scopes a qualified callee may have (`a::b::c::d::f`).
+const QUALIFIED_DEPTH: usize = 4;
+
+/// `inner` as the name of `depth` nested `qualified_identifier`s (`depth` 0 is `inner` itself).
+fn qualified(inner: &str, depth: usize) -> String {
+    (0..depth).fold(inner.to_string(), |name, _| {
+        format!("(qualified_identifier name: {name})")
+    })
+}
+
 fn return_declarators(inner: &str) -> Vec<String> {
     let wrap = |node: &str| {
         [
@@ -207,6 +230,40 @@ void use(struct Point p) {
                 "sort",
             ]
         );
+    }
+
+    #[test]
+    fn calls_capture_deeply_qualified_callees_and_qualified_new() {
+        let source = "void f() {\n\
+            std::this_thread::sleep_for(std::chrono::milliseconds(40));\n\
+            auto n = std::numeric_limits<int>::max();\n\
+            auto t = std::chrono::system_clock::now();\n\
+            ::testing::InitGoogleTest();\n\
+            auto *s = new std::string(\"x\");\n\
+            auto *v = new std::vector<int>;\n\
+            auto *b = new Box<int>();\n\
+            auto *buf = new char[4];\n\
+        }\n";
+        assert_eq!(
+            got(&PredicateKey::Call, source),
+            [
+                "Box",
+                "InitGoogleTest",
+                "max",
+                "milliseconds",
+                "now",
+                "sleep_for",
+                "string",
+                "vector"
+            ]
+        );
+    }
+
+    #[test]
+    fn unions_and_function_pointer_returning_functions_are_definitions() {
+        let source = "union Value { int i; float f; };\nint (*pick(int k))(int) { return 0; }\n";
+        assert_eq!(got(&PredicateKey::Struct, source), ["Value"]);
+        assert_eq!(got(&PredicateKey::Func, source), ["pick"]);
     }
 
     #[test]
