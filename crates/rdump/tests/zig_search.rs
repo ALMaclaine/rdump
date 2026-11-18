@@ -352,13 +352,13 @@ fn quoted_identifiers_are_not_strings_in_search() {
         "quoted.zig",
         "fn f(x: T) void {\n    switch (x) {\n        .@\"enum\" => {},\n        else => {},\n    }\n}\n",
     )]);
-    let _assert = isolated::rdump()
+    let _no_string = isolated::rdump()
         .current_dir(dir.path())
         .args(["search", "--format", "paths", "ext:zig & str:enum"])
         .assert()
         .success()
         .stdout(predicate::str::is_empty());
-    let _assert = isolated::rdump()
+    let _text_is_there = isolated::rdump()
         .current_dir(dir.path())
         .args(["search", "--format", "paths", "ext:zig & contains:enum"])
         .assert()

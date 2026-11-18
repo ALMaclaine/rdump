@@ -85,10 +85,9 @@ pub(super) fn create_cpp_profile() -> LanguageProfile {
         "(call_expression function: (parenthesized_expression (pointer_expression argument: [(identifier) @match (field_expression field: (field_identifier) @match)])))"
             .to_string(),
     ];
-    // The grammar parses the casts (`static_cast<int>(x)`) as calls of a template function;
-    // they are operators.
-    let not_a_cast =
-        r#"(#not-any-of? @match "static_cast" "dynamic_cast" "const_cast" "reinterpret_cast")"#;
+    // The grammar parses the casts (`static_cast<int>(x)`) as calls of a template function
+    // and the `noexcept(expr)` operator as a call of `noexcept`; they are operators.
+    let not_a_cast = r#"(#not-any-of? @match "static_cast" "dynamic_cast" "const_cast" "reinterpret_cast" "noexcept")"#;
     for name in callee_names {
         for depth in 0..=QUALIFIED_DEPTH {
             call_patterns.push(format!(
@@ -282,7 +281,7 @@ void use(struct Point p) {
         let source = "void g() {\n\
             bssl::UniquePtr<BIO> in(BIO_new(BIO_s_file()));\n\
             std::ifstream f(ns::open(a, b));\n\
-            int n = static_cast<int>(x) + reinterpret_cast<long>(p);\n\
+            int n = static_cast<int>(x) + reinterpret_cast<long>(p) + noexcept(h);\n\
         }\n\
         void proto(Callback());\n";
         assert_eq!(

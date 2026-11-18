@@ -568,7 +568,7 @@ pub(super) fn captures(id: &str, key: &PredicateKey, source: &str) -> Vec<String
     }
     hits.into_iter()
         .filter(|(range, _)| !excluded.contains(range))
-        .map(|(_, text)| text)
+        .map(|(_, hit)| hit)
         .collect()
 }
 
