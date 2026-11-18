@@ -244,6 +244,9 @@ static POSTGRES_RETURNS_TABLE_RE: LazyLock<Regex> =
 static POSTGRES_PLPGSQL_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("(?i)language\\s+plpgsql").unwrap());
 
+/// A dialect marker: the dialect, a description for the trace, and its pattern.
+type DialectMarker = (SqlDialect, &'static str, Regex);
+
 /// Dialect markers tried in order after the strong ones: `(dialect, description, pattern)`.
 /// Each is syntax only that dialect accepts. Type names count only as types, not as calls
 /// (SQLite has a `jsonb()` function).
@@ -251,7 +254,7 @@ static POSTGRES_PLPGSQL_RE: LazyLock<Regex> =
     clippy::unwrap_used,
     reason = "literal patterns; compiled by the SQL dialect detection tests"
 )]
-static DIALECT_MARKERS: LazyLock<Vec<(SqlDialect, &'static str, Regex)>> = LazyLock::new(|| {
+static DIALECT_MARKERS: LazyLock<Vec<DialectMarker>> = LazyLock::new(|| {
     [
         (
             SqlDialect::Mysql,
