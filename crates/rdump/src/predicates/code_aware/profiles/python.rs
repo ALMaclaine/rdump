@@ -50,6 +50,15 @@ pub(super) fn create_python_profile() -> LanguageProfile {
                (attribute attribute: (identifier) @match)
            ]
        )
+       ; The grammar reads `type(obj).attr = value` and `type(obj)[k] = value` as a PEP 695
+       ; alias named `(obj).attr`: a real alias name is never parenthesised, so the `type`
+       ; keyword there is a call of the builtin.
+       (type_alias_statement
+           \"type\" @match
+           left: (type [
+               (attribute object: (parenthesized_expression))
+               (subscript value: (parenthesized_expression))
+           ]))
        "
         .to_string(),
     );
@@ -159,5 +168,17 @@ s = 'single' + b"bytes"
                 "b\"bytes\""
             ]
         );
+    }
+
+    #[test]
+    fn type_builtin_calls_misread_as_aliases_are_calls() {
+        // tree-sitter-python reads `type(obj).attr = v` as a PEP 695 alias; it is a call.
+        let source =
+            "type(mock).x = sig\ntype(m)[k] = g(z)\ntype Ids = list[int]\nprint(type(a))\n";
+        assert_eq!(
+            captures("py", &PredicateKey::Call, source),
+            ["type", "type", "g", "print", "type"]
+        );
+        assert_eq!(captures("py", &PredicateKey::Type, source), ["Ids"]);
     }
 }
