@@ -395,7 +395,7 @@ fn write_language_profile_reference(out: &mut String) -> fmt::Result {
 pub fn predicate_matching_rule(predicate: &PredicateKey) -> &'static str {
     match predicate {
         PredicateKey::Import | PredicateKey::Comment | PredicateKey::Str | PredicateKey::Call => {
-            "Substring match against captured text by default. `semantic_match_mode` can tighten this to exact, prefix, regex, or wildcard semantics."
+            "Substring match against captured text by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can tighten this to exact, prefix, regex, or wildcard semantics."
         },
         PredicateKey::Hook | PredicateKey::CustomHook => {
             "Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode=wildcard` enables shell-style `*` matching."
