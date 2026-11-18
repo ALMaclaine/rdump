@@ -312,3 +312,33 @@ fn main() {
         first_match.text
     );
 }
+
+#[test]
+fn semantic_case_insensitive_folds_non_ascii_letters() {
+    let dir = setup_custom_project(&[
+        (
+            "a.py",
+            "def Größe():\n    pass\n\ndef Grosse():\n    pass\n",
+        ),
+        ("b.js", "function ÄRGER() {}\nfoo(ärger());\n"),
+    ]);
+    let search = |query: &str| {
+        search_with_stats(
+            query,
+            SearchOptions {
+                root: dir.path().to_path_buf(),
+                semantic_match_mode: SemanticMatchMode::CaseInsensitive,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+
+    let report = search("func:GRÖßE");
+    assert_eq!(report.results.len(), 1);
+    assert_eq!(total_match_count(&report), 1);
+
+    let report = search("func:ärger | call:Ärger");
+    assert_eq!(report.results.len(), 1);
+    assert_eq!(total_match_count(&report), 2);
+}
