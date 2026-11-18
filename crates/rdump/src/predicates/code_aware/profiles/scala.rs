@@ -91,7 +91,8 @@ pub(super) fn create_scala_profile() -> LanguageProfile {
 
     LanguageProfile {
         name: "Scala",
-        extensions: vec!["scala"],
+        // sbt build definitions (`build.sbt`) are Scala.
+        extensions: vec!["scala", "sbt"],
         language,
         queries,
         def_is_union: false,

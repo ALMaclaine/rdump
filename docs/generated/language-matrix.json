@@ -938,9 +938,11 @@
       "id": "scala",
       "name": "Scala",
       "extensions": [
-        "scala"
+        "scala",
+        "sbt"
       ],
       "aliases": [
+        "sbt",
         "scala"
       ],
       "support_tier": "experimental",

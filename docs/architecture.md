@@ -196,7 +196,7 @@ The storage seam is now explicit:
 | React (JSX/TSX) | 0.25.0 | .jsx, .tsx |
 | Ruby | 0.23.1 | .rb |
 | Rust | 0.24.0 | .rs |
-| Scala | 0.26.13 | .scala |
+| Scala | 0.26.13 | .scala, .sbt |
 | SQL | 0.3.13 | .sql (generic, postgres, mysql, sqlite) |
 | Swift | 0.7.4 | .swift |
 | TypeScript | 0.23.2 | .ts |

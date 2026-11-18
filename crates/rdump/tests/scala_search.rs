@@ -365,3 +365,20 @@ fn test_scala_ext_filter() {
         .success()
         .stdout(predicate::str::contains(".rs").not());
 }
+
+/// sbt build definitions are Scala: `lazy val` settings are definitions.
+#[test]
+fn test_sbt_build_definitions_are_scala() {
+    let dir = setup_custom_project(&[(
+        "build.sbt",
+        "lazy val core = project.settings(name := \"core\")\n",
+    )]);
+    let _assert = isolated::rdump()
+        .current_dir(dir.path())
+        .arg("search")
+        .arg("--format=paths")
+        .arg("def:core & call:settings")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("build.sbt"));
+}

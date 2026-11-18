@@ -469,8 +469,8 @@ Generated from live tree-sitter profiles. Capture convention: `@match`.
 ## Scala (scala)
 
 - Support tier: `experimental`
-- Aliases: `scala`
-- Extensions: `scala`
+- Aliases: `sbt, scala`
+- Extensions: `scala, sbt`
 - Semantic predicates: `call, class, comment, def, enum, func, import, object, str, trait, type`
 - Caveats:
   - This profile is experimental; expect narrower predicate coverage and fewer regression fixtures.
