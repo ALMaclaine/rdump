@@ -11,11 +11,15 @@ pub(super) fn create_c_profile() -> LanguageProfile {
 
     // A function's name sits under its return type's pointer declarators (`char **f()`), or
     // inside the parenthesized declarator of a function returning a function pointer
-    // (`int (*f(void))(int)`).
+    // (`int (*f(void))(int)`, also when that pointer's function returns a pointer:
+    // `S *(*f(void))(int)`).
     let func_query = &format!(
         "(function_definition declarator: [{} {}])",
         pointer_declarators("(function_declarator declarator: (identifier) @match)", 3),
-        "(function_declarator declarator: (parenthesized_declarator (pointer_declarator declarator: (function_declarator declarator: (identifier) @match))))",
+        pointer_declarators(
+            "(function_declarator declarator: (parenthesized_declarator (pointer_declarator declarator: (function_declarator declarator: (identifier) @match))))",
+            2
+        ),
     );
     // Only specifiers with a body define the type; `struct point p` merely names it.
     let struct_query =
@@ -57,8 +61,23 @@ pub(super) fn create_c_profile() -> LanguageProfile {
     set_query(
         &mut queries,
         PredicateKey::Call,
-        "(call_expression function: [ (identifier) @match (field_expression field: (field_identifier) @match) ])"
-            .to_string(),
+        // Plain and member callees, also called through a dereferenced or parenthesised
+        // function pointer (`(*block)(x)`, `(*ctx->fn)(x)`, `(fn)(x)`).
+        "
+        (call_expression function: [
+            (identifier) @match
+            (field_expression field: (field_identifier) @match)
+        ])
+        (call_expression function: (parenthesized_expression [
+            (identifier) @match
+            (field_expression field: (field_identifier) @match)
+        ]))
+        (call_expression function: (parenthesized_expression (pointer_expression argument: [
+            (identifier) @match
+            (field_expression field: (field_identifier) @match)
+        ])))
+        "
+        .to_string(),
     );
 
     set_query(
@@ -168,6 +187,23 @@ int prototype(int);
         assert_eq!(
             got(&PredicateKey::Call, SOURCE),
             ["add", "callback", "hook", "printf"]
+        );
+    }
+
+    #[test]
+    fn functions_returning_pointers_to_pointer_returning_functions() {
+        let source = "S *(*get_cb(C *ctx))(int n) { return 0; }\n\
+                      S **(*get_cb2(void))(int) { return 0; }\n";
+        assert_eq!(got(&PredicateKey::Func, source), ["get_cb", "get_cb2"]);
+    }
+
+    #[test]
+    fn calls_through_function_pointers_capture_the_pointer() {
+        let source = "void f(block_fn block, struct ops *o) {\n\
+                      (*block)(1);\n    (*o->encrypt)(2);\n    (block)(3);\n    (*(g()))(4);\n}\n";
+        assert_eq!(
+            got(&PredicateKey::Call, source),
+            ["block", "block", "encrypt", "g"]
         );
     }
 

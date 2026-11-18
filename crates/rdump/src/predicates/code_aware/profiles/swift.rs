@@ -20,7 +20,13 @@ pub(super) fn create_swift_profile() -> LanguageProfile {
         "(class_declaration declaration_kind: \"struct\" name: (type_identifier) @match)";
     let enum_query =
         "(class_declaration declaration_kind: \"enum\" name: (type_identifier) @match)";
-    let type_query = "(typealias_declaration name: (type_identifier) @match)";
+    // Type aliases and protocols' associated types (`associatedtype Element`). The grammar also
+    // labels an associated type's bound `name` (`associatedtype Value: Sendable`), but as a
+    // `user_type`, so only the declared name is a `type_identifier`.
+    let type_query = "[
+        (typealias_declaration name: (type_identifier) @match)
+        (associatedtype_declaration name: (type_identifier) @match)
+    ]";
 
     // Functions, methods and protocol requirements (`func area() -> Double`), operator
     // functions (`static func == (l: Self, r: Self) -> Bool`) and initializers and
@@ -38,12 +44,8 @@ pub(super) fn create_swift_profile() -> LanguageProfile {
     // implicit member (`.success(x)`, `.init(x)`). The grammar also parses `-f(x)` and
     // `!f(x)` as a call of a prefix expression, whose target is the callee too.
     // Capturing the whole call made `call:` match its arguments too.
-    let call_query = "
-    (call_expression . (simple_identifier) @match)
-    (call_expression . (navigation_expression suffix: (navigation_suffix suffix: (simple_identifier) @match)))
-    (call_expression . (prefix_expression target: (simple_identifier) @match))
-    (call_expression . (prefix_expression target: (navigation_expression suffix: (navigation_suffix suffix: (simple_identifier) @match))))
-    ";
+    // See `call_query` for the grammar's quirks.
+    let call_query = call_query();
 
     let protocol_query = "(protocol_declaration name: (type_identifier) @match)";
 
@@ -66,7 +68,7 @@ pub(super) fn create_swift_profile() -> LanguageProfile {
     );
 
     // --- Calls ---
-    set_query(&mut queries, PredicateKey::Call, call_query.to_string());
+    set_query(&mut queries, PredicateKey::Call, call_query);
 
     // --- Comments / Strings ---
     set_query(
@@ -88,6 +90,42 @@ pub(super) fn create_swift_profile() -> LanguageProfile {
         queries,
         def_is_union: false,
     }
+}
+
+/// `call:` patterns. The grammar parses several non-calls as `call_expression`s and binds
+/// some operators tighter than a call:
+/// - a subscript (`items[0]`) is a call whose arguments are bracketed, so a call needs
+///   parenthesised arguments or a trailing closure;
+/// - `defer { … }` is a call of `defer` with a trailing closure; it is a statement;
+/// - `a + f(x)` (also `-`, `*`, `/`, `%`) is a call of `a + f`, whose right operand is the
+///   callee;
+/// - `Box<T>(x)` is a `constructor_expression`, whose type is the callee (as `Box(x)` is).
+fn call_query() -> String {
+    let member =
+        "(navigation_expression suffix: (navigation_suffix suffix: (simple_identifier) @match))";
+    let callees = [
+        "(simple_identifier) @match".to_string(),
+        member.to_string(),
+        "(prefix_expression target: (simple_identifier) @match)".to_string(),
+        format!("(prefix_expression target: {member})"),
+        "(additive_expression rhs: (simple_identifier) @match)".to_string(),
+        format!("(additive_expression rhs: {member})"),
+        "(multiplicative_expression rhs: (simple_identifier) @match)".to_string(),
+        format!("(multiplicative_expression rhs: {member})"),
+    ];
+    let mut patterns: Vec<String> = callees
+        .iter()
+        .map(|callee| {
+            format!(
+                "((call_expression . {callee} (call_suffix [(value_arguments \"(\") (lambda_literal)])) (#not-eq? @match \"defer\"))"
+            )
+        })
+        .collect();
+    patterns.push(
+        "(constructor_expression constructed_type: (user_type (type_identifier) @match . (type_arguments)))"
+            .to_string(),
+    );
+    patterns.join("\n")
 }
 
 #[cfg(test)]
@@ -133,6 +171,13 @@ typealias Id = Int
     }
 
     #[test]
+    fn type_includes_associated_types_but_not_their_bounds() {
+        let source =
+            "protocol Store {\n  associatedtype Element\n  associatedtype Value: Sendable\n}\n";
+        assert_eq!(got(&PredicateKey::Type, source), ["Element", "Value"]);
+    }
+
+    #[test]
     fn functions_include_protocol_requirements() {
         assert_eq!(got(&PredicateKey::Func, SOURCE), ["area", "length", "put"]);
         assert_eq!(
@@ -147,6 +192,17 @@ typealias Id = Int
     fn calls_capture_callee_names_not_whole_calls() {
         // A whole-call capture made `call:value` match `print(value)`.
         assert_eq!(got(&PredicateKey::Call, SOURCE), ["map", "print", "store"]);
+    }
+
+    #[test]
+    fn calls_after_arithmetic_operators_generic_constructors_not_defer_or_subscripts() {
+        let source = "func f() {\n    v = a + g(1)\n    v = a * s.h(2)\n    \
+                      let n = Atomic<Int>(0)\n    defer { done() }\n    \
+                      let x = items[0] + self.store[k]\n    run { }\n}\n";
+        assert_eq!(
+            got(&PredicateKey::Call, source),
+            ["Atomic", "done", "g", "h", "run"]
+        );
     }
 
     #[test]

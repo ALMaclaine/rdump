@@ -32,10 +32,11 @@ pub(super) fn create_cpp_profile() -> LanguageProfile {
     let mut func_declarators = return_declarators(&format!(
         "(function_declarator declarator: {declarator_names})"
     ));
-    // A function returning a function pointer: `int (*pick(int))(int) {...}`.
-    func_declarators.push(format!(
+    // A function returning a function pointer: `int (*pick(int))(int) {...}`, also when
+    // that pointer's function returns a pointer or reference (`S *(*get(C *))(int)`).
+    func_declarators.extend(return_declarators(&format!(
         "(function_declarator declarator: (parenthesized_declarator (pointer_declarator declarator: (function_declarator declarator: {declarator_names}))))"
-    ));
+    )));
     let func_query = &func_declarators
         .into_iter()
         .map(|declarator| format!("(function_definition declarator: {declarator})"))
@@ -77,14 +78,40 @@ pub(super) fn create_cpp_profile() -> LanguageProfile {
             .to_string(),
         "(call_expression function: (field_expression field: (template_method name: (field_identifier) @match)))"
             .to_string(),
+        // Through a parenthesised or dereferenced function pointer: `(fn)(x)`, `(*fn)(x)`,
+        // `(*ctx->fn)(x)`, `(obj.*pmf)(x)` is a pointer-to-member call and not named here.
+        "(call_expression function: (parenthesized_expression [(identifier) @match (field_expression field: (field_identifier) @match)]))"
+            .to_string(),
+        "(call_expression function: (parenthesized_expression (pointer_expression argument: [(identifier) @match (field_expression field: (field_identifier) @match)])))"
+            .to_string(),
     ];
+    // The grammar parses the casts (`static_cast<int>(x)`) as calls of a template function
+    // and the `noexcept(expr)` operator as a call of `noexcept`; they are operators.
+    let not_a_cast = r#"(#not-any-of? @match "static_cast" "dynamic_cast" "const_cast" "reinterpret_cast" "noexcept")"#;
     for name in callee_names {
         for depth in 0..=QUALIFIED_DEPTH {
             call_patterns.push(format!(
-                "(call_expression function: {})",
+                "((call_expression function: {}) {not_a_cast})",
                 qualified(name, depth)
             ));
         }
+    }
+    // "Most vexing parse": in a block, `UniquePtr<T> p(make(x));` and `std::ifstream f(open());`
+    // parse as declarations of functions whose parameters are abstract function declarators,
+    // so the calls `make(x)` and `open()` appear as parameter types. A local function
+    // declaration with a function-typed parameter is rare; a direct initialisation is common.
+    let vexing_callee =
+        "[(type_identifier) @match (qualified_identifier name: (type_identifier) @match)]";
+    let vexing_call = format!(
+        "(parameter_declaration type: {vexing_callee} declarator: (abstract_function_declarator))"
+    );
+    let nested_vexing_call = format!(
+        "(parameter_declaration declarator: (abstract_function_declarator parameters: (parameter_list {vexing_call})))"
+    );
+    for parameter in [&vexing_call, &nested_vexing_call] {
+        call_patterns.push(format!(
+            "(compound_statement (declaration declarator: (function_declarator parameters: (parameter_list {parameter}))))"
+        ));
     }
     for class in [
         "(type_identifier) @match",
@@ -113,7 +140,8 @@ pub(super) fn create_cpp_profile() -> LanguageProfile {
     set_query(
         &mut queries,
         PredicateKey::Str,
-        "[ (string_literal) @match (raw_string_literal) @match ]".to_string(),
+        // The language name in `extern "C"` is not a string value.
+        "[ (string_literal) @match (raw_string_literal) @match ] (linkage_specification value: (string_literal) @exclude)".to_string(),
     );
 
     LanguageProfile {
@@ -239,6 +267,40 @@ void use(struct Point p) {
                 "sort",
             ]
         );
+    }
+
+    #[test]
+    fn extern_c_language_names_are_not_strings() {
+        let source =
+            "extern \"C\" void f();\nextern \"C\" {\nint g();\n}\nconst char *s = \"x\";\n";
+        assert_eq!(got(&PredicateKey::Str, source), ["\"x\""]);
+    }
+
+    #[test]
+    fn calls_in_direct_initialisers_are_calls_and_casts_are_not() {
+        let source = "void g() {\n\
+            bssl::UniquePtr<BIO> in(BIO_new(BIO_s_file()));\n\
+            std::ifstream f(ns::open(a, b));\n\
+            int n = static_cast<int>(x) + reinterpret_cast<long>(p) + noexcept(h);\n\
+        }\n\
+        void proto(Callback());\n";
+        assert_eq!(
+            got(&PredicateKey::Call, source),
+            ["BIO_new", "BIO_s_file", "open"]
+        );
+    }
+
+    #[test]
+    fn functions_returning_pointers_to_pointer_returning_functions() {
+        let source = "S *(*get_cb(C *ctx))(int n) { return 0; }\n\
+                      S &(*Box::pick())(int) { return f; }\n";
+        assert_eq!(got(&PredicateKey::Func, source), ["get_cb", "pick"]);
+    }
+
+    #[test]
+    fn calls_through_function_pointers_capture_the_pointer() {
+        let source = "void f(Fn fn, Ops *o) {\n(*fn)(1);\n(*o->run)(2);\n(fn)(3);\n}\n";
+        assert_eq!(got(&PredicateKey::Call, source), ["fn", "fn", "run"]);
     }
 
     #[test]

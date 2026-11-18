@@ -42,14 +42,18 @@ pub(super) fn create_java_profile() -> LanguageProfile {
 
     // --- Functions & Calls ---
     // Methods, constructors and records' compact constructors (`Point { ... }`).
-    set_query(&mut queries, PredicateKey::Func, "[ (method_declaration name: (identifier) @match) (constructor_declaration name: (identifier) @match) (compact_constructor_declaration name: (identifier) @match) ]".to_string());
-    // Method names, and the type a `new` expression constructs, plain (`new Point()`), generic
-    // (`new Box<>()`) or qualified (`new java.util.ArrayList<String>()`).
+    // Methods, constructors, and annotation elements (`String value();` in an `@interface`,
+    // which `interface:` counts as an interface).
+    set_query(&mut queries, PredicateKey::Func, "[ (method_declaration name: (identifier) @match) (constructor_declaration name: (identifier) @match) (compact_constructor_declaration name: (identifier) @match) (annotation_type_element_declaration name: (identifier) @match) ]".to_string());
+    // Method names, explicit constructor calls (`super(x)`, `this(x)`, `outer.super(x)`), and
+    // the type a `new` expression constructs, plain (`new Point()`), generic (`new Box<>()`)
+    // or qualified (`new java.util.ArrayList<String>()`).
     set_query(
         &mut queries,
         PredicateKey::Call,
         "
         (method_invocation name: (identifier) @match)
+        (explicit_constructor_invocation constructor: [(this) (super)] @match)
         (object_creation_expression type: [
             (type_identifier) @match
             (scoped_type_identifier (type_identifier) @match .)
@@ -143,6 +147,17 @@ class Box<T> {
             got(&PredicateKey::Func, SOURCE),
             ["Box", "Point", "area", "put"]
         );
+    }
+
+    #[test]
+    fn annotation_elements_are_functions_and_constructor_calls_are_calls() {
+        let source = "@interface Marker { String value(); int rank() default 1; }\n\
+                      class B extends A {\n  B() { super(1); }\n  B(int x) { this(); }\n}\n";
+        assert_eq!(
+            got(&PredicateKey::Func, source),
+            ["B", "B", "rank", "value"]
+        );
+        assert_eq!(got(&PredicateKey::Call, source), ["super", "this"]);
     }
 
     #[test]

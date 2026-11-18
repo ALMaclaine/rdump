@@ -9,31 +9,21 @@ pub(super) fn create_rust_profile() -> LanguageProfile {
     let language = tree_sitter_rust::LANGUAGE.into();
     let mut queries = HashMap::new();
 
-    let struct_query = "(struct_item name: (_) @match)";
+    // Unions are structs here, as in C and C++.
+    let struct_query = "[(struct_item name: (_) @match) (union_item name: (_) @match)]";
     let enum_query = "(enum_item name: (_) @match)";
     let trait_query = "(trait_item name: (_) @match)";
-    let type_query = "(type_item name: (type_identifier) @match)";
-    // The implemented type's name, whether plain (`Foo`), generic (`Foo<T>`) or
-    // path-qualified (`a::Foo`, `a::Foo<T>`), also behind references (`impl Read for &File`,
-    // `&mut Foo<T>`); never the trait in `impl Trait for Foo`.
-    let impl_query = "
-    (impl_item type: [
-        (type_identifier) @match
-        (scoped_type_identifier name: (type_identifier) @match)
-        (generic_type type: [
-            (type_identifier) @match
-            (scoped_type_identifier name: (type_identifier) @match)
-        ])
-    ])
-    (impl_item type: (reference_type type: [
-        (type_identifier) @match
-        (scoped_type_identifier name: (type_identifier) @match)
-        (generic_type type: [
-            (type_identifier) @match
-            (scoped_type_identifier name: (type_identifier) @match)
-        ])
-    ]))
-    ";
+    // Type aliases, including associated types in impls (`type Item = u8;`) and their
+    // declarations in traits (`type Item;`, `type Item: Clone;`).
+    let type_query = "[
+        (type_item name: (type_identifier) @match)
+        (associated_type name: (type_identifier) @match)
+    ]";
+    // The implemented type's name, whether primitive (`u8`), plain (`Foo`), generic
+    // (`Foo<T>`) or path-qualified (`a::Foo`, `a::Foo<T>`), also behind references
+    // (`impl Read for &File`, `&mut Foo<T>`, autoref chains such as `&&&Foo`); never the
+    // trait in `impl Trait for Foo`.
+    let impl_query = impl_type_query();
     let macro_query = "(macro_definition name: (identifier) @match)";
     let module_query = "(mod_item name: (identifier) @match)";
 
@@ -41,7 +31,7 @@ pub(super) fn create_rust_profile() -> LanguageProfile {
     set_query(&mut queries, PredicateKey::Enum, enum_query.to_string());
     set_query(&mut queries, PredicateKey::Trait, trait_query.to_string());
     set_query(&mut queries, PredicateKey::Type, type_query.to_string());
-    set_query(&mut queries, PredicateKey::Impl, impl_query.to_string());
+    set_query(&mut queries, PredicateKey::Impl, impl_query);
     set_query(&mut queries, PredicateKey::Macro, macro_query.to_string());
     set_query(&mut queries, PredicateKey::Module, module_query.to_string());
 
@@ -65,16 +55,22 @@ pub(super) fn create_rust_profile() -> LanguageProfile {
     );
 
     // Call sites capture the callee's name: plain (`f()`), method (`x.f()`), path
-    // (`Foo::new()`), turbofish (`parse::<u8>()`, `x.collect::<T>()`) and macros, including
-    // path-qualified ones (`std::assert!`).
+    // (`Foo::new()`), turbofish (`parse::<u8>()`, `x.collect::<T>()`), function-valued
+    // fields and locals called through parentheses (`(self.op)(x)`), a callable `self`
+    // (`self(x)`), and macros, including path-qualified ones (`std::assert!`).
     set_query(
         &mut queries,
         PredicateKey::Call,
         "
         (call_expression function: [
             (identifier) @match
+            (self) @match
             (field_expression field: (field_identifier) @match)
             (scoped_identifier name: (identifier) @match)
+            (parenthesized_expression [
+                (identifier) @match
+                (field_expression field: (field_identifier) @match)
+            ])
             (generic_function function: [
                 (identifier) @match
                 (field_expression field: (field_identifier) @match)
@@ -107,6 +103,31 @@ pub(super) fn create_rust_profile() -> LanguageProfile {
         queries,
         def_is_union: false,
     }
+}
+
+/// Deepest reference chain `impl:` sees through (`impl X for &&&&&&T` is the autoref
+/// specialisation idiom). Queries cannot recurse, so each depth is its own pattern.
+const MAX_IMPL_REFERENCE_DEPTH: usize = 8;
+
+/// `impl:` patterns for the implemented type at reference depths 0 to
+/// [`MAX_IMPL_REFERENCE_DEPTH`].
+fn impl_type_query() -> String {
+    let named = "[
+        (primitive_type) @match
+        (type_identifier) @match
+        (scoped_type_identifier name: (type_identifier) @match)
+        (generic_type type: [
+            (type_identifier) @match
+            (scoped_type_identifier name: (type_identifier) @match)
+        ])
+    ]";
+    (0..=MAX_IMPL_REFERENCE_DEPTH)
+        .map(|depth| {
+            let opening = "(reference_type type: ".repeat(depth);
+            let closing = ")".repeat(depth);
+            format!("(impl_item type: {opening}{named}{closing})\n")
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -225,5 +246,36 @@ fn run(param: Point<i32>) {
                       impl Clone for (A, B) {}\n";
         assert_eq!(got(&PredicateKey::Import, source), ["extern crate alloc;"]);
         assert_eq!(got(&PredicateKey::Impl, source), ["File", "Lines"]);
+    }
+
+    #[test]
+    fn struct_includes_unions() {
+        let source = "pub union Bits { word: u32, bytes: [u8; 4] }\nstruct Plain;\n";
+        assert_eq!(got(&PredicateKey::Struct, source), ["Bits", "Plain"]);
+    }
+
+    #[test]
+    fn impl_sees_primitive_types_and_reference_chains() {
+        let source = "impl Factory for u8 {}\n\
+                      impl<T> Tag for &&&Probe<T> {}\n\
+                      impl Factory for [u8] {}\n";
+        assert_eq!(got(&PredicateKey::Impl, source), ["Probe", "u8"]);
+    }
+
+    #[test]
+    fn type_includes_associated_type_declarations() {
+        let source = "trait Shape {\n    type Unit;\n    type Area: Copy;\n}\n\
+                      impl Shape for Sq {\n    type Unit = f64;\n    type Area = f64;\n}\n";
+        assert_eq!(
+            got(&PredicateKey::Type, source),
+            ["Area", "Area", "Unit", "Unit"]
+        );
+    }
+
+    #[test]
+    fn calls_through_parenthesised_callees_capture_the_callee() {
+        let source = "fn f(s: S, op: fn()) {\n    (s.handler)(1);\n    (op)();\n    \
+                      (make())(2);\n}\n";
+        assert_eq!(got(&PredicateKey::Call, source), ["handler", "make", "op"]);
     }
 }
