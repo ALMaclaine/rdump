@@ -178,10 +178,10 @@ The storage seam is now explicit:
 
 | Language | Version | Extensions |
 |----------|---------|------------|
-| Bash | 0.25.0 | .sh, .bash |
-| C | 0.24.1 | .c |
+| Bash | 0.25.1 | .sh, .bash; `.bashrc`, `.bash_profile`, `.bash_login`, `.bash_logout`, `.profile`; extensionless `sh`/`bash`/`dash` shebangs |
+| C | 0.24.1 | .c, .h |
 | C# | 0.23.1 | .cs, .csx |
-| C++ | 0.23.4 | .cpp, .cc, .cxx, .hpp, .hh, .hxx |
+| C++ | 0.23.4 | .cpp, .cc, .cxx, .c++, .hpp, .hh, .hxx, .h++, .ipp, .inl, .tpp, .tcc |
 | CSS | 0.25.0 | .css |
 | Elixir | 0.3.4 | .ex, .exs |
 | Go | 0.25.0 | .go |

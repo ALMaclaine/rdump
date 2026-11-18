@@ -111,7 +111,7 @@ pub(super) fn create_cpp_profile() -> LanguageProfile {
 
     LanguageProfile {
         name: "C++",
-        extensions: vec!["cpp", "cc", "cxx", "hpp", "hh", "hxx"],
+        extensions: vec!["cpp", "cc", "cxx", "c++", "hpp", "hh", "hxx", "h++", "ipp", "inl", "tpp", "tcc"],
         language,
         queries,
         def_is_union: false,

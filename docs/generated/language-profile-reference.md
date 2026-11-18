@@ -67,7 +67,7 @@ Generated from live tree-sitter profiles. Capture convention: `@match`.
 
 - Support tier: `stable`
 - Aliases: `cc, cpp, cxx, hh, hpp, hxx`
-- Extensions: `cpp, cc, cxx, hpp, hh, hxx`
+- Extensions: `cpp, cc, cxx, c++, hpp, hh, hxx, h++, ipp, inl, tpp, tcc`
 - Semantic predicates: `call, class, comment, def, enum, func, import, macro, module, str, struct, type`
 - Caveats: none recorded
 

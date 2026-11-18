@@ -132,9 +132,15 @@
         "cpp",
         "cc",
         "cxx",
+        "c++",
         "hpp",
         "hh",
-        "hxx"
+        "hxx",
+        "h++",
+        "ipp",
+        "inl",
+        "tpp",
+        "tcc"
       ],
       "aliases": [
         "cc",
