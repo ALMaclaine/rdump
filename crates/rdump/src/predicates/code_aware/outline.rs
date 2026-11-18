@@ -450,7 +450,16 @@ fn definition_node<'t>(lineage: &[Node<'t>]) -> Node<'t> {
     {
         index = parent;
     }
-    while NAME_WRAPPERS.contains(&kind_at(index)) {
+    let wraps_name = |index: usize| {
+        let kind = kind_at(index);
+        NAME_WRAPPERS.contains(&kind)
+            // Python `type Alias = int` names the alias in a `type` node.
+            || (kind == "type"
+                && index
+                    .checked_sub(1)
+                    .is_some_and(|parent| kind_at(parent) == "type_alias_statement"))
+    };
+    while wraps_name(index) {
         match index.checked_sub(1) {
             Some(parent) if can_climb_to(parent) => index = parent,
             _ => break,
@@ -483,13 +492,15 @@ fn definition_node<'t>(lineage: &[Node<'t>]) -> Node<'t> {
 /// Node kinds that only wrap a definition's name, so the definition is their parent: an
 /// operator in parentheses (OCaml `( >>= )`, Haskell `(<>)`) or backticks (Haskell
 /// `` `op` ``), one of several names (Scala `val a, b`), a qualified type name (OCaml
-/// `type _ Effect.t += …`).
-const NAME_WRAPPERS: [&str; 5] = [
+/// `type _ Effect.t += …`), a SQL object name (`CREATE TABLE s.t`).
+const NAME_WRAPPERS: [&str; 6] = [
     "parenthesized_operator",
     "prefix_id",
     "infix_id",
     "identifiers",
     "type_constructor_path",
+    // SQL: the created object's (possibly schema-qualified) name in `CREATE TABLE s.t`.
+    "object_reference",
 ];
 
 /// The Elixir macro call (`def`, `defmodule`, …) whose first argument holds `name`.
@@ -677,6 +688,7 @@ fn is_body_kind(kind: &str) -> bool {
                 | "newtype_constructor"
                 | "gadt_constructors"
                 | "keywords"
+                | "column_definitions"
         )
 }
 
@@ -752,6 +764,24 @@ mod tests {
         assert!(!outline.truncated);
         let last = outline.definitions.last().expect("definitions");
         assert_eq!((last.signature.as_str(), last.start_line), ("fn a()", 1));
+    }
+
+    #[test]
+    fn python_type_aliases_and_sql_objects_show_their_statement() {
+        let outline_of = |path: &str, text: &str| {
+            signatures(&outline_file(source(path, text, &[]), &all_definitions()).expect("outline"))
+                .into_iter()
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            outline_of("a.py", "type Alias = int\n"),
+            ["type Alias = int"]
+        );
+        assert_eq!(
+            outline_of("a.sql", "CREATE TABLE app.users (id INT);\n"),
+            ["CREATE TABLE app.users"]
+        );
     }
 
     #[test]
