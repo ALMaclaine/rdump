@@ -113,7 +113,7 @@ pub(super) fn create_javascript_profile() -> LanguageProfile {
 
     LanguageProfile {
         name: "JavaScript",
-        extensions: vec!["js"],
+        extensions: vec!["js", "mjs", "cjs"],
         language,
         queries,
         def_is_union: false,

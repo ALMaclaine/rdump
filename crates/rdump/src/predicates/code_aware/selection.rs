@@ -58,13 +58,13 @@ pub(super) fn select_language_profile(
     }
 
     let key = extension.to_lowercase();
-    if let Some(profile) = profiles::get_profile(&key) {
+    if let Some((profile_key, profile)) = profiles::profile_for_extension(&key) {
         emit_language_debug(
             settings,
             context,
-            format!("Selected semantic profile `{key}` from extension `.{extension}`."),
+            format!("Selected semantic profile `{profile_key}` from extension `.{extension}`."),
         );
-        return Ok(Some((key, profile)));
+        return Ok(Some((profile_key.to_string(), profile)));
     }
 
     if key.is_empty() {

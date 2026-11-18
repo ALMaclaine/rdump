@@ -207,7 +207,7 @@ Generated from live tree-sitter profiles. Capture convention: `@match`.
 
 - Support tier: `stable`
 - Aliases: `js`
-- Extensions: `js`
+- Extensions: `js, mjs, cjs`
 - Semantic predicates: `call, class, comment, customhook, def, func, hook, import, str`
 - Caveats: none recorded
 
@@ -496,7 +496,7 @@ Generated from live tree-sitter profiles. Capture convention: `@match`.
 
 - Support tier: `stable`
 - Aliases: `ts`
-- Extensions: `ts`
+- Extensions: `ts, mts, cts`
 - Semantic predicates: `call, class, comment, customhook, def, enum, func, hook, import, interface, str, type`
 - Caveats: none recorded
 

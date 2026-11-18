@@ -420,7 +420,9 @@
       "id": "js",
       "name": "JavaScript",
       "extensions": [
-        "js"
+        "js",
+        "mjs",
+        "cjs"
       ],
       "aliases": [
         "js"
@@ -988,7 +990,9 @@
       "id": "ts",
       "name": "TypeScript",
       "extensions": [
-        "ts"
+        "ts",
+        "mts",
+        "cts"
       ],
       "aliases": [
         "ts"

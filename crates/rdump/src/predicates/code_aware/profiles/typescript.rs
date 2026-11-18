@@ -58,7 +58,7 @@ pub(super) fn create_typescript_profile() -> LanguageProfile {
 
     LanguageProfile {
         name: "TypeScript",
-        extensions: vec!["ts"],
+        extensions: vec!["ts", "mts", "cts"],
         language,
         queries,
         def_is_union: false,

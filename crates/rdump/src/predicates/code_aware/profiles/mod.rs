@@ -222,6 +222,35 @@ pub(super) fn get_profile(key: &str) -> Option<&'static LanguageProfile> {
     LANGUAGE_PROFILES.get(key)
 }
 
+/// Registry key for each file extension a profile advertises that is not itself a
+/// registry key (`htm` → `html`, `mjs` → `js`, `psql` → `sqlpg`). Sorted keys make the
+/// choice deterministic should two profiles ever claim one extension.
+static EXTENSION_KEYS: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(|| {
+    let mut keys: Vec<_> = LANGUAGE_PROFILES.iter().collect();
+    keys.sort_unstable_by_key(|(key, _)| **key);
+    let mut by_extension = HashMap::new();
+    for (key, profile) in keys {
+        for extension in &profile.extensions {
+            if !LANGUAGE_PROFILES.contains_key(extension) {
+                let _ = by_extension.entry(*extension).or_insert(*key);
+            }
+        }
+    }
+    by_extension
+});
+
+/// The registry key and profile for a lowercase file extension: the extension itself when
+/// it is a key, else the profile that lists it among its extensions.
+pub(super) fn profile_for_extension(
+    extension: &str,
+) -> Option<(&'static str, &'static LanguageProfile)> {
+    let key = LANGUAGE_PROFILES
+        .get_key_value(extension)
+        .map(|(key, _)| *key)
+        .or_else(|| EXTENSION_KEYS.get(extension).copied())?;
+    LANGUAGE_PROFILES.get(key).map(|profile| (key, profile))
+}
+
 /// Check profile consistency (alias drift, missing `@match`, capture naming).
 ///
 /// Returns sorted, deduplicated human-readable issues; empty means the profiles are consistent.
@@ -649,6 +678,19 @@ mod tests {
     /// Every predicate query of every profile compiles against its grammar. A query naming a
     /// node type or field the grammar lacks fails at search time, so a predicate silently
     /// errors on every file of that language.
+    #[test]
+    fn every_advertised_extension_selects_its_profile() {
+        // `lang` and the language matrix list `extensions`; each must reach its profile
+        // (`.h`, `.htm`, `.phtml` and the SQL dialect extensions once did not).
+        for (key, profile) in LANGUAGE_PROFILES.iter() {
+            for extension in &profile.extensions {
+                let selected = profile_for_extension(extension).map(|(_, found)| found.name);
+                assert_eq!(selected, Some(profile.name), "`.{extension}` of `{key}`");
+            }
+        }
+        assert!(profile_for_extension("unknown-ext").is_none());
+    }
+
     #[test]
     fn every_query_compiles_against_its_grammar() {
         let mut failures = Vec::new();
