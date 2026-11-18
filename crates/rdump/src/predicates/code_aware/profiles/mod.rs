@@ -392,7 +392,7 @@ fn write_language_profile_reference(out: &mut String) -> fmt::Result {
 pub fn predicate_matching_rule(predicate: &PredicateKey) -> &'static str {
     match predicate {
         PredicateKey::Import | PredicateKey::Comment | PredicateKey::Str | PredicateKey::Call => {
-            "Substring match against captured text by default. `semantic_match_mode` can tighten this to exact, prefix, regex, or wildcard semantics."
+            "Substring match against captured text by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can tighten this to exact, prefix, regex, or wildcard semantics."
         },
         PredicateKey::Hook | PredicateKey::CustomHook => {
             "Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode=wildcard` enables shell-style `*` matching."
@@ -675,6 +675,19 @@ mod tests {
     /// Every predicate query of every profile compiles against its grammar. A query naming a
     /// node type or field the grammar lacks fails at search time, so a predicate silently
     /// errors on every file of that language.
+    #[test]
+    fn every_advertised_extension_selects_its_profile() {
+        // `lang` and the language matrix list `extensions`; each must reach its profile
+        // (`.h`, `.htm`, `.phtml` and the SQL dialect extensions once did not).
+        for (key, profile) in LANGUAGE_PROFILES.iter() {
+            for extension in &profile.extensions {
+                let selected = profile_for_extension(extension).map(|(_, found)| found.name);
+                assert_eq!(selected, Some(profile.name), "`.{extension}` of `{key}`");
+            }
+        }
+        assert!(profile_for_extension("unknown-ext").is_none());
+    }
+
     #[test]
     fn every_query_compiles_against_its_grammar() {
         let mut failures = Vec::new();

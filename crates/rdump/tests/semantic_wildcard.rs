@@ -63,3 +63,40 @@ fn test_semantic_wildcard_matches_any_function() {
         .stdout(predicate::str::contains("trait.rs"))
         .stdout(predicate::str::contains("enum.rs").not()); // enums have variants, not funcs
 }
+
+/// `.` matches any value for the substring predicates too (`call`, `import`, `comment`,
+/// `str`), not only captures that contain a literal dot.
+#[test]
+fn test_dot_is_match_any_for_substring_predicates() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(
+        dir.path().join("a.py"),
+        "import os\n# note\nx = 'hi'\nprint(x)\n",
+    )
+    .expect("write");
+    std::fs::write(dir.path().join("b.py"), "y = 1\n").expect("write");
+    let paths = |query: &str| {
+        let output = isolated::rdump()
+            .arg("search")
+            .arg("--root")
+            .arg(dir.path())
+            .arg("--format=paths")
+            .arg(query)
+            .output()
+            .expect("run rdump");
+        assert!(output.status.success(), "{query}: {output:?}");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    for query in ["call:.", "import:.", "comment:.", "str:."] {
+        let out = paths(query);
+        assert!(
+            out.contains("a.py") && !out.contains("b.py"),
+            "{query}: {out}"
+        );
+    }
+    let out = paths("ext:py & !import:.");
+    assert!(
+        out.contains("b.py") && !out.contains("a.py"),
+        "!import:. : {out}"
+    );
+}

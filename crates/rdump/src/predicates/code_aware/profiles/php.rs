@@ -30,6 +30,12 @@ pub(super) fn create_php_profile() -> LanguageProfile {
     set_query(&mut queries, PredicateKey::Trait, trait_query.to_string());
     set_query(&mut queries, PredicateKey::Enum, enum_query.to_string());
     set_query(&mut queries, PredicateKey::Func, func_query.to_string());
+    // Namespaces, block (`namespace A { … }`) or file-scoped (`namespace A\\B;`).
+    set_query(
+        &mut queries,
+        PredicateKey::Module,
+        "(namespace_definition name: (namespace_name) @match)".to_string(),
+    );
 
     // --- Imports: namespace `use` declarations and include/require expressions ---
     // (A trait's `use Logs;` inside a class body is a different node and is not an import.)
@@ -73,7 +79,7 @@ pub(super) fn create_php_profile() -> LanguageProfile {
     set_query(
         &mut queries,
         PredicateKey::Str,
-        "[ (string) @match (encapsed_string) @match (heredoc) @match ]".to_string(),
+        "[ (string) @match (encapsed_string) @match (heredoc) @match (nowdoc) @match ]".to_string(),
     );
 
     LanguageProfile {
@@ -132,9 +138,11 @@ $s = 'single' . "double $a";
         assert_eq!(get(&PredicateKey::Interface), ["Repo"]);
         assert_eq!(get(&PredicateKey::Trait), ["Logs"]);
         assert_eq!(get(&PredicateKey::Enum), ["Suit"]);
+        assert_eq!(get(&PredicateKey::Module), ["App\\Http"]);
         assert_eq!(
             get(&PredicateKey::Def),
             [
+                "App\\Http",
                 "Repo",
                 "find",
                 "Logs",
@@ -189,6 +197,15 @@ $s = 'single' . "double $a";
         assert!(
             strings.contains(&"\"double $a\"".to_string()),
             "{strings:?}"
+        );
+    }
+
+    #[test]
+    fn heredocs_and_nowdocs_are_strings() {
+        let source = "<?php\n$a = <<<'EOT'\nraw\nEOT;\n$b = <<<EOT\nhere $x\nEOT;\n";
+        assert_eq!(
+            captures("php", &PredicateKey::Str, source),
+            ["<<<'EOT'\nraw\nEOT", "<<<EOT\nhere $x\nEOT"]
         );
     }
 }

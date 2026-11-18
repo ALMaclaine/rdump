@@ -19,19 +19,20 @@ pub(super) fn create_html_profile() -> LanguageProfile {
     set_query(&mut queries, PredicateKey::Def, element_query.to_string());
 
     // Import-like tags: `<script src=…>` and `<link href=…>`, captured whole so
-    // `import:jquery` matches the referenced URL. Inline scripts are not imports.
+    // `import:jquery` matches the referenced URL. Inline scripts are not imports. Tag and
+    // attribute names are case-insensitive in HTML (`<SCRIPT SRC=…>`).
     let import_query = r#"
     [
       (start_tag
         (tag_name) @_tag
         (attribute (attribute_name) @_attr)
-        (#match? @_tag "^(script|link)$")
-        (#match? @_attr "^(src|href)$")) @match
+        (#match? @_tag "^(?i:script|link)$")
+        (#match? @_attr "^(?i:src|href)$")) @match
       (self_closing_tag
         (tag_name) @_tag
         (attribute (attribute_name) @_attr)
-        (#match? @_tag "^(script|link)$")
-        (#match? @_attr "^(src|href)$")) @match
+        (#match? @_tag "^(?i:script|link)$")
+        (#match? @_attr "^(?i:src|href)$")) @match
     ]
     "#;
     set_query(&mut queries, PredicateKey::Import, import_query.to_string());
@@ -71,6 +72,7 @@ mod tests {
   <link rel="icon" href="fav.ico" />
   <script src="https://cdn.example.com/jquery.js"></script>
   <script>var inline = 1;</script>
+  <SCRIPT SRC="legacy.js"></SCRIPT>
 </head>
 <body id="main">
   <!-- a comment -->
@@ -89,7 +91,7 @@ mod tests {
         assert_eq!(
             get(&PredicateKey::Def),
             [
-                "html", "head", "link", "link", "script", "script", "body", "p", "br"
+                "html", "head", "link", "link", "script", "script", "SCRIPT", "body", "p", "br"
             ]
         );
     }
@@ -102,6 +104,7 @@ mod tests {
                 r#"<link rel="stylesheet" href="style.css">"#,
                 r#"<link rel="icon" href="fav.ico" />"#,
                 r#"<script src="https://cdn.example.com/jquery.js">"#,
+                r#"<SCRIPT SRC="legacy.js">"#,
             ]
         );
     }
@@ -116,6 +119,7 @@ mod tests {
                 "icon",
                 "fav.ico",
                 "https://cdn.example.com/jquery.js",
+                "legacy.js",
                 "main",
                 "single",
                 "Hello world"

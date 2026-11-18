@@ -12,6 +12,27 @@ pub(super) fn set_typescript_queries(queries: &mut HashMap<PredicateKey, String>
     [
       (class_declaration name: (type_identifier) @match)
       (abstract_class_declaration name: (type_identifier) @match)
+      (variable_declarator name: (identifier) @match value: (class))
+    ]
+    ";
+    // Besides JavaScript's forms: class fields holding functions, bodiless declarations
+    // (`declare function f(): void;`, overloads, `.d.ts` exports), abstract methods, and
+    // method signatures in interfaces and object types.
+    let func_extra = "
+    [
+      (public_field_definition
+        name: [(property_identifier) (private_property_identifier)] @match
+        value: [(arrow_function) (function_expression) (generator_function)])
+      (function_signature name: (identifier) @match)
+      (abstract_method_signature name: (property_identifier) @match)
+      (method_signature name: (property_identifier) @match)
+    ]
+    ";
+    // Namespaces (`namespace A.B {}`) and ambient modules (`declare module \"x\" {}`).
+    let module_query = "
+    [
+      (internal_module name: (_) @match)
+      (module name: (_) @match)
     ]
     ";
     let interface_query = "(interface_declaration name: (type_identifier) @match)";
@@ -27,7 +48,12 @@ pub(super) fn set_typescript_queries(queries: &mut HashMap<PredicateKey, String>
     set_query(queries, PredicateKey::Type, type_query.to_string());
     set_query(queries, PredicateKey::Enum, enum_query.to_string());
 
-    set_query(queries, PredicateKey::Func, FUNC_QUERY.to_string());
+    set_query(
+        queries,
+        PredicateKey::Func,
+        format!("{FUNC_QUERY}\n{func_extra}"),
+    );
+    set_query(queries, PredicateKey::Module, module_query.to_string());
     set_query(queries, PredicateKey::Import, IMPORT_QUERY.to_string());
     set_query(queries, PredicateKey::Call, CALL_QUERY.to_string());
 
@@ -58,7 +84,7 @@ pub(super) fn create_typescript_profile() -> LanguageProfile {
 
     LanguageProfile {
         name: "TypeScript",
-        extensions: vec!["ts"],
+        extensions: vec!["ts", "mts", "cts"],
         language,
         queries,
         def_is_union: false,
@@ -112,10 +138,12 @@ const y = users(); useEffect(() => {});
             get(&PredicateKey::Def),
             [
                 "Shape",
+                "area",
                 "Id",
                 "Color",
                 "Flag",
                 "Base",
+                "area",
                 "Circle",
                 "constructor",
                 "area",
@@ -131,8 +159,67 @@ const y = users(); useEffect(() => {});
     fn func_names_methods_generators_and_bound_arrows() {
         assert_eq!(
             get(&PredicateKey::Func),
-            ["constructor", "area", "main", "gen", "arrow", "useThing"]
+            [
+                "area",
+                "area",
+                "constructor",
+                "area",
+                "main",
+                "gen",
+                "arrow",
+                "useThing"
+            ]
         );
+    }
+
+    /// Declarations without bodies, namespaces, re-exports, function-valued fields and
+    /// properties, and class expressions.
+    const MORE: &str = r#"declare function declared(x: number): void;
+export function overloaded(a: string): void;
+namespace NS.Inner { export const v = 1; }
+declare module "ambient" {}
+export { A as A2 } from './a';
+export * from './c';
+export const local = 1;
+const Klass = class {};
+class Fields { handler = () => 1; #run = function () {}; go() { this.#run(); } }
+const obj = { pick: () => 1, value: 2 };
+exports.legacy = function () {};
+"#;
+
+    fn more(key: &PredicateKey) -> Vec<String> {
+        captures("ts", key, MORE)
+    }
+
+    #[test]
+    fn func_covers_signatures_fields_properties_and_assignments() {
+        assert_eq!(
+            more(&PredicateKey::Func),
+            [
+                "declared",
+                "overloaded",
+                "handler",
+                "#run",
+                "go",
+                "pick",
+                "legacy"
+            ]
+        );
+        assert_eq!(more(&PredicateKey::Class), ["Klass", "Fields"]);
+        assert_eq!(more(&PredicateKey::Module), ["NS.Inner", "\"ambient\""]);
+    }
+
+    #[test]
+    fn import_covers_re_exports_but_not_local_exports() {
+        assert_eq!(
+            more(&PredicateKey::Import),
+            ["export { A as A2 } from './a';", "export * from './c';"]
+        );
+    }
+
+    #[test]
+    fn call_covers_private_methods() {
+        assert_eq!(more(&PredicateKey::Call), ["#run"]);
     }
 
     #[test]

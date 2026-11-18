@@ -183,13 +183,19 @@ fn shebang_profile_key(first_line: &str) -> Option<&'static str> {
         // `env [-S] [-i] [NAME=value]... program`
         program = words.find(|word| !word.starts_with('-') && !word.contains('='))?;
     }
+    if matches!(program.rsplit('/').next(), Some("npx" | "bunx" | "pnpx")) {
+        // Package runners: `npx [--yes] tsx` names its interpreter next.
+        program = words.find(|word| !word.starts_with('-'))?;
+    }
     let name = program.rsplit('/').next()?.to_ascii_lowercase();
     // `python3.12`, `lua5.4`, `php8`: drop the version suffix.
     let name = name.trim_end_matches(|ch: char| ch.is_ascii_digit() || ch == '.');
     match name {
         "sh" | "bash" | "dash" | "ash" => Some("sh"),
         "python" | "pypy" => Some("py"),
-        "node" | "nodejs" | "deno" => Some("js"),
+        // TypeScript runners; the TypeScript grammar also reads their plain JavaScript.
+        "deno" | "bun" | "ts-node" | "tsx" => Some("ts"),
+        "node" | "nodejs" => Some("js"),
         "ruby" => Some("rb"),
         "php" => Some("php"),
         "lua" | "luajit" => Some("lua"),
@@ -258,7 +264,7 @@ mod tests {
             ("#!/opt/py3.12/bin/python3.12", Some("py")),
             ("#!/home/shared/venv/bin/python", Some("py")),
             ("#!/usr/bin/env LANG=C node", Some("js")),
-            ("#!/usr/bin/env -S deno run", Some("js")),
+            ("#!/usr/bin/env -S deno run", Some("ts")),
             ("#!/usr/bin/ruby", Some("rb")),
             ("#!/usr/bin/env php8", Some("php")),
             ("#!/usr/bin/lua5.4", Some("lua")),

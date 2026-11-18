@@ -9,8 +9,11 @@ use crate::parser::PredicateKey;
 use std::collections::HashMap;
 
 /// Named functions: declarations, generators, methods (including `#private` ones), and
-/// function values bound to a name (`const f = () => …`, `let g = function () {}`); the
-/// binding's name is captured.
+/// function values bound to a name the way JavaScript names them: a variable
+/// (`const f = () => …`), an object property (`{ f: () => … }`), or an assignment
+/// (`f = function () {}`, `exports.f = …`, `Foo.prototype.f = …`); the name is captured.
+/// Class fields holding functions are added per grammar ([`JS_FUNC_FIELD_QUERY`],
+/// TypeScript's `public_field_definition`).
 pub(super) const FUNC_QUERY: &str = "
 [
   (function_declaration name: (identifier) @match)
@@ -19,11 +22,28 @@ pub(super) const FUNC_QUERY: &str = "
   (variable_declarator
     name: (identifier) @match
     value: [(arrow_function) (function_expression) (generator_function)])
+  (pair
+    key: (property_identifier) @match
+    value: [(arrow_function) (function_expression) (generator_function)])
+  (assignment_expression
+    left: [
+      (identifier) @match
+      (member_expression property: (property_identifier) @match)
+    ]
+    right: [(arrow_function) (function_expression) (generator_function)])
 ]
 ";
 
-/// Import statements, CommonJS `require(…)` statements, and dynamic `import(…)` calls; the
-/// whole statement (or call) is captured.
+/// JavaScript class fields holding functions (`handle = () => …`, `#run = function () {}`).
+const JS_FUNC_FIELD_QUERY: &str = "
+(field_definition
+  property: [(property_identifier) (private_property_identifier)] @match
+  value: [(arrow_function) (function_expression) (generator_function)])
+";
+
+/// Import statements, CommonJS `require(…)` statements, dynamic `import(…)` calls, and
+/// re-exports (`export { a } from './a'`, `export * from './b'`); the whole statement (or
+/// call) is captured.
 pub(super) const IMPORT_QUERY: &str = r#"
 [
   (import_statement) @match
@@ -36,17 +56,18 @@ pub(super) const IMPORT_QUERY: &str = r#"
   (expression_statement
     (call_expression function: (identifier) @_require (#eq? @_require "require"))) @match
   (call_expression function: (import)) @match
+  (export_statement source: (_)) @match
 ]
 "#;
 
-/// Call sites by callee name: plain calls, member calls (`obj.method()`, `a?.b()`), and
-/// `new` expressions (`new Widget()`, `new ns.Widget()`).
+/// Call sites by callee name: plain calls, member calls (`obj.method()`, `a?.b()`,
+/// `this.#private()`), and `new` expressions (`new Widget()`, `new ns.Widget()`).
 pub(super) const CALL_QUERY: &str = "
 [
   (call_expression
     function: [
       (identifier) @match
-      (member_expression property: (property_identifier) @match)
+      (member_expression property: [(property_identifier) (private_property_identifier)] @match)
     ])
   (new_expression
     constructor: [
@@ -57,14 +78,22 @@ pub(super) const CALL_QUERY: &str = "
 ";
 
 /// Hook calls: `use(…)` and `useX(…)`, plain or through a member (`React.useState`).
-/// Functions that merely start with the letters `use` (`users()`) are not hooks.
+/// Functions that merely start with the letters `use` (`users()`) are not hooks, and a
+/// bare `use` method is a hook only on `React` (`React.use(p)`): `app.use(mw)` and
+/// `parser.use(ext)` register middleware and plugins.
 pub(super) const HOOK_QUERY: &str = r#"
 (call_expression
-  function: [
-    (identifier) @match
-    (member_expression property: (property_identifier) @match)
-  ]
+  function: (identifier) @match
   (#match? @match "^use([A-Z]|$)"))
+(call_expression
+  function: (member_expression property: (property_identifier) @match)
+  (#match? @match "^use[A-Z]"))
+(call_expression
+  function: (member_expression
+    object: (identifier) @_react
+    property: (property_identifier) @match)
+  (#eq? @_react "React")
+  (#eq? @match "use"))
 "#;
 
 /// Custom hook definitions: functions named `useX`, declared or bound to a name.
@@ -85,10 +114,20 @@ pub(super) fn create_javascript_profile() -> LanguageProfile {
     let language = tree_sitter_javascript::LANGUAGE.into();
     let mut queries = HashMap::new();
 
-    let class_query = "(class_declaration name: (identifier) @match)";
+    // Class declarations and class expressions bound to a name (`const A = class {}`).
+    let class_query = "
+    [
+      (class_declaration name: (identifier) @match)
+      (variable_declarator name: (identifier) @match value: (class))
+    ]
+    ";
 
     set_query(&mut queries, PredicateKey::Class, class_query.to_string());
-    set_query(&mut queries, PredicateKey::Func, FUNC_QUERY.to_string());
+    set_query(
+        &mut queries,
+        PredicateKey::Func,
+        format!("{FUNC_QUERY}\n{JS_FUNC_FIELD_QUERY}"),
+    );
     set_query(&mut queries, PredicateKey::Import, IMPORT_QUERY.to_string());
     set_query(&mut queries, PredicateKey::Call, CALL_QUERY.to_string());
 
@@ -113,7 +152,7 @@ pub(super) fn create_javascript_profile() -> LanguageProfile {
 
     LanguageProfile {
         name: "JavaScript",
-        extensions: vec!["js"],
+        extensions: vec!["js", "mjs", "cjs"],
         language,
         queries,
         def_is_union: false,
@@ -149,6 +188,7 @@ class Shape extends Base {
 /* block */
 const s = 'str';
 const x = users(); useEffect(() => {}); React.useRef(null);
+app.use(middleware); React.use(promise); use(ctx);
 export const useThing = () => 1;
 function useCounter() {}
 "#;
@@ -222,7 +262,10 @@ function useCounter() {}
                 "Other",
                 "users",
                 "useEffect",
-                "useRef"
+                "useRef",
+                "use",
+                "use",
+                "use"
             ]
         );
         assert!(!calls.contains(&"prop".to_string()));
@@ -252,9 +295,54 @@ function useCounter() {}
         );
     }
 
+    /// Function values named by a property, an assignment or a class field, class
+    /// expressions, re-exports and private method calls.
+    const MORE: &str = r#"const api = { get: () => 1, post: async function () {}, size: 3 };
+module.exports.handler = function () {};
+Widget.prototype.render = () => null;
+fallback = function () {};
+items[0] = () => 1;
+const Klass = class {};
+class Fields { onClick = () => 1; #run = function () {}; label = 'x'; go() { this.#run(); } }
+export { a as b } from './a.js';
+export * from './c.js';
+export const local = 1;
+"#;
+
+    fn more(key: &PredicateKey) -> Vec<String> {
+        captures("js", key, MORE)
+    }
+
+    #[test]
+    fn func_covers_properties_assignments_and_fields_but_not_plain_values() {
+        assert_eq!(
+            more(&PredicateKey::Func),
+            [
+                "get", "post", "handler", "render", "fallback", "onClick", "#run", "go"
+            ]
+        );
+        assert_eq!(more(&PredicateKey::Class), ["Klass", "Fields"]);
+    }
+
+    #[test]
+    fn import_covers_re_exports_and_call_covers_private_methods() {
+        assert_eq!(
+            more(&PredicateKey::Import),
+            [
+                "export { a as b } from './a.js';",
+                "export * from './c.js';"
+            ]
+        );
+        assert_eq!(more(&PredicateKey::Call), ["#run"]);
+    }
+
     #[test]
     fn hooks_are_use_calls_not_every_name_starting_with_use() {
-        assert_eq!(get(&PredicateKey::Hook), ["useEffect", "useRef"]);
+        // `app.use(middleware)` is not a hook; `React.use(promise)` and `use(ctx)` are.
+        assert_eq!(
+            get(&PredicateKey::Hook),
+            ["useEffect", "useRef", "use", "use"]
+        );
         assert_eq!(get(&PredicateKey::CustomHook), ["useThing", "useCounter"]);
     }
 }

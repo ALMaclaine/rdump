@@ -378,13 +378,15 @@ fn fallback_execution_plan(
 fn is_capture_match(key: &PredicateKey, matcher: &TextMatcher<'_>, captured_text: &str) -> bool {
     let value = matcher.value;
     match key {
-        PredicateKey::Import | PredicateKey::Comment | PredicateKey::Str => {
-            matcher.matches(captured_text, true)
+        // These match by substring, but `.` is still the match-any value: without this,
+        // `call:.` would only find callees containing a dot and `!import:.` would list
+        // files whose imports happen to contain no dot.
+        PredicateKey::Import | PredicateKey::Comment | PredicateKey::Str | PredicateKey::Call => {
+            value == "." || matcher.matches(captured_text, true)
         },
         PredicateKey::Hook | PredicateKey::CustomHook => {
             value == "." || matcher.matches(captured_text, false)
         },
-        PredicateKey::Call => matcher.matches(captured_text, true),
         PredicateKey::Ext
         | PredicateKey::Name
         | PredicateKey::Path

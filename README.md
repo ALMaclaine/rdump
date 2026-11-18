@@ -365,7 +365,7 @@ This is a general list. Use `rdump lang list` and `rdump lang describe <language
 
 | Key | Example | Description | Supported In |
 | :--- | :--- | :--- | :--- |
-| `def` | `def:User` | Finds where a name is defined, whatever the kind: every function, class, struct, enum, trait, interface, protocol, object, type, module and macro the language's other predicates find (not `impl` blocks). HTML (any tag), CSS (selectors) and SQL (created objects) keep their own meaning. | All |
+| `def` | `def:User` | Finds where a name is defined, whatever the kind: every function, class, struct, enum, trait, interface, protocol, object, type, module and macro the language's other predicates find (not `impl` blocks). HTML (any tag), CSS (selectors, `@keyframes` names and custom properties) and SQL (created objects) keep their own meaning. | All |
 | `func`| `func:get_user` | Finds a function or method definition. | All except CSS, HTML |
 | `import`| `import:serde` | Finds an import/use/require/include statement (SQL: any reference to the object). | All |
 | `call`| `call:println` | Finds a call site by the callee's name. | All except HTML |
@@ -376,7 +376,7 @@ This is a general list. Use `rdump lang list` and `rdump lang describe <language
 | `impl` | `impl:User` | Finds an `impl` block (Elixir: `defimpl`). | Rust, Elixir |
 | `type` | `type:UserID` | Finds a type alias or type definition. | Rust, TS, React, Go, C, C++, C#, Scala, Swift, Haskell, OCaml, SQL, Zig |
 | `interface`| `interface:Serializable`| Finds an `interface` definition. | TS, React, Go, Java, C#, PHP |
-| `module` | `module:Auth` | Finds a module or namespace definition. | Rust, C++, C#, Elixir, Haskell, OCaml, Ruby |
+| `module` | `module:Auth` | Finds a module or namespace definition. | Rust, C++, C#, Elixir, Haskell, OCaml, PHP, Ruby, TypeScript, React |
 | `protocol` | `protocol:Codable` | Finds a protocol definition. | Swift, Elixir |
 | `object` | `object:Config` | Finds an `object` definition. | Scala |
 | `macro` | `macro:println` | Finds a macro definition. | Rust, C, C++, Elixir |
@@ -391,7 +391,7 @@ For files with `.jsx` and `.tsx` extensions. These files also support every Type
 | :--- | :--- | :--- |
 | `component` | `component:App` | Finds a React component definition: a function or function value with a capitalized name, a `memo`/`forwardRef`-wrapped component, or a class extending `Component`/`PureComponent`. |
 | `element` | `element:div` | Finds a JSX element tag (e.g., `div`, `MyComponent`). |
-| `hook` | `hook:useState` | Finds a hook call: `use(...)` or `useX(...)`, also through a member (`React.useState`); `users()` is not a hook. |
+| `hook` | `hook:useState` | Finds a hook call: `use(...)` or `useX(...)`, also through a member (`React.useState`); `users()` is not a hook, and neither is a `.use(...)` method other than `React.use` (`app.use(middleware)`). |
 | `customhook`| `customhook:useAuth`| Finds the *definition* of a custom hook. |
 | `prop` | `prop:onClick` | Finds a prop being passed to a JSX element. |
 

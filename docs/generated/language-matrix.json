@@ -426,7 +426,9 @@
       "id": "js",
       "name": "JavaScript",
       "extensions": [
-        "js"
+        "js",
+        "mjs",
+        "cjs"
       ],
       "aliases": [
         "js"
@@ -574,6 +576,7 @@
           "func",
           "import",
           "interface",
+          "module",
           "str",
           "trait"
         ]
@@ -657,6 +660,7 @@
           "hook",
           "import",
           "interface",
+          "module",
           "prop",
           "str",
           "type"
@@ -994,7 +998,9 @@
       "id": "ts",
       "name": "TypeScript",
       "extensions": [
-        "ts"
+        "ts",
+        "mts",
+        "cts"
       ],
       "aliases": [
         "ts"
@@ -1025,6 +1031,7 @@
           "hook",
           "import",
           "interface",
+          "module",
           "str",
           "type"
         ]
