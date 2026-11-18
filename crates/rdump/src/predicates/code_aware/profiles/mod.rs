@@ -59,7 +59,7 @@ fn keeps_own_def(name: &str) -> bool {
 /// Sets `profile`'s `def:` to the union of its [`DEFINITION_PREDICATES`] queries, so `def:`
 /// means "where this name is defined" in every language and a definition predicate added
 /// later is part of it automatically. A `def:` query the profile set itself is kept as an
-/// extra (OCaml: plain top-level values). Each query is a separate top-level pattern, so
+/// extra (OCaml: plain top-level values; Scala: member values and named givens). Each query is a separate top-level pattern, so
 /// joining never nests an alternation (a capture on a nested alternation matches only its
 /// first branch in tree-sitter 0.26).
 fn with_unified_def(mut profile: LanguageProfile) -> LanguageProfile {
@@ -589,12 +589,18 @@ mod tests {
         captures(entry.id, key, source).into_iter().collect()
     }
 
+    /// Languages whose `def:` adds named values to the definition predicates: OCaml's
+    /// top-level `let`s and interface `val`s, Scala's member `val`/`var`s and named givens.
+    fn def_adds_values(name: &str) -> bool {
+        matches!(name, "OCaml" | "OCaml Interface" | "Scala")
+    }
+
     /// The outline skips `def:` only where it adds nothing: a profile with its own `def:`
-    /// (HTML, CSS, SQL) or with extra `def:` patterns (OCaml values) still runs it.
+    /// (HTML, CSS, SQL) or with extra `def:` patterns (named values) still runs it.
     #[test]
     fn def_is_marked_as_a_plain_union_only_where_it_adds_nothing() {
         for entry in list_canonical_language_profiles() {
-            let adds = keeps_own_def(entry.profile.name) || entry.profile.name == "OCaml";
+            let adds = keeps_own_def(entry.profile.name) || def_adds_values(entry.profile.name);
             assert_eq!(
                 entry.profile.def_is_union, !adds,
                 "{} def_is_union",
@@ -605,8 +611,8 @@ mod tests {
 
     /// `def:` finds every kind of definition the language's own definition predicates find
     /// (functions included), and nothing those predicates do not: not `impl` blocks, not
-    /// calls. Only OCaml adds plain top-level values, which are `let` definitions like its
-    /// functions. HTML, CSS and SQL keep their own `def:` and are not listed.
+    /// calls. Only [`def_adds_values`] languages add named values (OCaml `let`/`val`, Scala
+    /// members and givens). HTML, CSS and SQL keep their own `def:` and are not listed.
     #[test]
     fn def_is_the_union_of_the_definition_predicates_in_every_language() {
         let mut failures = Vec::new();
@@ -626,7 +632,7 @@ mod tests {
                 failures.push(format!("{name}: def misses definitions {missing:?}"));
             }
             let extra: Vec<_> = def.difference(&union).collect();
-            if !extra.is_empty() && name != "OCaml" {
+            if !extra.is_empty() && !def_adds_values(name) {
                 failures.push(format!("{name}: def has non-definitions {extra:?}"));
             }
             for other in [PredicateKey::Impl, PredicateKey::Call] {
