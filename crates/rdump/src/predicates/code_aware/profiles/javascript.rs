@@ -78,14 +78,22 @@ pub(super) const CALL_QUERY: &str = "
 ";
 
 /// Hook calls: `use(…)` and `useX(…)`, plain or through a member (`React.useState`).
-/// Functions that merely start with the letters `use` (`users()`) are not hooks.
+/// Functions that merely start with the letters `use` (`users()`) are not hooks, and a
+/// bare `use` method is a hook only on `React` (`React.use(p)`): `app.use(mw)` and
+/// `parser.use(ext)` register middleware and plugins.
 pub(super) const HOOK_QUERY: &str = r#"
 (call_expression
-  function: [
-    (identifier) @match
-    (member_expression property: (property_identifier) @match)
-  ]
+  function: (identifier) @match
   (#match? @match "^use([A-Z]|$)"))
+(call_expression
+  function: (member_expression property: (property_identifier) @match)
+  (#match? @match "^use[A-Z]"))
+(call_expression
+  function: (member_expression
+    object: (identifier) @_react
+    property: (property_identifier) @match)
+  (#eq? @_react "React")
+  (#eq? @match "use"))
 "#;
 
 /// Custom hook definitions: functions named `useX`, declared or bound to a name.
@@ -180,6 +188,7 @@ class Shape extends Base {
 /* block */
 const s = 'str';
 const x = users(); useEffect(() => {}); React.useRef(null);
+app.use(middleware); React.use(promise); use(ctx);
 export const useThing = () => 1;
 function useCounter() {}
 "#;
@@ -253,7 +262,10 @@ function useCounter() {}
                 "Other",
                 "users",
                 "useEffect",
-                "useRef"
+                "useRef",
+                "use",
+                "use",
+                "use"
             ]
         );
         assert!(!calls.contains(&"prop".to_string()));
@@ -323,7 +335,8 @@ export const local = 1;
 
     #[test]
     fn hooks_are_use_calls_not_every_name_starting_with_use() {
-        assert_eq!(get(&PredicateKey::Hook), ["useEffect", "useRef"]);
+        // `app.use(middleware)` is not a hook; `React.use(promise)` and `use(ctx)` are.
+        assert_eq!(get(&PredicateKey::Hook), ["useEffect", "useRef", "use", "use"]);
         assert_eq!(get(&PredicateKey::CustomHook), ["useThing", "useCounter"]);
     }
 }

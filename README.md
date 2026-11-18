@@ -391,7 +391,7 @@ For files with `.jsx` and `.tsx` extensions. These files also support every Type
 | :--- | :--- | :--- |
 | `component` | `component:App` | Finds a React component definition: a function or function value with a capitalized name, a `memo`/`forwardRef`-wrapped component, or a class extending `Component`/`PureComponent`. |
 | `element` | `element:div` | Finds a JSX element tag (e.g., `div`, `MyComponent`). |
-| `hook` | `hook:useState` | Finds a hook call: `use(...)` or `useX(...)`, also through a member (`React.useState`); `users()` is not a hook. |
+| `hook` | `hook:useState` | Finds a hook call: `use(...)` or `useX(...)`, also through a member (`React.useState`); `users()` is not a hook, and neither is a `.use(...)` method other than `React.use` (`app.use(middleware)`). |
 | `customhook`| `customhook:useAuth`| Finds the *definition* of a custom hook. |
 | `prop` | `prop:onClick` | Finds a prop being passed to a JSX element. |
 
