@@ -59,7 +59,7 @@ pub(super) fn create_ruby_profile() -> LanguageProfile {
 
     LanguageProfile {
         name: "Ruby",
-        extensions: vec!["rb"],
+        extensions: vec!["rb", "rake", "gemspec", "ru"],
         language,
         queries,
         def_is_union: false,

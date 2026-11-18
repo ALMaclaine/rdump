@@ -26,6 +26,19 @@ pub(super) fn create_java_profile() -> LanguageProfile {
         format!("[ {interface_query} ]"),
     );
     set_query(&mut queries, PredicateKey::Enum, enum_query.to_string());
+    // A file's package (`package app.core;`) and a module-info.java module, captured whole
+    // so `module:app.core` matches a qualified name, as C# namespaces do.
+    set_query(
+        &mut queries,
+        PredicateKey::Module,
+        "
+        (package_declaration (identifier) @match)
+        (package_declaration (scoped_identifier) @match)
+        (module_declaration name: (identifier) @match)
+        (module_declaration name: (scoped_identifier) @match)
+        "
+        .to_string(),
+    );
 
     // --- Functions & Calls ---
     // Methods, constructors and records' compact constructors (`Point { ... }`).
@@ -122,12 +135,26 @@ class Box<T> {
         assert_eq!(
             got(&PredicateKey::Def, SOURCE),
             [
-                "Box", "Box", "Color", "Marker", "Point", "Point", "Shape", "area", "put"
+                "Box", "Box", "Color", "Marker", "Point", "Point", "Shape", "app.core", "area",
+                "put"
             ]
         );
         assert_eq!(
             got(&PredicateKey::Func, SOURCE),
             ["Box", "Point", "area", "put"]
+        );
+    }
+
+    #[test]
+    fn packages_and_modules_are_modules() {
+        assert_eq!(got(&PredicateKey::Module, SOURCE), ["app.core"]);
+        assert_eq!(got(&PredicateKey::Module, "package flat;"), ["flat"]);
+        assert_eq!(
+            got(
+                &PredicateKey::Module,
+                "open module com.acme.core { requires java.base; }"
+            ),
+            ["com.acme.core"]
         );
     }
 
