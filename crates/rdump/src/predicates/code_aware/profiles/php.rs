@@ -79,7 +79,7 @@ pub(super) fn create_php_profile() -> LanguageProfile {
     set_query(
         &mut queries,
         PredicateKey::Str,
-        "[ (string) @match (encapsed_string) @match (heredoc) @match ]".to_string(),
+        "[ (string) @match (encapsed_string) @match (heredoc) @match (nowdoc) @match ]".to_string(),
     );
 
     LanguageProfile {
@@ -197,6 +197,15 @@ $s = 'single' . "double $a";
         assert!(
             strings.contains(&"\"double $a\"".to_string()),
             "{strings:?}"
+        );
+    }
+
+    #[test]
+    fn heredocs_and_nowdocs_are_strings() {
+        let source = "<?php\n$a = <<<'EOT'\nraw\nEOT;\n$b = <<<EOT\nhere $x\nEOT;\n";
+        assert_eq!(
+            captures("php", &PredicateKey::Str, source),
+            ["<<<'EOT'\nraw\nEOT", "<<<EOT\nhere $x\nEOT"]
         );
     }
 }
