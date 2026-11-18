@@ -222,6 +222,32 @@ pub(super) fn get_profile(key: &str) -> Option<&'static LanguageProfile> {
     LANGUAGE_PROFILES.get(key)
 }
 
+/// Declared extensions that are not registry keys themselves (`h` for C, `htm`, `phtml`,
+/// `pgsql`, ...), mapped to the canonical id of the profile that declares them.
+static EXTENSION_IDS: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(|| {
+    let mut ids = HashMap::new();
+    for entry in list_canonical_language_profiles() {
+        for extension in &entry.profile.extensions {
+            if !LANGUAGE_PROFILES.contains_key(extension) {
+                let _ = ids.entry(*extension).or_insert(entry.id);
+            }
+        }
+    }
+    ids
+});
+
+/// The registry key and profile for a lowercase file `extension`: a registry key itself, or
+/// an extension a profile declares (so every extension `rdump lang` lists is searchable).
+pub(super) fn profile_for_extension(
+    extension: &str,
+) -> Option<(&'static str, &'static LanguageProfile)> {
+    if let Some((key, profile)) = LANGUAGE_PROFILES.get_key_value(extension) {
+        return Some((key, profile));
+    }
+    let id = EXTENSION_IDS.get(extension)?;
+    LANGUAGE_PROFILES.get(id).map(|profile| (*id, profile))
+}
+
 /// Check profile consistency (alias drift, missing `@match`, capture naming).
 ///
 /// Returns sorted, deduplicated human-readable issues; empty means the profiles are consistent.

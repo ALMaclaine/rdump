@@ -375,6 +375,29 @@ mod tests {
         assert_eq!(profile.name, "Rust");
     }
 
+    /// Every extension `rdump lang` lists selects its language: `.h` was listed for C (and
+    /// `.htm`, `.phtml`, `.pgsql`, ... for theirs) but resolved to no profile at all.
+    #[test]
+    fn every_declared_extension_selects_its_profile() {
+        let dir = tempdir().unwrap();
+        let evaluator = CodeAwareEvaluator::new(CodeAwareSettings::default());
+        for entry in profiles::list_canonical_language_profiles() {
+            for extension in &entry.profile.extensions {
+                if *extension == "sql" {
+                    continue; // dialect detection, covered below
+                }
+                let file_path = dir.path().join(format!("file.{extension}"));
+                fs::write(&file_path, "x").unwrap();
+                let mut context = FileContext::new(file_path, dir.path().to_path_buf());
+                let (key, profile) = evaluator
+                    .select_language_profile(extension, &mut context)
+                    .unwrap()
+                    .unwrap_or_else(|| panic!("`.{extension}` selects no profile"));
+                assert_eq!(profile.name, entry.profile.name, ".{extension} -> {key}");
+            }
+        }
+    }
+
     #[test]
     fn test_select_language_profile_unsupported() {
         let dir = tempdir().unwrap();

@@ -594,6 +594,25 @@ void log_format(const char* fmt, ...) {
         .stdout(predicate::str::contains("logging.c"));
 }
 
+#[test]
+fn test_c_header_files_are_searched_semantically() {
+    // `.h` is listed as a C extension, so semantic predicates must evaluate it.
+    let dir = setup_custom_project(&[(
+        "inc/widget.h",
+        "#include <stddef.h>\nstruct widget { int id; };\nint widget_count(void);\n\
+         static inline int widget_id(const struct widget *w) { return w->id; }\n",
+    )]);
+
+    let _assert = isolated::rdump()
+        .current_dir(dir.path())
+        .arg("search")
+        .arg("--format=paths")
+        .arg("struct:widget & func:widget_id & import:stddef")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("widget.h"));
+}
+
 // =============================================================================
 // NEGATION TESTS
 // =============================================================================
