@@ -9,10 +9,13 @@ pub(super) fn create_c_profile() -> LanguageProfile {
     let language = tree_sitter_c::LANGUAGE.into();
     let mut queries = HashMap::new();
 
-    // A function's name sits under its return type's pointer declarators (`char **f()`).
+    // A function's name sits under its return type's pointer declarators (`char **f()`), or
+    // inside the parenthesized declarator of a function returning a function pointer
+    // (`int (*f(void))(int)`).
     let func_query = &format!(
-        "(function_definition declarator: [{}])",
-        pointer_declarators("(function_declarator declarator: (identifier) @match)", 3)
+        "(function_definition declarator: [{} {}])",
+        pointer_declarators("(function_declarator declarator: (identifier) @match)", 3),
+        "(function_declarator declarator: (parenthesized_declarator (pointer_declarator declarator: (function_declarator declarator: (identifier) @match))))",
     );
     // Only specifiers with a body define the type; `struct point p` merely names it.
     let struct_query =
@@ -21,12 +24,13 @@ pub(super) fn create_c_profile() -> LanguageProfile {
         "(union_specifier name: (type_identifier) @match body: (field_declaration_list))";
     let enum_query = "(enum_specifier name: (type_identifier) @match body: (enumerator_list))";
     // A typedef's new name is always a `type_identifier`, possibly under pointer, array or
-    // function declarators (`*node_ptr`, `arr[4]`, `fn_t(int)`, `(*handler)(int)`).
+    // function declarators (`*node_ptr`, `arr[4]`, `fn_t(int)`, `*ctor_t(void)`,
+    // `(*handler)(int)`).
     let type_query = &format!(
         "(type_definition declarator: [{} {} {} {}])",
         pointer_declarators("(type_identifier) @match", 2),
         "(array_declarator declarator: (type_identifier) @match)",
-        "(function_declarator declarator: (type_identifier) @match)",
+        pointer_declarators("(function_declarator declarator: (type_identifier) @match)", 2),
         "(function_declarator declarator: (parenthesized_declarator (pointer_declarator declarator: (type_identifier) @match)))",
     );
     let macro_query = "[(preproc_def name: (identifier) @match) (preproc_function_def name: (identifier) @match)]";
@@ -123,6 +127,15 @@ void run(struct point p) {
 }
 int prototype(int);
 "#;
+
+    #[test]
+    fn function_pointer_returning_definitions_capture_their_names() {
+        let source = "int (*pick(int k))(int) { return 0; }\n\
+                      typedef struct obj *obj_new(void);\n\
+                      typedef void **slot_fn(int);\n";
+        assert_eq!(got(&PredicateKey::Func, source), ["pick"]);
+        assert_eq!(got(&PredicateKey::Type, source), ["obj_new", "slot_fn"]);
+    }
 
     #[test]
     fn definitions_capture_their_names() {
