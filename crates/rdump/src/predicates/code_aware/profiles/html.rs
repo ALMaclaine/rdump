@@ -39,16 +39,21 @@ pub(super) fn create_html_profile() -> LanguageProfile {
 
     // HTML has no calls; `call:` is not offered for it.
 
-    // Comments / Strings: text content and attribute values.
+    // Comments / Strings: text content and attribute values. The grammar lexes a quoted
+    // attribute value that starts with `<!--` (an SSI directive such as
+    // `href="<!--#echo var="X" -->"`) as a comment; in HTML it is the value's text, so a
+    // comment counts only in content and that leading part is a string.
     set_query(
         &mut queries,
         PredicateKey::Comment,
-        "(comment) @match".to_string(),
+        "[(document (comment) @match) (element (comment) @match) (ERROR (comment) @match)]"
+            .to_string(),
     );
     set_query(
         &mut queries,
         PredicateKey::Str,
-        "[(text) @match (attribute_value) @match]".to_string(),
+        "[(text) @match (attribute_value) @match (quoted_attribute_value (comment) @match)]"
+            .to_string(),
     );
 
     LanguageProfile {
@@ -126,5 +131,19 @@ mod tests {
             ]
         );
         assert_eq!(get(&PredicateKey::Comment), ["<!-- a comment -->"]);
+    }
+
+    /// `<!--` at the start of an attribute value is the value's text, not a comment.
+    #[test]
+    fn a_comment_marker_in_an_attribute_value_is_a_string() {
+        let source = "<!-- top -->\n<div><!-- in --></div>\n\
+                      <a href=\"<!--#echo var=\"X\" -->\" title='<!--y-->z'>t</a>\n";
+        assert_eq!(
+            captures("html", &PredicateKey::Comment, source),
+            ["<!-- top -->", "<!-- in -->"]
+        );
+        let strings = captures("html", &PredicateKey::Str, source);
+        assert!(strings.contains(&"<!--y-->".to_string()), "{strings:?}");
+        assert!(strings.contains(&"z".to_string()), "{strings:?}");
     }
 }

@@ -65,6 +65,11 @@ pub(super) fn create_php_profile() -> LanguageProfile {
           (nullsafe_member_call_expression name: (name) @match)
           (scoped_call_expression name: (name) @match)
           (object_creation_expression [(name) @match (qualified_name (name) @match)])
+          (function_call_expression function: (parenthesized_expression [
+            (name) @match
+            (member_access_expression name: (name) @match)
+            (nullsafe_member_access_expression name: (name) @match)
+          ]))
         ]
         "
         .to_string(),
@@ -183,6 +188,17 @@ $s = 'single' . "double $a";
                 "strlen",
                 "array_map"
             ]
+        );
+    }
+
+    /// `($this->handler)($x)` calls the callable held in a property: the property is the
+    /// callee, as php-parser reports it. A variable (`($cb)()`) has no name to capture.
+    #[test]
+    fn parenthesised_callees_capture_the_property_or_function_name() {
+        let source = "<?php\n($this->handler)($r);\n($o?->next)(1);\n(f)(2);\n($cb)(3);\n";
+        assert_eq!(
+            captures("php", &PredicateKey::Call, source),
+            ["handler", "next", "f"]
         );
     }
 

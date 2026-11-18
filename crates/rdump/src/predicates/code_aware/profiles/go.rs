@@ -38,6 +38,7 @@ pub(super) fn create_go_profile() -> LanguageProfile {
         (call_expression function: [ (identifier) @match (selector_expression field: (field_identifier) @match) ])
         (call_expression function: (index_expression operand: [ (identifier) @match (selector_expression field: (field_identifier) @match) ]))
         (type_conversion_expression type: (generic_type type: [ (type_identifier) @match (qualified_type name: (type_identifier) @match) ]))
+        (call_expression function: (parenthesized_expression [ (identifier) @match (selector_expression field: (field_identifier) @match) ]))
         "
         .to_string(),
     );
@@ -142,10 +143,12 @@ func helper(n int) {}
                       \tslices.Sorted[T](b)\n\
                       \tx.y.Reduce[T](c)\n\
                       \tvar _ = (*T)(nil)\n\
+                      \t_ = (int8)(0)\n\
+                      \t(pkg.Do)(d)\n\
                       }\n";
         assert_eq!(
             got(&PredicateKey::Call, source),
-            ["Map", "Reduce", "Sorted"]
+            ["Do", "Map", "Reduce", "Sorted", "int8"]
         );
     }
 

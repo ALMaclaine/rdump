@@ -53,7 +53,13 @@ fn base_sql_queries() -> HashMap<PredicateKey, String> {
     set_query(
         &mut queries,
         PredicateKey::Call,
-        "(invocation . (object_reference name: (identifier) @match))".to_string(),
+        // A trigger's `EXECUTE FUNCTION f()` / `EXECUTE PROCEDURE f()` names the function
+        // it calls without an `invocation` node.
+        "
+        (invocation . (object_reference name: (identifier) @match))
+        (create_trigger [(keyword_function) (keyword_procedure)] . (object_reference name: (identifier) @match))
+        "
+        .to_string(),
     );
     // `--` comments are `comment`; `/* … */` comments are `marginalia`.
     set_query(
@@ -158,7 +164,7 @@ INSERT INTO logs VALUES ('x', 3.5);
 
     #[test]
     fn calls_and_comments() {
-        assert_eq!(get(&PredicateKey::Call), ["count", "upper", "fn"]);
+        assert_eq!(get(&PredicateKey::Call), ["count", "audit", "upper", "fn"]);
         assert_eq!(
             get(&PredicateKey::Comment),
             ["-- line comment", "/* block */"]
@@ -174,6 +180,15 @@ INSERT INTO logs VALUES ('x', 3.5);
             captures("sql", &PredicateKey::Call, source),
             ["substring", "extract", "now"]
         );
+    }
+
+    /// A trigger calls the function it executes; the trigger and its table are not calls.
+    #[test]
+    fn trigger_execute_names_its_function_as_a_call() {
+        let source = "CREATE TRIGGER a BEFORE UPDATE ON t FOR EACH ROW EXECUTE PROCEDURE s.f(1);\n\
+                      CREATE OR REPLACE TRIGGER b AFTER INSERT ON t\n\
+                      FOR EACH STATEMENT EXECUTE FUNCTION g();\n";
+        assert_eq!(captures("sql", &PredicateKey::Call, source), ["f", "g"]);
     }
 
     #[test]

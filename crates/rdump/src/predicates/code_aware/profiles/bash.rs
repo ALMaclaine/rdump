@@ -13,19 +13,27 @@ pub(super) fn create_bash_profile() -> LanguageProfile {
     let func_query = "(function_definition name: (word) @match)";
     set_query(&mut queries, PredicateKey::Func, func_query.to_string());
 
-    // --- Imports: `source FILE` and `. FILE`, captured whole so `import:lib.sh` matches.
+    // --- Imports: `source FILE` and `. FILE`, captured whole so `import:lib.sh` matches
+    // (`\.` and `\source` bypass aliases and are the same commands).
     set_query(
         &mut queries,
         PredicateKey::Import,
-        "((command name: (command_name) @_name) @match (#any-of? @_name \"source\" \".\"))"
+        r#"((command name: (command_name) @_name) @match (#any-of? @_name "source" "." "\\." "\\source"))"#
             .to_string(),
     );
 
-    // --- Calls: the command's name, so `call:grep` does not match `echo "grep"`.
+    // --- Calls: the command's name, so `call:grep` does not match `echo "grep"`. The
+    // grammar gives `unset` and the declaration builtins (`export`, `local`, `declare`,
+    // `readonly`, `typeset`) their own nodes; they run as commands too.
     set_query(
         &mut queries,
         PredicateKey::Call,
-        "(command name: (command_name) @match)".to_string(),
+        r#"
+        (command name: (command_name) @match)
+        (unset_command . ["unset" "unsetenv"] @match)
+        (declaration_command . ["declare" "typeset" "export" "readonly" "local"] @match)
+        "#
+        .to_string(),
     );
 
     // --- Comments / Strings ---
@@ -92,8 +100,31 @@ echo 'raw'
         assert_eq!(
             got(&PredicateKey::Call, SOURCE),
             [
-                ".", "./run.sh", "build_it", "echo", "echo", "grep", "source"
+                ".", "./run.sh", "build_it", "echo", "echo", "grep", "local", "source"
             ]
+        );
+    }
+
+    #[test]
+    fn builtins_with_their_own_nodes_are_calls() {
+        let source = "unset -f a b\nexport A=1\nreadonly B\ndeclare -a c\nf() { local d; }\n";
+        assert_eq!(
+            got(&PredicateKey::Call, source),
+            ["declare", "export", "local", "readonly", "unset"]
+        );
+    }
+
+    #[test]
+    fn escaped_dot_and_source_are_imports() {
+        // tree-sitter-bash 0.25.1 joins a line that starts with `\` to the previous command,
+        // so each case is its own source.
+        assert_eq!(
+            got(&PredicateKey::Import, "\\. \"$NVM_DIR/nvm.sh\" --no-use\n"),
+            ["\\. \"$NVM_DIR/nvm.sh\" --no-use"]
+        );
+        assert_eq!(
+            got(&PredicateKey::Import, "\\source ./lib.sh\n"),
+            ["\\source ./lib.sh"]
         );
     }
 
