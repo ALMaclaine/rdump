@@ -88,7 +88,9 @@ fn extensions_for_dialect(dialect: SqlDialect) -> Vec<&'static str> {
         SqlDialect::Generic => vec!["sql"],
         SqlDialect::Postgres => vec!["psql", "pgsql"],
         SqlDialect::Mysql => vec!["mysql"],
-        SqlDialect::Sqlite => vec!["sqlite"],
+        // `.sqlite` is in practice a SQLite database file, not SQL text; SQLite SQL lives in
+        // `.sql` files and is reached by dialect detection or `--dialect sqlite`.
+        SqlDialect::Sqlite => vec![],
     }
 }
 

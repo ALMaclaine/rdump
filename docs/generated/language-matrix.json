@@ -920,9 +920,7 @@
     {
       "id": "sqlsqlite",
       "name": "SQL (SQLite)",
-      "extensions": [
-        "sqlite"
-      ],
+      "extensions": [],
       "aliases": [
         "sqlsqlite"
       ],

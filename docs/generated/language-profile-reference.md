@@ -455,7 +455,7 @@ Generated from live tree-sitter profiles. Capture convention: `@match`.
 
 - Support tier: `stable`
 - Aliases: `sqlsqlite`
-- Extensions: `sqlite`
+- Extensions: ``
 - Semantic predicates: `call, comment, def, func, import, str, type`
 - Caveats:
   - SQL dialect selection is heuristic unless overridden; enable strict mode to fail instead of falling back.

@@ -197,7 +197,7 @@ The storage seam is now explicit:
 | Ruby | 0.23.1 | .rb, .rake, .gemspec, .ru |
 | Rust | 0.24.0 | .rs |
 | Scala | 0.26.13 | .scala, .sbt |
-| SQL | 0.3.13 | .sql (generic); .psql, .pgsql, .mysql, .sqlite (dialects) |
+| SQL | 0.3.13 | .sql (generic, dialect detected); .psql, .pgsql, .mysql |
 | Swift | 0.7.4 | .swift |
 | TypeScript | 0.23.2 | .ts, .mts, .cts |
 | Zig | 1.1.2 | .zig |
