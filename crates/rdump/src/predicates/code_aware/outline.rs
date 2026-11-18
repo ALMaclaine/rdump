@@ -357,6 +357,15 @@ fn definition_node(name: Node<'_>) -> Node<'_> {
     }
     let mut node = name.parent().unwrap_or(name);
     let can_climb_to = |parent: Node<'_>| parent.parent().is_some() && !is_body_kind(parent.kind());
+    // A function assigned to a property (`exports.f = function () {}`) is named by the
+    // member expression on the assignment's left; the definition is the assignment.
+    if node.kind() == "member_expression"
+        && let Some(parent) = node.parent()
+        && parent.kind() == "assignment_expression"
+        && parent.child_by_field_name("left") == Some(node)
+    {
+        node = parent;
+    }
     while node.kind().contains("declarator") {
         match node.parent() {
             Some(parent) if can_climb_to(parent) => node = parent,
@@ -364,7 +373,8 @@ fn definition_node(name: Node<'_>) -> Node<'_> {
         }
     }
     while let Some(parent) = node.parent() {
-        if !can_climb_to(parent) || parent.named_child_count() != 1 {
+        // An object literal with one property is not a wrapper around that property.
+        if !can_climb_to(parent) || parent.named_child_count() != 1 || parent.kind() == "object" {
             break;
         }
         node = parent;
@@ -686,5 +696,16 @@ mod tests {
             outline_file(source("a.ml", "type color = Red | Green\n", &[]), &settings)
                 .expect("outline");
         assert_eq!(signatures(&ocaml_outline), ["type color ="]);
+    }
+
+    #[test]
+    fn javascript_property_functions_keep_their_parameters() {
+        let source_text = "const api = { get: (id) => id };\nexports.handler = function (req) { return req; };\n";
+        let outline = outline_file(source("a.js", source_text, &[]), &all_definitions())
+            .expect("outline");
+        assert_eq!(
+            signatures(&outline),
+            ["get: (id) =>", "exports.handler = function (req)"]
+        );
     }
 }

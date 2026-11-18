@@ -9,8 +9,11 @@ use crate::parser::PredicateKey;
 use std::collections::HashMap;
 
 /// Named functions: declarations, generators, methods (including `#private` ones), and
-/// function values bound to a name (`const f = () => …`, `let g = function () {}`); the
-/// binding's name is captured.
+/// function values bound to a name the way JavaScript names them: a variable
+/// (`const f = () => …`), an object property (`{ f: () => … }`), or an assignment
+/// (`f = function () {}`, `exports.f = …`, `Foo.prototype.f = …`); the name is captured.
+/// Class fields holding functions are added per grammar ([`JS_FUNC_FIELD_QUERY`],
+/// TypeScript's `public_field_definition`).
 pub(super) const FUNC_QUERY: &str = "
 [
   (function_declaration name: (identifier) @match)
@@ -19,11 +22,28 @@ pub(super) const FUNC_QUERY: &str = "
   (variable_declarator
     name: (identifier) @match
     value: [(arrow_function) (function_expression) (generator_function)])
+  (pair
+    key: (property_identifier) @match
+    value: [(arrow_function) (function_expression) (generator_function)])
+  (assignment_expression
+    left: [
+      (identifier) @match
+      (member_expression property: (property_identifier) @match)
+    ]
+    right: [(arrow_function) (function_expression) (generator_function)])
 ]
 ";
 
-/// Import statements, CommonJS `require(…)` statements, and dynamic `import(…)` calls; the
-/// whole statement (or call) is captured.
+/// JavaScript class fields holding functions (`handle = () => …`, `#run = function () {}`).
+const JS_FUNC_FIELD_QUERY: &str = "
+(field_definition
+  property: [(property_identifier) (private_property_identifier)] @match
+  value: [(arrow_function) (function_expression) (generator_function)])
+";
+
+/// Import statements, CommonJS `require(…)` statements, dynamic `import(…)` calls, and
+/// re-exports (`export { a } from './a'`, `export * from './b'`); the whole statement (or
+/// call) is captured.
 pub(super) const IMPORT_QUERY: &str = r#"
 [
   (import_statement) @match
@@ -36,17 +56,18 @@ pub(super) const IMPORT_QUERY: &str = r#"
   (expression_statement
     (call_expression function: (identifier) @_require (#eq? @_require "require"))) @match
   (call_expression function: (import)) @match
+  (export_statement source: (_)) @match
 ]
 "#;
 
-/// Call sites by callee name: plain calls, member calls (`obj.method()`, `a?.b()`), and
-/// `new` expressions (`new Widget()`, `new ns.Widget()`).
+/// Call sites by callee name: plain calls, member calls (`obj.method()`, `a?.b()`,
+/// `this.#private()`), and `new` expressions (`new Widget()`, `new ns.Widget()`).
 pub(super) const CALL_QUERY: &str = "
 [
   (call_expression
     function: [
       (identifier) @match
-      (member_expression property: (property_identifier) @match)
+      (member_expression property: [(property_identifier) (private_property_identifier)] @match)
     ])
   (new_expression
     constructor: [
@@ -85,10 +106,20 @@ pub(super) fn create_javascript_profile() -> LanguageProfile {
     let language = tree_sitter_javascript::LANGUAGE.into();
     let mut queries = HashMap::new();
 
-    let class_query = "(class_declaration name: (identifier) @match)";
+    // Class declarations and class expressions bound to a name (`const A = class {}`).
+    let class_query = "
+    [
+      (class_declaration name: (identifier) @match)
+      (variable_declarator name: (identifier) @match value: (class))
+    ]
+    ";
 
     set_query(&mut queries, PredicateKey::Class, class_query.to_string());
-    set_query(&mut queries, PredicateKey::Func, FUNC_QUERY.to_string());
+    set_query(
+        &mut queries,
+        PredicateKey::Func,
+        format!("{FUNC_QUERY}\n{JS_FUNC_FIELD_QUERY}"),
+    );
     set_query(&mut queries, PredicateKey::Import, IMPORT_QUERY.to_string());
     set_query(&mut queries, PredicateKey::Call, CALL_QUERY.to_string());
 
@@ -250,6 +281,44 @@ function useCounter() {}
                 "'str'"
             ]
         );
+    }
+
+    /// Function values named by a property, an assignment or a class field, class
+    /// expressions, re-exports and private method calls.
+    const MORE: &str = r#"const api = { get: () => 1, post: async function () {}, size: 3 };
+module.exports.handler = function () {};
+Widget.prototype.render = () => null;
+fallback = function () {};
+items[0] = () => 1;
+const Klass = class {};
+class Fields { onClick = () => 1; #run = function () {}; label = 'x'; go() { this.#run(); } }
+export { a as b } from './a.js';
+export * from './c.js';
+export const local = 1;
+"#;
+
+    fn more(key: &PredicateKey) -> Vec<String> {
+        captures("js", key, MORE)
+    }
+
+    #[test]
+    fn func_covers_properties_assignments_and_fields_but_not_plain_values() {
+        assert_eq!(
+            more(&PredicateKey::Func),
+            [
+                "get", "post", "handler", "render", "fallback", "onClick", "#run", "go"
+            ]
+        );
+        assert_eq!(more(&PredicateKey::Class), ["Klass", "Fields"]);
+    }
+
+    #[test]
+    fn import_covers_re_exports_and_call_covers_private_methods() {
+        assert_eq!(
+            more(&PredicateKey::Import),
+            ["export { a as b } from './a.js';", "export * from './c.js';"]
+        );
+        assert_eq!(more(&PredicateKey::Call), ["#run"]);
     }
 
     #[test]
