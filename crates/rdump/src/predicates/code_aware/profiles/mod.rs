@@ -147,7 +147,6 @@ pub(super) static LANGUAGE_PROFILES: LazyLock<HashMap<&'static str, LanguageProf
             ("mli", ocaml::create_ocaml_profile()),
             ("zig", zig::create_zig_profile()),
             ("hs", haskell::create_haskell_profile()),
-            ("lhs", haskell::create_haskell_profile()),
             ("scala", scala::create_scala_profile()),
             ("swift", swift::create_swift_profile()),
             ("rs", rust::create_rust_profile()),

@@ -185,7 +185,7 @@ The storage seam is now explicit:
 | CSS | 0.25.0 | .css |
 | Elixir | 0.3.4 | .ex, .exs |
 | Go | 0.25.0 | .go |
-| Haskell | 0.23.1 | .hs, .lhs |
+| Haskell | 0.23.1 | .hs |
 | HTML | 0.23.2 | .html |
 | Java | 0.23.5 | .java |
 | JavaScript | 0.25.0 | .js |
@@ -196,9 +196,9 @@ The storage seam is now explicit:
 | React (JSX/TSX) | 0.25.0 | .jsx, .tsx |
 | Ruby | 0.23.1 | .rb |
 | Rust | 0.24.0 | .rs |
-| Scala | 0.24.0 | .scala |
-| SQL | 0.3.11 | .sql (generic, postgres, mysql, sqlite) |
-| Swift | 0.7.1 | .swift |
+| Scala | 0.26.13 | .scala |
+| SQL | 0.3.13 | .sql (generic, postgres, mysql, sqlite) |
+| Swift | 0.7.4 | .swift |
 | TypeScript | 0.23.2 | .ts |
 | Zig | 1.1.2 | .zig |
 

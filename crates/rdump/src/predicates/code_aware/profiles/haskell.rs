@@ -14,17 +14,28 @@ pub(super) fn create_haskell_profile() -> LanguageProfile {
 
     // Functions and values: equations, plain bindings and type signatures, at the top
     // level or as class/instance members.
-    let func_query = "
-    [
-      (declarations (function name: (variable) @match))
-      (declarations (bind name: (variable) @match))
-      (declarations (signature name: (variable) @match))
-      (class_declarations (signature name: (variable) @match))
-      (class_declarations (function name: (variable) @match))
-      (instance_declarations (function name: (variable) @match))
-      (instance_declarations (bind name: (variable) @match))
-    ]
-    ";
+    // Operators count by their symbol: `(<>) = mappend` and `(=:) :: a -> b` name it in
+    // parentheses, `x <+> y = ...` defines it infix (backticked names too: ``x `op` y``).
+    // Foreign imports declare functions (`foreign import ccall "sin" c_sin :: ...`).
+    let mut func_patterns = Vec::new();
+    for parent in ["declarations", "class_declarations", "instance_declarations"] {
+        for kind in ["function", "bind", "signature"] {
+            func_patterns.push(format!("({parent} ({kind} name: (variable) @match))"));
+            func_patterns.push(format!(
+                "({parent} ({kind} name: (prefix_id (operator) @match)))"
+            ));
+        }
+        func_patterns.push(format!(
+            "({parent} (function (infix operator: (operator) @match)))"
+        ));
+        func_patterns.push(format!(
+            "({parent} (function (infix operator: (infix_id (variable) @match))))"
+        ));
+    }
+    func_patterns.push(
+        "(foreign_import signature: (signature name: (variable) @match))".to_string(),
+    );
+    let func_query = func_patterns.join("\n");
     let type_query = "
     [
       (data_type name: (name) @match)
@@ -35,7 +46,7 @@ pub(super) fn create_haskell_profile() -> LanguageProfile {
     ";
     let class_query = "(class name: (name) @match)";
 
-    set_query(&mut queries, PredicateKey::Func, func_query.to_string());
+    set_query(&mut queries, PredicateKey::Func, func_query);
     set_query(&mut queries, PredicateKey::Type, type_query.to_string());
     set_query(&mut queries, PredicateKey::Class, class_query.to_string());
 
@@ -82,7 +93,7 @@ pub(super) fn create_haskell_profile() -> LanguageProfile {
 
     LanguageProfile {
         name: "Haskell",
-        extensions: vec!["hs", "lhs"],
+        extensions: vec!["hs"],
         language,
         queries,
         def_is_union: false,
@@ -175,5 +186,42 @@ main = do
     fn comments_and_strings() {
         assert_eq!(of(&PredicateKey::Comment), ["-- | A shape."]);
         assert_eq!(of(&PredicateKey::Str), ["\"shape\"", "\"a\""]);
+    }
+
+    /// Definitions a corpus pass over real Haskell code found missing.
+    const MORE: &str = r#"module Ops where
+
+class Monad m => MonadAsk m where
+  ask :: m Int
+  ask = pure 0
+  (<+>) :: m a -> m a -> m a
+
+(=:) :: Int -> Int -> Int
+(=:) = (+)
+
+x <^> y = x
+a `dot` b = a
+
+instance Semigroup T where
+  (<>) = mergeT
+
+foreign import ccall "sin" c_sin :: Double -> Double
+"#;
+
+    #[test]
+    fn operators_class_defaults_and_foreign_imports_are_functions() {
+        let mut found = captures("hs", &PredicateKey::Func, MORE);
+        found.sort();
+        assert_eq!(
+            found,
+            ["<+>", "<>", "<^>", "=:", "=:", "ask", "ask", "c_sin", "dot"]
+        );
+    }
+
+    /// Literate Haskell (`.lhs`) is prose with `>`-prefixed or `\begin{code}` code; the
+    /// grammar parses it as Haskell, so bird-track code was lost and prose matched `str:`.
+    #[test]
+    fn literate_haskell_is_not_claimed() {
+        assert!(super::super::find_canonical_language_profile("lhs").is_none());
     }
 }
