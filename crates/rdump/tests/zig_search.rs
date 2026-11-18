@@ -343,3 +343,25 @@ fn test_zig_ext_filter() {
         .success()
         .stdout(predicate::str::contains(".rs").not());
 }
+
+#[test]
+fn quoted_identifiers_are_not_strings_in_search() {
+    // `@"enum"` holds a string node but is an identifier; the query's `@exclude` capture
+    // drops it from `str:` hits on the search path, not only in the profile test helper.
+    let dir = setup_custom_project(&[(
+        "quoted.zig",
+        "fn f(x: T) void {\n    switch (x) {\n        .@\"enum\" => {},\n        else => {},\n    }\n}\n",
+    )]);
+    let _assert = isolated::rdump()
+        .current_dir(dir.path())
+        .args(["search", "--format", "paths", "ext:zig & str:enum"])
+        .assert()
+        .success()
+        .stdout(predicate::str::is_empty());
+    let _assert = isolated::rdump()
+        .current_dir(dir.path())
+        .args(["search", "--format", "paths", "ext:zig & contains:enum"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("quoted.zig"));
+}

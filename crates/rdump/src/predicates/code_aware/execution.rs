@@ -201,6 +201,9 @@ pub(super) fn execute_captures(
         cursor.set_match_limit(u32::try_from(limit.max(1)).unwrap_or(u32::MAX));
     }
     let mut ranges = Vec::new();
+    // Nodes a query captures as `@exclude` are never hits, whichever pattern captured them
+    // as `@match` (queries cannot say "a string not inside an identifier").
+    let mut excluded = std::collections::HashSet::new();
     let content = context.get_content_arc()?;
     let source = content.as_bytes();
     let deadline = settings.semantic_deadline();
@@ -231,6 +234,10 @@ pub(super) fn execute_captures(
             let capture_name = usize::try_from(capture.index)
                 .ok()
                 .and_then(|index| query.capture_names().get(index));
+            if capture_name.is_some_and(|name| *name == profiles::EXCLUDE_CAPTURE) {
+                let _ = excluded.insert((capture.node.start_byte(), capture.node.end_byte()));
+                continue;
+            }
             if capture_name.is_none_or(|name| *name != "match") {
                 continue;
             }
@@ -248,6 +255,7 @@ pub(super) fn execute_captures(
     }
     // One node can be captured by several patterns of one query (`def:` unites the
     // definition predicates, which overlap), so each range is reported once.
+    ranges.retain(|range| !excluded.contains(&(range.start_byte, range.end_byte)));
     ranges.sort_by_key(|range| (range.start_byte, range.end_byte));
     ranges.dedup();
 

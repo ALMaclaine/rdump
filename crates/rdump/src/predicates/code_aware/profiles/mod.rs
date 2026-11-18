@@ -79,6 +79,13 @@ fn with_unified_def(mut profile: LanguageProfile) -> LanguageProfile {
     profile
 }
 
+/// Capture role that removes hits: a node a query captures as `@exclude` is never reported,
+/// even when another pattern captures it as `@match` (Zig `str:` drops the string inside a
+/// quoted identifier `@"enum"`; a query cannot express "not inside"). Search honours it;
+/// the outline runs only definition queries, which must not use it
+/// (`definition_queries_do_not_exclude`).
+pub(super) const EXCLUDE_CAPTURE: &str = "exclude";
+
 pub(super) fn set_query(
     queries: &mut HashMap<PredicateKey, String>,
     key: PredicateKey,
@@ -536,25 +543,33 @@ pub(super) fn captures(id: &str, key: &PredicateKey, source: &str) -> Vec<String
     let Some(index) = query.capture_index_for_name("match") else {
         return Vec::new();
     };
+    let exclude = query.capture_index_for_name(EXCLUDE_CAPTURE);
     let mut cursor = tree_sitter::QueryCursor::new();
-    let mut found = Vec::new();
+    let mut hits = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
+    let mut excluded = std::collections::BTreeSet::new();
     let mut matches = cursor.matches(&query, tree.root_node(), source.as_bytes());
     while let Some(found_match) = tree_sitter::StreamingIterator::next(&mut matches) {
-        for capture in found_match.captures.iter().filter(|c| c.index == index) {
-            if !seen.insert((capture.node.start_byte(), capture.node.end_byte())) {
-                continue;
+        for capture in found_match.captures {
+            let range = (capture.node.start_byte(), capture.node.end_byte());
+            if Some(capture.index) == exclude {
+                let _ = excluded.insert(range);
+            } else if capture.index == index && seen.insert(range) {
+                hits.push((
+                    range,
+                    capture
+                        .node
+                        .utf8_text(source.as_bytes())
+                        .unwrap()
+                        .to_string(),
+                ));
             }
-            found.push(
-                capture
-                    .node
-                    .utf8_text(source.as_bytes())
-                    .unwrap()
-                    .to_string(),
-            );
         }
     }
-    found
+    hits.into_iter()
+        .filter(|(range, _)| !excluded.contains(range))
+        .map(|(_, text)| text)
+        .collect()
 }
 
 #[cfg(test)]
@@ -700,6 +715,23 @@ mod tests {
             }
         }
         assert!(profile_for_extension("unknown-ext").is_none());
+    }
+
+    #[test]
+    fn definition_queries_do_not_exclude() {
+        // The outline runs definition queries and does not honour `@exclude`.
+        for entry in list_canonical_language_profiles() {
+            for key in DEFINITION_PREDICATES.iter().chain([&PredicateKey::Def]) {
+                if let Some(query) = entry.profile.queries.get(key) {
+                    assert!(
+                        !query.contains(&format!("@{EXCLUDE_CAPTURE}")),
+                        "{} {}",
+                        entry.id,
+                        key.as_ref()
+                    );
+                }
+            }
+        }
     }
 
     #[test]

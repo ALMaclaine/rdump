@@ -8,9 +8,11 @@ use super::{LanguageProfile, set_query};
 use crate::parser::PredicateKey;
 use std::collections::HashMap;
 
-/// A `const Name = <container> { … };` binding of one of `containers`.
+/// A `const Name = <container> { … };` binding of one of `containers`. The container is the
+/// bound value, the declaration's last child: in `const e: struct { … } = .{ … };` it is
+/// the type of a value, and `e` defines no type.
 fn container_query(containers: &str) -> String {
-    format!("(variable_declaration . (identifier) @match [{containers}])")
+    format!("(variable_declaration . (identifier) @match [{containers}] .)")
 }
 
 /// Creates the profile for the Zig language.
@@ -39,16 +41,26 @@ pub(super) fn create_zig_profile() -> LanguageProfile {
     );
 
     // Calls: the called function's name, local (`add(…)`) or a member (`std.debug.print`).
-    // The grammar parses a negated call `!isOk(x)` as a call of the error-union type `!isOk`.
-    set_query(
-        &mut queries,
-        PredicateKey::Call,
-        "
-        (call_expression function: [(identifier) @match (field_expression member: (identifier) @match)])
-        (call_expression function: (error_union_type ok: (identifier) @match))
-        "
-        .to_string(),
-    );
+    // The grammar binds prefix operators looser than a call: a negated call `!isOk(x)` is a
+    // call of the error-union type `!isOk`, and a generic type in a type position
+    // (`*ArrayList(u8)`, `?Elem(T)`, `[4]BitTree(6)`, `[]const Foo(u8)`, `?*Baz(u8)`) is a
+    // call of the pointer, optional, array or slice type; the callee is its last child.
+    // Each wrapper is its own pattern (see the nested-alternation note in `profiles`).
+    let mut call_patterns = vec![
+        "(call_expression function: [(identifier) @match (field_expression member: (identifier) @match)])".to_string(),
+        "(call_expression function: (error_union_type ok: (identifier) @match))".to_string(),
+    ];
+    for outer in ["pointer_type", "nullable_type", "array_type", "slice_type"] {
+        call_patterns.push(format!(
+            "(call_expression function: ({outer} (identifier) @match .))"
+        ));
+        for inner in ["pointer_type", "slice_type"] {
+            call_patterns.push(format!(
+                "(call_expression function: ({outer} ({inner} (identifier) @match .) .))"
+            ));
+        }
+    }
+    set_query(&mut queries, PredicateKey::Call, call_patterns.join("\n"));
 
     // Comments / Strings
     set_query(
@@ -59,7 +71,8 @@ pub(super) fn create_zig_profile() -> LanguageProfile {
     set_query(
         &mut queries,
         PredicateKey::Str,
-        "[(string) @match (multiline_string) @match]".to_string(),
+        // A quoted identifier (`@"enum"`, `.@"type"`) holds a `string` but names something.
+        "[(string) @match (multiline_string) @match] (identifier (string) @exclude)".to_string(),
     );
 
     LanguageProfile {
@@ -110,6 +123,32 @@ fn add(a: i32, b: i32) i32 {
             of(&PredicateKey::Def),
             ["Point", "Color", "U", "main", "add"]
         );
+    }
+
+    #[test]
+    fn quoted_identifiers_are_not_strings() {
+        let source = "const @\"weird name\" = 1;\nfn f(x: T) void {\n    \
+                      switch (x) { .@\"enum\" => {}, else => {} }\n    _ = x.@\"type\";\n    \
+                      const s = \"real\";\n}\n";
+        assert_eq!(captures("zig", &PredicateKey::Str, source), ["\"real\""]);
+    }
+
+    #[test]
+    fn generic_types_in_type_positions_are_calls() {
+        let source = "fn f(a: *List(u8), b: []const Box(u8), c: ?*Node(u8)) ?Elem(T) {\n\
+                      var t: [4]Tree(6) = undefined;\n    _ = .{ a, b, c, t };\n}\n";
+        let mut calls = captures("zig", &PredicateKey::Call, source);
+        calls.sort();
+        assert_eq!(calls, ["Box", "Elem", "List", "Node", "Tree"]);
+    }
+
+    #[test]
+    fn a_container_typed_value_is_not_a_container_definition() {
+        let source = "const entry: struct { a: u8 } = .{ .a = 1 };\n\
+                      const mode: enum { r, w } = .r;\n\
+                      const T: type = struct { b: u8 };\n";
+        assert_eq!(captures("zig", &PredicateKey::Struct, source), ["T"]);
+        assert!(captures("zig", &PredicateKey::Enum, source).is_empty());
     }
 
     #[test]
