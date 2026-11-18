@@ -340,7 +340,7 @@ pub enum SemanticMatchMode {
     /// Exact, case-sensitive equality (default).
     #[default]
     Exact,
-    /// Equality ignoring ASCII case.
+    /// Equality ignoring case (Unicode lowercase, as `contains:`).
     CaseInsensitive,
     /// The captured name starts with the value.
     Prefix,
