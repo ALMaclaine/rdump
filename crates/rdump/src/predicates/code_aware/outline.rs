@@ -366,21 +366,45 @@ fn definition_node(name: Node<'_>) -> Node<'_> {
     {
         node = parent;
     }
+    while NAME_WRAPPERS.contains(&node.kind()) {
+        match node.parent() {
+            Some(parent) if can_climb_to(parent) => node = parent,
+            _ => break,
+        }
+    }
     while node.kind().contains("declarator") {
         match node.parent() {
             Some(parent) if can_climb_to(parent) => node = parent,
             _ => break,
         }
     }
+    // OCaml's `sig … end` and `struct … end` hold a module's members: a one-member
+    // signature is not a wrapper of its `val`. (Haskell's `signature` is a definition
+    // itself and never has a single named child.)
     while let Some(parent) = node.parent() {
         // An object literal with one property is not a wrapper around that property.
-        if !can_climb_to(parent) || parent.named_child_count() != 1 || parent.kind() == "object" {
+        if !can_climb_to(parent)
+            || parent.named_child_count() != 1
+            || matches!(parent.kind(), "signature" | "structure" | "object")
+        {
             break;
         }
         node = parent;
     }
     node
 }
+
+/// Node kinds that only wrap a definition's name, so the definition is their parent: an
+/// operator in parentheses (OCaml `( >>= )`, Haskell `(<>)`) or backticks (Haskell
+/// `` `op` ``), one of several names (Scala `val a, b`), a qualified type name (OCaml
+/// `type _ Effect.t += …`).
+const NAME_WRAPPERS: [&str; 5] = [
+    "parenthesized_operator",
+    "prefix_id",
+    "infix_id",
+    "identifiers",
+    "type_constructor_path",
+];
 
 /// The Elixir macro call (`def`, `defmodule`, …) whose first argument holds `name`.
 ///
@@ -776,6 +800,36 @@ mod tests {
         assert_eq!(
             signatures(&outline),
             ["get: (id) =>", "exports.handler = function (req)"]
+        );
+    }
+
+    /// A name inside a wrapper (an operator in parentheses, one of several names, a
+    /// qualified type name) still shows its whole definition, and a one-member OCaml
+    /// `sig … end` is not taken for its member.
+    #[test]
+    fn wrapped_names_show_their_definition_not_the_wrapper() {
+        let settings = all_definitions();
+        let outline_of = |path: &str, text: &str| {
+            signatures(&outline_file(source(path, text, &[]), &settings).expect("outline"))
+                .into_iter()
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            outline_of("a.ml", "let ( >>= ) m f = m\ntype _ Effect.t += Yield\n"),
+            ["let ( >>= ) m f =", "type _ Effect.t +="]
+        );
+        assert_eq!(
+            outline_of("a.mli", "module type S = sig\n  val size : int\nend\n"),
+            ["module type S =", "val size : int"]
+        );
+        assert_eq!(
+            outline_of("a.hs", "(=:) :: Int -> Int -> Int\n(=:) = (+)\n"),
+            ["(=:) :: Int -> Int -> Int", "(=:)"]
+        );
+        assert_eq!(
+            outline_of("a.scala", "object A {\n  val b, c = 1\n}\n"),
+            ["object A", "val b, c = 1"]
         );
     }
 }

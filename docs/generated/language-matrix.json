@@ -344,12 +344,10 @@
       "id": "hs",
       "name": "Haskell",
       "extensions": [
-        "hs",
-        "lhs"
+        "hs"
       ],
       "aliases": [
-        "hs",
-        "lhs"
+        "hs"
       ],
       "support_tier": "experimental",
       "predicates": {
@@ -504,12 +502,10 @@
       "id": "ml",
       "name": "OCaml",
       "extensions": [
-        "ml",
-        "mli"
+        "ml"
       ],
       "aliases": [
-        "ml",
-        "mli"
+        "ml"
       ],
       "support_tier": "experimental",
       "predicates": {
@@ -528,6 +524,46 @@
         ],
         "semantic": [
           "call",
+          "class",
+          "comment",
+          "def",
+          "func",
+          "import",
+          "module",
+          "str",
+          "type"
+        ]
+      },
+      "semantic_caveats": [
+        "This profile is experimental; expect narrower predicate coverage and fewer regression fixtures."
+      ],
+      "outline": "signatures"
+    },
+    {
+      "id": "mli",
+      "name": "OCaml Interface",
+      "extensions": [
+        "mli"
+      ],
+      "aliases": [
+        "mli"
+      ],
+      "support_tier": "experimental",
+      "predicates": {
+        "metadata": [
+          "ext",
+          "name",
+          "path",
+          "in",
+          "size",
+          "modified",
+          "changed"
+        ],
+        "content": [
+          "contains",
+          "matches"
+        ],
+        "semantic": [
           "class",
           "comment",
           "def",
@@ -924,9 +960,11 @@
       "id": "scala",
       "name": "Scala",
       "extensions": [
-        "scala"
+        "scala",
+        "sbt"
       ],
       "aliases": [
+        "sbt",
         "scala"
       ],
       "support_tier": "experimental",

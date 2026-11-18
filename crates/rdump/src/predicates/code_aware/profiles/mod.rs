@@ -59,7 +59,7 @@ fn keeps_own_def(name: &str) -> bool {
 /// Sets `profile`'s `def:` to the union of its [`DEFINITION_PREDICATES`] queries, so `def:`
 /// means "where this name is defined" in every language and a definition predicate added
 /// later is part of it automatically. A `def:` query the profile set itself is kept as an
-/// extra (OCaml: plain top-level values). Each query is a separate top-level pattern, so
+/// extra (OCaml: plain top-level values; Scala: member values and named givens). Each query is a separate top-level pattern, so
 /// joining never nests an alternation (a capture on a nested alternation matches only its
 /// first branch in tree-sitter 0.26).
 fn with_unified_def(mut profile: LanguageProfile) -> LanguageProfile {
@@ -117,7 +117,9 @@ pub struct CanonicalLanguageProfile {
 pub fn support_tier_for_id(id: &str) -> rdump_contracts::LanguageSupportTier {
     match id {
         "html" | "css" | "sql" => rdump_contracts::LanguageSupportTier::Partial,
-        "hs" | "ml" | "swift" | "scala" => rdump_contracts::LanguageSupportTier::Experimental,
+        "hs" | "ml" | "mli" | "swift" | "scala" => {
+            rdump_contracts::LanguageSupportTier::Experimental
+        },
         _ => rdump_contracts::LanguageSupportTier::Stable,
     }
 }
@@ -147,11 +149,11 @@ pub(super) static LANGUAGE_PROFILES: LazyLock<HashMap<&'static str, LanguageProf
             ("html", html::create_html_profile()),
             ("lua", lua::create_lua_profile()),
             ("ml", ocaml::create_ocaml_profile()),
-            ("mli", ocaml::create_ocaml_profile()),
+            ("mli", ocaml::create_ocaml_interface_profile()),
             ("zig", zig::create_zig_profile()),
             ("hs", haskell::create_haskell_profile()),
-            ("lhs", haskell::create_haskell_profile()),
             ("scala", scala::create_scala_profile()),
+            ("sbt", scala::create_scala_profile()),
             ("swift", swift::create_swift_profile()),
             ("rs", rust::create_rust_profile()),
             ("py", python::create_python_profile()),
@@ -477,7 +479,7 @@ pub fn semantic_caveats_for_id(id: &str) -> Vec<&'static str> {
         "css" => caveats.push("CSS semantic coverage is partial and focuses on selectors and declarations, not cascade resolution."),
         "sql" | "sqlgeneric" | "sqlpostgres" | "sqlmysql" | "sqlsqlite" => caveats.push("SQL dialect selection is heuristic unless overridden; enable strict mode to fail instead of falling back."),
         "jsx" | "tsx" => caveats.push("React-specific predicates are only available on JSX/TSX profiles and remain more permissive than language-core predicates."),
-        "hs" | "ml" | "swift" | "scala" => caveats.push("This profile is experimental; expect narrower predicate coverage and fewer regression fixtures."),
+        "hs" | "ml" | "mli" | "swift" | "scala" => caveats.push("This profile is experimental; expect narrower predicate coverage and fewer regression fixtures."),
         _ => {}
     }
     if matches!(
@@ -583,7 +585,7 @@ mod tests {
     }
 
     /// Each language's own fixture, for the tests that compare predicates across profiles.
-    fn fixtures() -> [(&'static str, &'static str); 20] {
+    fn fixtures() -> [(&'static str, &'static str); 21] {
         [
             ("Bash", bash::tests::SOURCE),
             ("C", c::tests::SOURCE),
@@ -596,6 +598,7 @@ mod tests {
             ("JavaScript", javascript::tests::SOURCE),
             ("Lua", lua::tests::SOURCE),
             ("OCaml", ocaml::tests::SOURCE),
+            ("OCaml Interface", ocaml::tests::INTERFACE),
             ("PHP", php::tests::SOURCE),
             ("Python", python::tests::SOURCE),
             ("React", react::tests::SOURCE),
@@ -620,12 +623,18 @@ mod tests {
         captures(entry.id, key, source).into_iter().collect()
     }
 
+    /// Languages whose `def:` adds named values to the definition predicates: OCaml's
+    /// top-level `let`s and interface `val`s, Scala's member `val`/`var`s and named givens.
+    fn def_adds_values(name: &str) -> bool {
+        matches!(name, "OCaml" | "OCaml Interface" | "Scala")
+    }
+
     /// The outline skips `def:` only where it adds nothing: a profile with its own `def:`
-    /// (HTML, CSS, SQL) or with extra `def:` patterns (OCaml values) still runs it.
+    /// (HTML, CSS, SQL) or with extra `def:` patterns (named values) still runs it.
     #[test]
     fn def_is_marked_as_a_plain_union_only_where_it_adds_nothing() {
         for entry in list_canonical_language_profiles() {
-            let adds = keeps_own_def(entry.profile.name) || entry.profile.name == "OCaml";
+            let adds = keeps_own_def(entry.profile.name) || def_adds_values(entry.profile.name);
             assert_eq!(
                 entry.profile.def_is_union, !adds,
                 "{} def_is_union",
@@ -636,8 +645,8 @@ mod tests {
 
     /// `def:` finds every kind of definition the language's own definition predicates find
     /// (functions included), and nothing those predicates do not: not `impl` blocks, not
-    /// calls. Only OCaml adds plain top-level values, which are `let` definitions like its
-    /// functions. HTML, CSS and SQL keep their own `def:` and are not listed.
+    /// calls. Only [`def_adds_values`] languages add named values (OCaml `let`/`val`, Scala
+    /// members and givens). HTML, CSS and SQL keep their own `def:` and are not listed.
     #[test]
     fn def_is_the_union_of_the_definition_predicates_in_every_language() {
         let mut failures = Vec::new();
@@ -657,7 +666,7 @@ mod tests {
                 failures.push(format!("{name}: def misses definitions {missing:?}"));
             }
             let extra: Vec<_> = def.difference(&union).collect();
-            if !extra.is_empty() && name != "OCaml" {
+            if !extra.is_empty() && !def_adds_values(name) {
                 failures.push(format!("{name}: def has non-definitions {extra:?}"));
             }
             for other in [PredicateKey::Impl, PredicateKey::Call] {

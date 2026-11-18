@@ -316,3 +316,21 @@ fn test_ocaml_ext_filter() {
         .success()
         .stdout(predicate::str::contains(".rs").not());
 }
+
+/// `.mli` interfaces parse with the interface grammar (the implementation grammar failed on
+/// every `val`): a `val` of a function type is a function, and `def:` finds every `val`.
+#[test]
+fn test_ocaml_interface_vals() {
+    let dir = setup_custom_project(&[(
+        "stack.mli",
+        "type 'a t\nval empty : 'a t\nval push : 'a -> 'a t -> 'a t\n",
+    )]);
+    let _assert = isolated::rdump()
+        .current_dir(dir.path())
+        .arg("search")
+        .arg("--format=paths")
+        .arg("func:push & def:empty & !func:empty & type:t")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("stack.mli"));
+}

@@ -165,8 +165,8 @@ Generated from live tree-sitter profiles. Capture convention: `@match`.
 ## Haskell (hs)
 
 - Support tier: `experimental`
-- Aliases: `hs, lhs`
-- Extensions: `hs, lhs`
+- Aliases: `hs`
+- Extensions: `hs`
 - Semantic predicates: `call, class, comment, def, func, import, module, str, type`
 - Caveats:
   - This profile is experimental; expect narrower predicate coverage and fewer regression fixtures.
@@ -244,8 +244,8 @@ Generated from live tree-sitter profiles. Capture convention: `@match`.
 ## OCaml (ml)
 
 - Support tier: `experimental`
-- Aliases: `ml, mli`
-- Extensions: `ml, mli`
+- Aliases: `ml`
+- Extensions: `ml`
 - Semantic predicates: `call, class, comment, def, func, import, module, str, type`
 - Caveats:
   - This profile is experimental; expect narrower predicate coverage and fewer regression fixtures.
@@ -253,6 +253,26 @@ Generated from live tree-sitter profiles. Capture convention: `@match`.
 ### Matching Rules
 
 - `call`: Substring match against captured text by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can tighten this to exact, prefix, regex, or wildcard semantics.
+- `class`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
+- `comment`: Substring match against captured text by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can tighten this to exact, prefix, regex, or wildcard semantics.
+- `def`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
+- `func`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
+- `import`: Substring match against captured text by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can tighten this to exact, prefix, regex, or wildcard semantics.
+- `module`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
+- `str`: Substring match against captured text by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can tighten this to exact, prefix, regex, or wildcard semantics.
+- `type`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
+
+## OCaml Interface (mli)
+
+- Support tier: `experimental`
+- Aliases: `mli`
+- Extensions: `mli`
+- Semantic predicates: `class, comment, def, func, import, module, str, type`
+- Caveats:
+  - This profile is experimental; expect narrower predicate coverage and fewer regression fixtures.
+
+### Matching Rules
+
 - `class`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
 - `comment`: Substring match against captured text by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can tighten this to exact, prefix, regex, or wildcard semantics.
 - `def`: Exact match by default, with `.` accepted as the broad wildcard. `semantic_match_mode` can switch to case-insensitive, prefix, regex, or wildcard behavior.
@@ -453,8 +473,8 @@ Generated from live tree-sitter profiles. Capture convention: `@match`.
 ## Scala (scala)
 
 - Support tier: `experimental`
-- Aliases: `scala`
-- Extensions: `scala`
+- Aliases: `sbt, scala`
+- Extensions: `scala, sbt`
 - Semantic predicates: `call, class, comment, def, enum, func, import, object, str, trait, type`
 - Caveats:
   - This profile is experimental; expect narrower predicate coverage and fewer regression fixtures.

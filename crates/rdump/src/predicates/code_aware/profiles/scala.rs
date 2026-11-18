@@ -16,8 +16,26 @@ pub(super) fn create_scala_profile() -> LanguageProfile {
     let enum_query = "(enum_definition name: (identifier) @match)";
     // `type Id = Int` is Scala's type alias (an `object` is not a type definition).
     let type_query = "(type_definition name: (type_identifier) @match)";
-    // Concrete methods and abstract declarations (`def area: Double` in a trait).
-    let func_query = "[(function_definition name: (identifier) @match) (function_declaration name: (identifier) @match)]";
+    // Concrete methods and abstract declarations (`def area: Double` in a trait), operator
+    // methods (`def *>(next: Tx): Tx`) included.
+    let func_query = "
+    (function_definition name: (identifier) @match)
+    (function_definition name: (operator_identifier) @match)
+    (function_declaration name: (identifier) @match)
+    (function_declaration name: (operator_identifier) @match)
+    ";
+    // `def:` also counts named givens and the `val`/`var` members of a file, class, object
+    // or trait body (like OCaml's top-level `let`s). Locals in a method body are not
+    // definitions.
+    let mut value_patterns = vec!["(given_definition name: (identifier) @match)".to_string()];
+    for body in ["compilation_unit", "template_body", "with_template_body"] {
+        for kind in ["val_definition", "var_definition"] {
+            value_patterns.push(format!("({body} ({kind} pattern: (identifier) @match))"));
+            value_patterns.push(format!(
+                "({body} ({kind} pattern: (identifiers (identifier) @match)))"
+            ));
+        }
+    }
 
     set_query(&mut queries, PredicateKey::Class, class_query.to_string());
     set_query(&mut queries, PredicateKey::Type, type_query.to_string());
@@ -25,6 +43,7 @@ pub(super) fn create_scala_profile() -> LanguageProfile {
     set_query(&mut queries, PredicateKey::Trait, trait_query.to_string());
     set_query(&mut queries, PredicateKey::Enum, enum_query.to_string());
     set_query(&mut queries, PredicateKey::Func, func_query.to_string());
+    set_query(&mut queries, PredicateKey::Def, value_patterns.join("\n"));
 
     // --- Imports ---
     set_query(
@@ -49,10 +68,10 @@ pub(super) fn create_scala_profile() -> LanguageProfile {
                 (field_expression field: (identifier) @match)
             ])
         ])
-        (instance_expression [
-            (type_identifier) @match
-            (generic_type type: (type_identifier) @match)
-        ])
+        (instance_expression (type_identifier) @match)
+        (instance_expression (generic_type type: (type_identifier) @match))
+        (instance_expression (stable_type_identifier (type_identifier) @match))
+        (instance_expression (generic_type type: (stable_type_identifier (type_identifier) @match)))
         "
         .to_string(),
     );
@@ -61,7 +80,7 @@ pub(super) fn create_scala_profile() -> LanguageProfile {
     set_query(
         &mut queries,
         PredicateKey::Comment,
-        "(comment) @match".to_string(),
+        "[(comment) @match (block_comment) @match]".to_string(),
     );
     // Plain and triple-quoted strings, and interpolated strings (`s"hi $x"`) whole.
     set_query(
@@ -72,7 +91,8 @@ pub(super) fn create_scala_profile() -> LanguageProfile {
 
     LanguageProfile {
         name: "Scala",
-        extensions: vec!["scala"],
+        // sbt build definitions (`build.sbt`) are Scala.
+        extensions: vec!["scala", "sbt"],
         language,
         queries,
         def_is_union: false,
@@ -146,6 +166,67 @@ object Main {
         assert_eq!(
             got(&PredicateKey::Str, SOURCE),
             ["\"text\"", "s\"hi $value\""]
+        );
+    }
+
+    /// Constructs a corpus pass over real Scala code found missing.
+    const SCALA3: &str = r#"
+object Ops:
+  val limit, slack = 2
+  var count: Int = 0
+  def *>[B](next: => B): B = next
+  given intOrd: Ord[Int] with
+    def compare(x: Int, y: Int) = 0
+  given Ord[String] = ???
+  def label(v: Any) = Item(1,
+    v match
+      case s: String => s
+      case other => other.toString, 2)
+  def make = { val local = 1; new java.util.ArrayDeque[Int](local) }
+  def feed = new Projector.Feed(1)
+/* block */
+/** Scaladoc */
+"#;
+
+    #[test]
+    fn operator_methods_block_comments_and_qualified_new_are_found() {
+        assert_eq!(
+            got(&PredicateKey::Func, SCALA3),
+            ["*>", "compare", "feed", "label", "make"]
+        );
+        assert_eq!(
+            got(&PredicateKey::Comment, SCALA3),
+            ["/* block */", "/** Scaladoc */"]
+        );
+        let calls = got(&PredicateKey::Call, SCALA3);
+        assert!(calls.contains(&"ArrayDeque".to_string()), "{calls:?}");
+        assert!(calls.contains(&"Feed".to_string()), "{calls:?}");
+    }
+
+    #[test]
+    fn def_adds_named_givens_and_member_values_but_not_locals() {
+        assert_eq!(
+            got(&PredicateKey::Def, SCALA3),
+            [
+                "*>", "Ops", "compare", "count", "feed", "intOrd", "label", "limit", "make",
+                "slack",
+            ]
+        );
+    }
+
+    /// tree-sitter-scala 0.24 failed on an indented `match` used as an argument (Scala 3
+    /// braceless syntax); 0.26 parses it.
+    #[test]
+    fn scala3_indented_match_argument_parses_without_errors() {
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&tree_sitter_scala::LANGUAGE.into())
+            .expect("scala grammar");
+        let tree = parser.parse(SCALA3, None).expect("parse");
+        assert!(
+            !tree.root_node().has_error(),
+            "{}",
+            tree.root_node().to_sexp()
         );
     }
 }

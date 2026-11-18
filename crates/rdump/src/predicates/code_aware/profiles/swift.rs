@@ -22,13 +22,27 @@ pub(super) fn create_swift_profile() -> LanguageProfile {
         "(class_declaration declaration_kind: \"enum\" name: (type_identifier) @match)";
     let type_query = "(typealias_declaration name: (type_identifier) @match)";
 
-    // Functions, methods and protocol requirements (`func area() -> Double`).
-    let func_query = "[(function_declaration name: (simple_identifier) @match) (protocol_function_declaration name: (simple_identifier) @match)]";
-    // Callee names: plain (`print(x)`) and member (`self.store(x)`, `items.map { }`).
+    // Functions, methods and protocol requirements (`func area() -> Double`), operator
+    // functions (`static func == (l: Self, r: Self) -> Bool`) and initializers and
+    // deinitializers (the `init`/`deinit` keyword, as other languages count constructors).
+    let func_query = r#"
+    (function_declaration name: (simple_identifier) @match)
+    (function_declaration name: (custom_operator) @match)
+    (function_declaration name: (bang) @match)
+    (function_declaration name: ["==" "!=" "===" "!==" "<" ">" "<=" ">=" "+" "-" "*" "/" "%" "+=" "-=" "*=" "/=" "%=" "&" "|" "^" "~" "<<" ">>" "&&" "||" "..." "..<"] @match)
+    (protocol_function_declaration name: (simple_identifier) @match)
+    (init_declaration "init" @match)
+    (deinit_declaration "deinit" @match)
+    "#;
+    // Callee names: plain (`print(x)`), member (`self.store(x)`, `items.map { }`) and
+    // implicit member (`.success(x)`, `.init(x)`). The grammar also parses `-f(x)` and
+    // `!f(x)` as a call of a prefix expression, whose target is the callee too.
     // Capturing the whole call made `call:` match its arguments too.
     let call_query = "
     (call_expression . (simple_identifier) @match)
     (call_expression . (navigation_expression suffix: (navigation_suffix suffix: (simple_identifier) @match)))
+    (call_expression . (prefix_expression target: (simple_identifier) @match))
+    (call_expression . (prefix_expression target: (navigation_expression suffix: (navigation_suffix suffix: (simple_identifier) @match))))
     ";
 
     let protocol_query = "(protocol_declaration name: (type_identifier) @match)";
@@ -58,7 +72,7 @@ pub(super) fn create_swift_profile() -> LanguageProfile {
     set_query(
         &mut queries,
         PredicateKey::Comment,
-        "(comment) @match".to_string(),
+        "[(comment) @match (multiline_comment) @match]".to_string(),
     );
     set_query(
         &mut queries,
@@ -143,5 +157,33 @@ typealias Id = Int
         );
         assert_eq!(got(&PredicateKey::Comment, SOURCE), ["// line comment"]);
         assert_eq!(got(&PredicateKey::Str, SOURCE), ["\"hi \\(value)\""]);
+    }
+
+    /// Constructs a corpus pass over real Swift code found missing.
+    const MORE: &str = r#"
+struct Money {
+    init(cents: Int) { self.init() }
+    deinit {}
+    static func == (l: Money, r: Money) -> Bool { true }
+    static func <(l: Money, r: Money) -> Bool { true }
+    static prefix func ! (m: Money) -> Money { m }
+}
+/* block comment */
+let a: Result<Int, Error> = .success(1)
+let b = Money.init(cents: 1)
+let c = !isEmpty(a)
+"#;
+
+    #[test]
+    fn operators_initializers_block_comments_and_implicit_member_calls() {
+        assert_eq!(
+            got(&PredicateKey::Func, MORE),
+            ["!", "<", "==", "deinit", "init"]
+        );
+        assert_eq!(got(&PredicateKey::Comment, MORE), ["/* block comment */"]);
+        assert_eq!(
+            got(&PredicateKey::Call, MORE),
+            ["init", "init", "isEmpty", "success"]
+        );
     }
 }

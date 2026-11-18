@@ -53,7 +53,7 @@ fn base_sql_queries() -> HashMap<PredicateKey, String> {
     set_query(
         &mut queries,
         PredicateKey::Call,
-        "(invocation (object_reference name: (identifier) @match))".to_string(),
+        "(invocation . (object_reference name: (identifier) @match))".to_string(),
     );
     // `--` comments are `comment`; `/* … */` comments are `marginalia`.
     set_query(
@@ -162,6 +162,17 @@ INSERT INTO logs VALUES ('x', 3.5);
         assert_eq!(
             get(&PredicateKey::Comment),
             ["-- line comment", "/* block */"]
+        );
+    }
+
+    /// `substring(id FROM 10)` and `extract(epoch FROM t)` parse their first operand as an
+    /// object reference too; only the function name is the callee.
+    #[test]
+    fn call_is_the_function_name_not_a_keyword_operand() {
+        let source = "SELECT substring(id FROM 10), extract(epoch FROM now()) FROM t;";
+        assert_eq!(
+            captures("sql", &PredicateKey::Call, source),
+            ["substring", "extract", "now"]
         );
     }
 
