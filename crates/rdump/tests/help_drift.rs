@@ -109,10 +109,14 @@ fn search_help_lists_every_semantic_predicate() {
         .expect("run rdump search --help");
     assert!(output.status.success());
     let help = String::from_utf8_lossy(&output.stdout);
-    let languages = matrix["languages"].as_array().expect("languages");
+    let languages = matrix
+        .get("languages")
+        .and_then(serde_json::Value::as_array)
+        .expect("languages");
     for language in languages {
-        for predicate in language["predicates"]["semantic"]
-            .as_array()
+        for predicate in language
+            .pointer("/predicates/semantic")
+            .and_then(serde_json::Value::as_array)
             .expect("semantic predicates")
         {
             let predicate = predicate.as_str().expect("predicate name");

@@ -450,12 +450,12 @@ fn definition_node<'t>(lineage: &[Node<'t>]) -> Node<'t> {
     {
         index = parent;
     }
-    let wraps_name = |index: usize| {
-        let kind = kind_at(index);
+    let wraps_name = |wrapper_at: usize| {
+        let kind = kind_at(wrapper_at);
         NAME_WRAPPERS.contains(&kind)
             // Python `type Alias = int` names the alias in a `type` node.
             || (kind == "type"
-                && index
+                && wrapper_at
                     .checked_sub(1)
                     .is_some_and(|parent| kind_at(parent) == "type_alias_statement"))
     };
