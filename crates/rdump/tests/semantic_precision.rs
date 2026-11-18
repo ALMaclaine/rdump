@@ -334,11 +334,11 @@ fn semantic_case_insensitive_folds_non_ascii_letters() {
         .unwrap()
     };
 
-    let report = search("func:GRÖßE");
-    assert_eq!(report.results.len(), 1);
-    assert_eq!(total_match_count(&report), 1);
+    let upper = search("func:GRÖßE");
+    assert_eq!(upper.results.len(), 1);
+    assert_eq!(total_match_count(&upper), 1);
 
-    let report = search("func:ärger | call:Ärger");
-    assert_eq!(report.results.len(), 1);
-    assert_eq!(total_match_count(&report), 2);
+    let mixed = search("func:ärger | call:Ärger");
+    assert_eq!(mixed.results.len(), 1);
+    assert_eq!(total_match_count(&mixed), 2);
 }
