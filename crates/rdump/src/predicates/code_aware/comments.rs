@@ -143,19 +143,12 @@ pub(crate) fn strip_result(
     )
 }
 
-/// Whether `node` sits inside a literal: a string, an attribute value or raw text. Some
-/// grammars (tree-sitter-html) lex `<!-- -->` inside a quoted attribute value as a comment;
-/// such text is the literal's, so it is kept.
-fn inside_literal(node: tree_sitter::Node<'_>) -> bool {
-    let mut parent = node.parent();
-    while let Some(ancestor) = parent {
-        let kind = ancestor.kind();
-        if kind.contains("string") || kind.contains("attribute_value") || kind == "raw_text" {
-            return true;
-        }
-        parent = ancestor.parent();
-    }
-    false
+/// Whether `node` is a literal: a string, an attribute value or raw text. Some grammars
+/// (tree-sitter-html) lex `<!-- -->` inside a quoted attribute value as a comment; such
+/// text is the literal's, so it is kept.
+fn is_literal(node: tree_sitter::Node<'_>) -> bool {
+    let kind = node.kind();
+    kind.contains("string") || kind.contains("attribute_value") || kind == "raw_text"
 }
 
 /// The byte ranges of `tree`'s comments in document order (a comment's children are not
@@ -172,14 +165,19 @@ fn comment_ranges(
     let mut ranges = Vec::new();
     let mut cursor = tree.walk();
     let mut visited = 0usize;
+    // Whether each ancestor of the cursor's node, or one above it, is a literal: tracked
+    // along the walk because `Node::parent` costs the node's depth, which made a nested
+    // file with a comment at every level cubic.
+    let mut in_literal: Vec<bool> = Vec::new();
     loop {
         let node = cursor.node();
         visited += 1;
         if visited.is_multiple_of(STOP_CHECK_INTERVAL) && stop() {
             return None;
         }
+        let inside_literal = in_literal.last().copied().unwrap_or(false);
         let is_comment = node.is_named() && COMMENT_KINDS.contains(&node.kind());
-        if is_comment && !inside_literal(node) {
+        if is_comment && !inside_literal {
             let range = node.byte_range();
             let shebang = range.start == 0 && source.starts_with(b"#!");
             if !shebang && !range.is_empty() {
@@ -187,6 +185,7 @@ fn comment_ranges(
             }
         }
         if !is_comment && cursor.goto_first_child() {
+            in_literal.push(inside_literal || is_literal(node));
             continue;
         }
         loop {
@@ -196,6 +195,7 @@ fn comment_ranges(
             if !cursor.goto_parent() {
                 return Some(ranges);
             }
+            let _ = in_literal.pop();
         }
     }
 }
@@ -390,6 +390,24 @@ mod tests {
         let text = "fn a() {}   // tail\n/* one\ntwo */ fn b() {}\nlet x = 1/*gap*/+2;\n";
         let stripped = strip("a.rs", text);
         assert_eq!(stripped.text, "fn a() {}\n\n fn b() {}\nlet x = 1 +2;\n");
+    }
+
+    /// A comment at every level of deep nesting: finding whether each sits in a literal
+    /// once climbed the tree from the comment (cubic; depth 1000 took 35 s).
+    #[test]
+    fn deeply_nested_comments_are_removed_in_one_walk() {
+        let depth = 3000;
+        let text = format!(
+            "{}f(\"/* kept */\");{}\n",
+            "function a() { /* c */ ".repeat(depth),
+            "}".repeat(depth)
+        );
+        let stripped = strip("a.js", &text);
+        assert_eq!(
+            stripped.removal,
+            CommentRemoval::Removed { comments: depth }
+        );
+        assert!(stripped.text.contains("\"/* kept */\""));
     }
 
     #[test]

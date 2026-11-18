@@ -93,3 +93,37 @@ fn readme_mentions_current_query_and_config_commands() {
     assert!(text.contains("SearchRuntime::with_backend"));
     assert!(text.contains("SearchBackend"));
 }
+
+/// Every semantic predicate some language profile offers is listed in `search --help`
+/// (`module:`, `object:` and `protocol:` were missing).
+#[test]
+fn search_help_lists_every_semantic_predicate() {
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let matrix_path = manifest_dir.join("../../docs/generated/language-matrix.json");
+    let matrix: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(matrix_path).expect("read matrix"))
+            .expect("parse matrix");
+    let output = isolated::rdump()
+        .args(["search", "--help"])
+        .output()
+        .expect("run rdump search --help");
+    assert!(output.status.success());
+    let help = String::from_utf8_lossy(&output.stdout);
+    let languages = matrix
+        .get("languages")
+        .and_then(serde_json::Value::as_array)
+        .expect("languages");
+    for language in languages {
+        for predicate in language
+            .pointer("/predicates/semantic")
+            .and_then(serde_json::Value::as_array)
+            .expect("semantic predicates")
+        {
+            let predicate = predicate.as_str().expect("predicate name");
+            assert!(
+                help.contains(&format!("{predicate}:<str>")),
+                "`search --help` does not list {predicate}:"
+            );
+        }
+    }
+}

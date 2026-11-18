@@ -14,7 +14,7 @@ use crate::parser::PredicateKey;
 use crate::{Match, SearchDiagnostic, SemanticSkipReason};
 use anyhow::Result;
 use rdump_contracts::OutlineEntry;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::{ControlFlow, Range};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -221,13 +221,14 @@ fn collect_definitions(
     let stop =
         || deadline.is_some_and(|deadline| Instant::now() >= deadline) || code_aware.is_cancelled();
     let mut found = FoundDefinitions::new();
+    let mut names = Vec::new();
     for (rank, key) in DEFINITION_KEYS.iter().enumerate() {
         // `def:` is usually the union of the queries above; running it again only adds work.
         if *key == PredicateKey::Def && plan.profile.def_is_union {
             continue;
         }
         if stop() {
-            return Ok((found, true));
+            break;
         }
         let Some(query_text) = plan
             .profile
@@ -256,26 +257,102 @@ fn collect_definitions(
             QueryCursorOptions::new().progress_callback(&mut progress),
         );
         while let Some(matched) = query_matches.next() {
-            let names = matched
-                .captures
-                .iter()
-                .filter(|capture| capture.index == match_index)
-                .map(|capture| capture.node);
-            for name in names {
-                let definition = definition_node(name);
-                let span = (definition.start_byte(), definition.end_byte());
-                if found
-                    .get(&span)
-                    .is_none_or(|(existing, _)| *existing > rank)
-                {
-                    let entry = outline_entry(key, name, definition, source);
-                    let _replaced = found.insert(span, (rank, entry));
-                }
-            }
+            names.extend(
+                matched
+                    .captures
+                    .iter()
+                    .filter(|capture| capture.index == match_index)
+                    .map(|capture| (rank, key, capture.node)),
+            );
+        }
+    }
+    let definitions = definition_nodes(plan.tree.root_node(), &names, &stop);
+    for (&(rank, key, name), definition) in names.iter().zip(definitions) {
+        let Some(definition) = definition else {
+            continue;
+        };
+        let span = (definition.start_byte(), definition.end_byte());
+        if found
+            .get(&span)
+            .is_none_or(|(existing, _)| *existing > rank)
+        {
+            let entry = outline_entry(key, name, definition, source);
+            let _replaced = found.insert(span, (rank, entry));
         }
     }
     Ok((found, stop()))
 }
+
+/// A captured definition name: its [`DEFINITION_KEYS`] rank, key and node.
+type CapturedName<'t, 'k> = (usize, &'k PredicateKey, Node<'t>);
+
+/// The definition node of each captured name in `names` (`None` once `stop` fires).
+///
+/// One walk from `root` keeps the path of ancestors, so climbing from a name to its
+/// definition costs nothing per level: `Node::parent` costs the node's depth, which made
+/// outlining deeply nested definitions quadratic. Subtrees holding no captured name are
+/// not entered.
+fn definition_nodes<'t>(
+    root: Node<'t>,
+    names: &[CapturedName<'t, '_>],
+    stop: &impl Fn() -> bool,
+) -> Vec<Option<Node<'t>>> {
+    let mut definitions = vec![None; names.len()];
+    if names.is_empty() {
+        return definitions;
+    }
+    let mut by_id: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (index, (_, _, name)) in names.iter().enumerate() {
+        by_id.entry(name.id()).or_default().push(index);
+    }
+    let mut starts: Vec<usize> = names.iter().map(|(_, _, name)| name.start_byte()).collect();
+    starts.sort_unstable();
+    // Whether a captured name starts inside `node` (a zero-width node is always entered).
+    let holds_a_name = |node: Node<'_>| {
+        let first = starts.partition_point(|start| *start < node.start_byte());
+        node.start_byte() == node.end_byte()
+            || starts
+                .get(first)
+                .is_some_and(|start| *start < node.end_byte())
+    };
+    let mut lineage = vec![root];
+    let mut cursor = root.walk();
+    let mut visited = 0usize;
+    loop {
+        let node = cursor.node();
+        visited += 1;
+        if visited.is_multiple_of(STOP_CHECK_INTERVAL) && stop() {
+            return definitions;
+        }
+        if let Some(indices) = by_id.get(&node.id()) {
+            let definition = definition_node(&lineage);
+            for index in indices {
+                if let Some(slot) = definitions.get_mut(*index) {
+                    *slot = Some(definition);
+                }
+            }
+        }
+        if holds_a_name(node) && cursor.goto_first_child() {
+            lineage.push(cursor.node());
+            continue;
+        }
+        loop {
+            if cursor.goto_next_sibling() {
+                if let Some(last) = lineage.last_mut() {
+                    *last = cursor.node();
+                }
+                break;
+            }
+            if !cursor.goto_parent() {
+                return definitions;
+            }
+            let _ = lineage.pop();
+        }
+    }
+}
+
+/// How many nodes [`definition_nodes`] visits between checks of the deadline.
+const STOP_CHECK_INTERVAL: usize = 4096;
 
 /// Moves the definitions `settings` asks for from `found` into `outline`, in source
 /// order: those containing one of `matches` (all of them when there are no matches or
@@ -351,59 +428,79 @@ fn finish(mut outline: FileOutline, context: &mut FileContext) -> FileOutline {
 /// whose only named child is the definition (OCaml's `type_definition`, Go's
 /// `type_declaration`, `export_statement`), so the signature keeps its leading keyword.
 /// It never climbs into a body, a block, or the file's root node.
-fn definition_node(name: Node<'_>) -> Node<'_> {
-    if let Some(call) = elixir_defining_call(name) {
+fn definition_node<'t>(lineage: &[Node<'t>]) -> Node<'t> {
+    // `lineage` runs from the root to the captured name: the node before each is its
+    // parent, and index 0 is the root.
+    let at = |index: usize| lineage.get(index).copied();
+    let kind_at = |index: usize| at(index).map(|node| node.kind()).unwrap_or_default();
+    let name_at = lineage.len().saturating_sub(1);
+    if let Some(call) = elixir_defining_call(lineage, name_at) {
         return call;
     }
-    let mut node = name.parent().unwrap_or(name);
-    let can_climb_to = |parent: Node<'_>| parent.parent().is_some() && !is_body_kind(parent.kind());
+    let mut index = name_at.saturating_sub(1);
+    let can_climb_to =
+        |parent: usize| parent > 0 && at(parent).is_some_and(|parent| !is_body_kind(parent.kind()));
     // A function assigned to a property (`exports.f = function () {}`) is named by the
     // member expression on the assignment's left; the definition is the assignment.
-    if node.kind() == "member_expression"
-        && let Some(parent) = node.parent()
-        && parent.kind() == "assignment_expression"
-        && parent.child_by_field_name("left") == Some(node)
+    if kind_at(index) == "member_expression"
+        && let Some(parent) = index.checked_sub(1)
+        && let Some(assignment) = at(parent)
+        && assignment.kind() == "assignment_expression"
+        && assignment.child_by_field_name("left") == at(index)
     {
-        node = parent;
+        index = parent;
     }
-    while NAME_WRAPPERS.contains(&node.kind()) {
-        match node.parent() {
-            Some(parent) if can_climb_to(parent) => node = parent,
+    let wraps_name = |wrapper_at: usize| {
+        let kind = kind_at(wrapper_at);
+        NAME_WRAPPERS.contains(&kind)
+            // Python `type Alias = int` names the alias in a `type` node.
+            || (kind == "type"
+                && wrapper_at
+                    .checked_sub(1)
+                    .is_some_and(|parent| kind_at(parent) == "type_alias_statement"))
+    };
+    while wraps_name(index) {
+        match index.checked_sub(1) {
+            Some(parent) if can_climb_to(parent) => index = parent,
             _ => break,
         }
     }
-    while node.kind().contains("declarator") {
-        match node.parent() {
-            Some(parent) if can_climb_to(parent) => node = parent,
+    while kind_at(index).contains("declarator") {
+        match index.checked_sub(1) {
+            Some(parent) if can_climb_to(parent) => index = parent,
             _ => break,
         }
     }
     // OCaml's `sig … end` and `struct … end` hold a module's members: a one-member
     // signature is not a wrapper of its `val`. (Haskell's `signature` is a definition
     // itself and never has a single named child.)
-    while let Some(parent) = node.parent() {
+    while let Some(parent) = index.checked_sub(1) {
         // An object literal with one property is not a wrapper around that property.
         if !can_climb_to(parent)
-            || parent.named_child_count() != 1
-            || matches!(parent.kind(), "signature" | "structure" | "object")
+            || at(parent).is_none_or(|parent| parent.named_child_count() != 1)
+            || matches!(kind_at(parent), "signature" | "structure" | "object")
         {
             break;
         }
-        node = parent;
+        index = parent;
     }
-    node
+    at(index)
+        .or_else(|| lineage.last().copied())
+        .unwrap_or_else(|| unreachable!("a lineage holds at least the root"))
 }
 
 /// Node kinds that only wrap a definition's name, so the definition is their parent: an
 /// operator in parentheses (OCaml `( >>= )`, Haskell `(<>)`) or backticks (Haskell
 /// `` `op` ``), one of several names (Scala `val a, b`), a qualified type name (OCaml
-/// `type _ Effect.t += …`).
-const NAME_WRAPPERS: [&str; 5] = [
+/// `type _ Effect.t += …`), a SQL object name (`CREATE TABLE s.t`).
+const NAME_WRAPPERS: [&str; 6] = [
     "parenthesized_operator",
     "prefix_id",
     "infix_id",
     "identifiers",
     "type_constructor_path",
+    // SQL: the created object's (possibly schema-qualified) name in `CREATE TABLE s.t`.
+    "object_reference",
 ];
 
 /// The Elixir macro call (`def`, `defmodule`, …) whose first argument holds `name`.
@@ -411,16 +508,16 @@ const NAME_WRAPPERS: [&str; 5] = [
 /// An Elixir definition head (`name(args)`, `name(args) when guard`, a bare `name`, or a
 /// module alias) is an argument of the defining macro call, so the definition, keyword
 /// included, is that call. Only tree-sitter-elixir has `call` nodes with a `target` field.
-fn elixir_defining_call(name: Node<'_>) -> Option<Node<'_>> {
-    let mut node = name;
+fn elixir_defining_call<'t>(lineage: &[Node<'t>], name_at: usize) -> Option<Node<'t>> {
+    let mut index = name_at;
     for _ in 0..3 {
-        let parent = node.parent()?;
-        if parent.kind() == "arguments" {
-            let call = parent.parent()?;
+        let parent = index.checked_sub(1)?;
+        if lineage.get(parent)?.kind() == "arguments" {
+            let call = *lineage.get(parent.checked_sub(1)?)?;
             return (call.kind() == "call" && call.child_by_field_name("target").is_some())
                 .then_some(call);
         }
-        node = parent;
+        index = parent;
     }
     None
 }
@@ -465,9 +562,20 @@ fn outline_entry(
         kind: key.as_ref().to_string(),
         name,
         start_line: definition.start_position().row + 1,
-        end_line: definition.end_position().row + 1,
+        end_line: last_line(definition),
         signature,
         signature_truncated,
+    }
+}
+
+/// The 1-indexed last line of `node`. A node that ends with its line break (C's
+/// `#define M 1\n`) ends at column 0 of the next line, which holds none of it.
+fn last_line(node: Node<'_>) -> usize {
+    let (start, end) = (node.start_position(), node.end_position());
+    if end.column == 0 && end.row > start.row {
+        end.row
+    } else {
+        end.row + 1
     }
 }
 
@@ -580,6 +688,7 @@ fn is_body_kind(kind: &str) -> bool {
                 | "newtype_constructor"
                 | "gadt_constructors"
                 | "keywords"
+                | "column_definitions"
         )
 }
 
@@ -641,6 +750,57 @@ mod tests {
             all: true,
             ..OutlineSettings::default()
         }
+    }
+
+    /// Deeply nested definitions: climbing from each name with `Node::parent` (whose cost
+    /// is the node's depth) made this quadratic (depth 5000 took 15 s).
+    #[test]
+    fn deeply_nested_definitions_are_all_outlined() {
+        let depth = 5000;
+        let text = format!("{}f(1);{}\n", "fn a() {".repeat(depth), "}".repeat(depth));
+        let outline =
+            outline_file(source("a.rs", &text, &[]), &all_definitions()).expect("outline");
+        assert_eq!(outline.definitions.len(), depth);
+        assert!(!outline.truncated);
+        let last = outline.definitions.last().expect("definitions");
+        assert_eq!((last.signature.as_str(), last.start_line), ("fn a()", 1));
+    }
+
+    #[test]
+    fn python_type_aliases_and_sql_objects_show_their_statement() {
+        let outline_of = |path: &str, text: &str| {
+            signatures(&outline_file(source(path, text, &[]), &all_definitions()).expect("outline"))
+                .into_iter()
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            outline_of("a.py", "type Alias = int\n"),
+            ["type Alias = int"]
+        );
+        assert_eq!(
+            outline_of("a.sql", "CREATE TABLE app.users (id INT);\n"),
+            ["CREATE TABLE app.users"]
+        );
+    }
+
+    #[test]
+    fn a_definition_ending_with_its_line_break_ends_on_that_line() {
+        let outline = outline_file(
+            source(
+                "a.c",
+                "#define M 1\n#define F(x) (x)\nint f(void) {\n  return 0;\n}\n",
+                &[],
+            ),
+            &all_definitions(),
+        )
+        .expect("outline");
+        let lines: Vec<_> = outline
+            .definitions
+            .iter()
+            .map(|definition| (definition.start_line, definition.end_line))
+            .collect();
+        assert_eq!(lines, [(1, 1), (2, 2), (3, 5)]);
     }
 
     #[test]

@@ -1965,6 +1965,9 @@ pub struct SearchArgs {
     /// type:<str>              - A type alias
     /// impl:<str>              - An implementation block (e.g., `impl User`)
     /// macro:<str>             - A macro definition
+    /// module:<str>            - A module, namespace or package
+    /// object:<str>            - A singleton `object` (Scala)
+    /// protocol:<str>          - A protocol (Swift, Elixir)
     /// ```
     ///
     /// SYNTACTIC CONTENT:

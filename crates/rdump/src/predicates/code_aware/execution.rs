@@ -78,13 +78,14 @@ impl<'a> TextMatcher<'a> {
                     captured_text == value
                 }
             },
+            // Unicode lowercase, as `contains:` does: `Größe` and `GRÖßE` are one name.
             SemanticMatchMode::CaseInsensitive => {
+                let captured_text = captured_text.to_lowercase();
+                let value = value.to_lowercase();
                 if default_contains {
-                    captured_text
-                        .to_ascii_lowercase()
-                        .contains(&value.to_ascii_lowercase())
+                    captured_text.contains(&value)
                 } else {
-                    captured_text.eq_ignore_ascii_case(value)
+                    captured_text == value
                 }
             },
             SemanticMatchMode::Prefix => captured_text.starts_with(value),

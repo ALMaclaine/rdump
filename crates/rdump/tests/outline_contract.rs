@@ -154,7 +154,11 @@ const PARTIAL_LANGUAGES: &[LanguageCase] = &[
         "<div id=\"beta\"><p>SENTINEL_BODY</p></div>\n",
         "<div id=\"beta\">",
     ),
-    ("a.sql", "CREATE TABLE beta (sentinel_body INT);\n", "beta"),
+    (
+        "a.sql",
+        "CREATE TABLE beta (sentinel_body INT);\n",
+        "CREATE TABLE beta",
+    ),
 ];
 
 /// Files with no language profile: no outline at all.
