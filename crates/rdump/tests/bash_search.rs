@@ -355,3 +355,27 @@ fn test_bash_ext_filter() {
         .success()
         .stdout(predicate::str::contains(".rs").not());
 }
+
+#[test]
+fn test_bash_startup_files_and_env_sh_shebangs_are_bash() {
+    let dir = setup_custom_project(&[
+        (".bashrc", "greet() {\n  echo hi\n}\n"),
+        ("bin/deploy", "#!/usr/bin/env sh\nship() {\n  echo go\n}\n"),
+        // A directory named like an interpreter does not make this a shell script.
+        ("bin/tool", "#!/home/shared/bin/python3\ndef ship():\n    pass\n"),
+    ]);
+
+    let output = isolated::rdump()
+        .current_dir(dir.path())
+        .arg("search")
+        .arg("--hidden")
+        .arg("--format=paths")
+        .arg("func:greet | func:ship")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains(".bashrc"), "{stdout}");
+    assert!(stdout.contains("deploy"), "{stdout}");
+    // `def ship():` is a function only under the Python profile it now selects.
+    assert!(stdout.contains("tool"), "{stdout}");
+}

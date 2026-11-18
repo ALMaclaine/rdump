@@ -68,6 +68,16 @@ pub(super) fn select_language_profile(
     }
 
     if key.is_empty() {
+        if is_shell_startup_file(context)
+            && let Some(profile) = profiles::get_profile("sh")
+        {
+            emit_language_debug(
+                settings,
+                context,
+                "Selected semantic profile `sh` for a shell startup file.".to_string(),
+            );
+            return Ok(Some(("sh".to_string(), profile)));
+        }
         if let Some(shebang_key) = detect_shebang_profile(context)?
             && let Some(profile) = profiles::get_profile(&shebang_key)
         {
@@ -159,28 +169,40 @@ pub(crate) fn detect_sql_dialect_with_trace(content: &str) -> (Option<SqlDialect
 
 fn detect_shebang_profile(context: &mut FileContext) -> Result<Option<String>> {
     let first_line = context.get_content()?.lines().next().unwrap_or("");
-    if !first_line.starts_with("#!") {
-        return Ok(None);
+    Ok(shebang_profile_key(first_line).map(str::to_string))
+}
+
+/// The profile key for a `#!` line, judged by the interpreter's name alone: `/bin/bash`,
+/// `/usr/bin/env -S python3 -u` and `/opt/py3.12/bin/python3.12` all name their interpreter,
+/// while a directory such as `/home/shared/bin/python` says nothing about the language.
+fn shebang_profile_key(first_line: &str) -> Option<&'static str> {
+    let command = first_line.strip_prefix("#!")?;
+    let mut words = command.split_whitespace();
+    let mut program = words.next()?;
+    if program.rsplit('/').next() == Some("env") {
+        // `env [-S] [-i] [NAME=value]... program`
+        program = words.find(|word| !word.starts_with('-') && !word.contains('='))?;
     }
+    let name = program.rsplit('/').next()?.to_ascii_lowercase();
+    // `python3.12`, `lua5.4`, `php8`: drop the version suffix.
+    let name = name.trim_end_matches(|ch: char| ch.is_ascii_digit() || ch == '.');
+    match name {
+        "sh" | "bash" | "dash" | "ash" => Some("sh"),
+        "python" | "pypy" => Some("py"),
+        "node" | "nodejs" | "deno" => Some("js"),
+        "ruby" => Some("rb"),
+        "php" => Some("php"),
+        "lua" | "luajit" => Some("lua"),
+        _ => None,
+    }
+}
 
-    let shebang = first_line.to_ascii_lowercase();
-    let key = if shebang.contains("bash") || shebang.contains("/sh") {
-        Some("sh")
-    } else if shebang.contains("python") {
-        Some("py")
-    } else if shebang.contains("node") || shebang.contains("deno") {
-        Some("js")
-    } else if shebang.contains("ruby") {
-        Some("rb")
-    } else if shebang.contains("php") {
-        Some("php")
-    } else if shebang.contains("lua") {
-        Some("lua")
-    } else {
-        None
-    };
-
-    Ok(key.map(str::to_string))
+/// Bash startup files, which carry neither an extension nor a shebang.
+fn is_shell_startup_file(context: &FileContext) -> bool {
+    matches!(
+        context.path.file_name().and_then(|name| name.to_str()),
+        Some(".bashrc" | ".bash_profile" | ".bash_login" | ".bash_logout" | ".profile")
+    )
 }
 
 fn emit_language_debug(settings: &CodeAwareSettings, context: &mut FileContext, message: String) {
@@ -219,3 +241,33 @@ static SQLITE_BEGIN_ATOMIC_RE: LazyLock<Regex> =
 )]
 static POSTGRES_RETURNS_TABLE_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("(?i)returns\\s+table").unwrap());
+
+#[cfg(test)]
+mod tests {
+    use super::shebang_profile_key;
+
+    #[test]
+    fn shebangs_are_judged_by_the_interpreter_name() {
+        for (line, key) in [
+            ("#!/bin/bash", Some("sh")),
+            ("#!/bin/sh -e", Some("sh")),
+            ("#!/usr/bin/env sh", Some("sh")),
+            ("#!/usr/bin/env bash", Some("sh")),
+            ("#!/bin/dash", Some("sh")),
+            ("#!/usr/bin/env -S python3 -u", Some("py")),
+            ("#!/opt/py3.12/bin/python3.12", Some("py")),
+            ("#!/home/shared/venv/bin/python", Some("py")),
+            ("#!/usr/bin/env LANG=C node", Some("js")),
+            ("#!/usr/bin/env -S deno run", Some("js")),
+            ("#!/usr/bin/ruby", Some("rb")),
+            ("#!/usr/bin/env php8", Some("php")),
+            ("#!/usr/bin/lua5.4", Some("lua")),
+            ("#!/usr/bin/env zsh", None),
+            ("#!/usr/bin/shellcheck", None),
+            ("#!", None),
+            ("# not a shebang", None),
+        ] {
+            assert_eq!(shebang_profile_key(line), key, "{line}");
+        }
+    }
+}
