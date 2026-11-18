@@ -39,11 +39,15 @@ pub(super) fn create_zig_profile() -> LanguageProfile {
     );
 
     // Calls: the called function's name, local (`add(…)`) or a member (`std.debug.print`).
+    // The grammar parses a negated call `!isOk(x)` as a call of the error-union type `!isOk`.
     set_query(
         &mut queries,
         PredicateKey::Call,
-        "(call_expression function: [(identifier) @match (field_expression member: (identifier) @match)])"
-            .to_string(),
+        "
+        (call_expression function: [(identifier) @match (field_expression member: (identifier) @match)])
+        (call_expression function: (error_union_type ok: (identifier) @match))
+        "
+        .to_string(),
     );
 
     // Comments / Strings
@@ -127,6 +131,14 @@ fn add(a: i32, b: i32) i32 {
     #[test]
     fn calls_are_callee_names() {
         assert_eq!(of(&PredicateKey::Call), ["add", "print"]);
+    }
+
+    #[test]
+    fn negated_calls_are_calls() {
+        let source = "fn f() bool {\n    return !isOk(b) and !std.meta.hasFn(T, \"x\");\n}\n";
+        let mut found = captures("zig", &PredicateKey::Call, source);
+        found.sort();
+        assert_eq!(found, ["hasFn", "isOk"]);
     }
 
     #[test]
