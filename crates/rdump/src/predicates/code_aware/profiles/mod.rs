@@ -117,7 +117,7 @@ pub struct CanonicalLanguageProfile {
 pub fn support_tier_for_id(id: &str) -> rdump_contracts::LanguageSupportTier {
     match id {
         "html" | "css" | "sql" => rdump_contracts::LanguageSupportTier::Partial,
-        "hs" | "ml" | "swift" | "scala" => rdump_contracts::LanguageSupportTier::Experimental,
+        "hs" | "ml" | "mli" | "swift" | "scala" => rdump_contracts::LanguageSupportTier::Experimental,
         _ => rdump_contracts::LanguageSupportTier::Stable,
     }
 }
@@ -144,7 +144,7 @@ pub(super) static LANGUAGE_PROFILES: LazyLock<HashMap<&'static str, LanguageProf
             ("html", html::create_html_profile()),
             ("lua", lua::create_lua_profile()),
             ("ml", ocaml::create_ocaml_profile()),
-            ("mli", ocaml::create_ocaml_profile()),
+            ("mli", ocaml::create_ocaml_interface_profile()),
             ("zig", zig::create_zig_profile()),
             ("hs", haskell::create_haskell_profile()),
             ("scala", scala::create_scala_profile()),
@@ -445,7 +445,7 @@ pub fn semantic_caveats_for_id(id: &str) -> Vec<&'static str> {
         "css" => caveats.push("CSS semantic coverage is partial and focuses on selectors and declarations, not cascade resolution."),
         "sql" | "sqlgeneric" | "sqlpostgres" | "sqlmysql" | "sqlsqlite" => caveats.push("SQL dialect selection is heuristic unless overridden; enable strict mode to fail instead of falling back."),
         "jsx" | "tsx" => caveats.push("React-specific predicates are only available on JSX/TSX profiles and remain more permissive than language-core predicates."),
-        "hs" | "ml" | "swift" | "scala" => caveats.push("This profile is experimental; expect narrower predicate coverage and fewer regression fixtures."),
+        "hs" | "ml" | "mli" | "swift" | "scala" => caveats.push("This profile is experimental; expect narrower predicate coverage and fewer regression fixtures."),
         _ => {}
     }
     if matches!(
@@ -551,7 +551,7 @@ mod tests {
     }
 
     /// Each language's own fixture, for the tests that compare predicates across profiles.
-    fn fixtures() -> [(&'static str, &'static str); 20] {
+    fn fixtures() -> [(&'static str, &'static str); 21] {
         [
             ("Bash", bash::tests::SOURCE),
             ("C", c::tests::SOURCE),
@@ -564,6 +564,7 @@ mod tests {
             ("JavaScript", javascript::tests::SOURCE),
             ("Lua", lua::tests::SOURCE),
             ("OCaml", ocaml::tests::SOURCE),
+            ("OCaml Interface", ocaml::tests::INTERFACE),
             ("PHP", php::tests::SOURCE),
             ("Python", python::tests::SOURCE),
             ("React", react::tests::SOURCE),

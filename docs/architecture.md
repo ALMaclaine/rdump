@@ -190,7 +190,7 @@ The storage seam is now explicit:
 | Java | 0.23.5 | .java |
 | JavaScript | 0.25.0 | .js |
 | Lua | 0.2.0 | .lua |
-| OCaml | 0.24.2 | .ml, .mli |
+| OCaml | 0.24.2 | .ml, .mli (interface grammar) |
 | PHP | 0.24.2 | .php |
 | Python | 0.25.0 | .py |
 | React (JSX/TSX) | 0.25.0 | .jsx, .tsx |
