@@ -328,7 +328,10 @@ export const local = 1;
     fn import_covers_re_exports_and_call_covers_private_methods() {
         assert_eq!(
             more(&PredicateKey::Import),
-            ["export { a as b } from './a.js';", "export * from './c.js';"]
+            [
+                "export { a as b } from './a.js';",
+                "export * from './c.js';"
+            ]
         );
         assert_eq!(more(&PredicateKey::Call), ["#run"]);
     }
@@ -336,7 +339,10 @@ export const local = 1;
     #[test]
     fn hooks_are_use_calls_not_every_name_starting_with_use() {
         // `app.use(middleware)` is not a hook; `React.use(promise)` and `use(ctx)` are.
-        assert_eq!(get(&PredicateKey::Hook), ["useEffect", "useRef", "use", "use"]);
+        assert_eq!(
+            get(&PredicateKey::Hook),
+            ["useEffect", "useRef", "use", "use"]
+        );
         assert_eq!(get(&PredicateKey::CustomHook), ["useThing", "useCounter"]);
     }
 }

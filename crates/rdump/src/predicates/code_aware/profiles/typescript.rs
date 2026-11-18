@@ -48,7 +48,11 @@ pub(super) fn set_typescript_queries(queries: &mut HashMap<PredicateKey, String>
     set_query(queries, PredicateKey::Type, type_query.to_string());
     set_query(queries, PredicateKey::Enum, enum_query.to_string());
 
-    set_query(queries, PredicateKey::Func, format!("{FUNC_QUERY}\n{func_extra}"));
+    set_query(
+        queries,
+        PredicateKey::Func,
+        format!("{FUNC_QUERY}\n{func_extra}"),
+    );
     set_query(queries, PredicateKey::Module, module_query.to_string());
     set_query(queries, PredicateKey::Import, IMPORT_QUERY.to_string());
     set_query(queries, PredicateKey::Call, CALL_QUERY.to_string());

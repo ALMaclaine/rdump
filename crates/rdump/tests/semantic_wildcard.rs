@@ -89,8 +89,14 @@ fn test_dot_is_match_any_for_substring_predicates() {
     };
     for query in ["call:.", "import:.", "comment:.", "str:."] {
         let out = paths(query);
-        assert!(out.contains("a.py") && !out.contains("b.py"), "{query}: {out}");
+        assert!(
+            out.contains("a.py") && !out.contains("b.py"),
+            "{query}: {out}"
+        );
     }
     let out = paths("ext:py & !import:.");
-    assert!(out.contains("b.py") && !out.contains("a.py"), "!import:. : {out}");
+    assert!(
+        out.contains("b.py") && !out.contains("a.py"),
+        "!import:. : {out}"
+    );
 }

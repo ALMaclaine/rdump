@@ -700,9 +700,10 @@ mod tests {
 
     #[test]
     fn javascript_property_functions_keep_their_parameters() {
-        let source_text = "const api = { get: (id) => id };\nexports.handler = function (req) { return req; };\n";
-        let outline = outline_file(source("a.js", source_text, &[]), &all_definitions())
-            .expect("outline");
+        let source_text =
+            "const api = { get: (id) => id };\nexports.handler = function (req) { return req; };\n";
+        let outline =
+            outline_file(source("a.js", source_text, &[]), &all_definitions()).expect("outline");
         assert_eq!(
             signatures(&outline),
             ["get: (id) =>", "exports.handler = function (req)"]
