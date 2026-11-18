@@ -62,20 +62,23 @@ pub(super) const IMPORT_QUERY: &str = r#"
 
 /// Call sites by callee name: plain calls, member calls (`obj.method()`, `a?.b()`,
 /// `this.#private()`), and `new` expressions (`new Widget()`, `new ns.Widget()`).
-pub(super) const CALL_QUERY: &str = "
-[
-  (call_expression
-    function: [
-      (identifier) @match
-      (member_expression property: [(property_identifier) (private_property_identifier)] @match)
-    ])
-  (new_expression
-    constructor: [
-      (identifier) @match
-      (member_expression property: (property_identifier) @match)
-    ])
-]
-";
+///
+/// The JavaScript grammar reads `await (x)(y)` and `await (p).f()` as a call of a function
+/// named `await`, which is never a plain callee, so that name is excluded (a method named
+/// `await`, as in `Deferred.await(d)`, is still a call).
+pub(super) const CALL_QUERY: &str = r#"
+(call_expression
+  function: (identifier) @match
+  (#not-eq? @match "await"))
+(call_expression
+  function: (member_expression
+    property: [(property_identifier) (private_property_identifier)] @match))
+(new_expression
+  constructor: [
+    (identifier) @match
+    (member_expression property: (property_identifier) @match)
+  ])
+"#;
 
 /// Hook calls: `use(…)` and `useX(…)`, plain or through a member (`React.useState`).
 /// Functions that merely start with the letters `use` (`users()`) are not hooks, and a
@@ -344,5 +347,15 @@ export const local = 1;
             ["useEffect", "useRef", "use", "use"]
         );
         assert_eq!(get(&PredicateKey::CustomHook), ["useThing", "useCounter"]);
+    }
+
+    #[test]
+    fn await_of_a_parenthesised_callee_is_not_a_call_of_await() {
+        // The JavaScript grammar reads `await (x)(y)` as a call of a function named `await`.
+        let source = "async function f() {\n  await (await import('./i.js')).default(o);\n  await (pick)(y);\n  await Deferred.await(d);\n}\n";
+        assert_eq!(
+            captures("js", &PredicateKey::Call, source),
+            ["default", "await"]
+        );
     }
 }

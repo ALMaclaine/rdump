@@ -55,7 +55,28 @@ pub(super) fn set_typescript_queries(queries: &mut HashMap<PredicateKey, String>
     );
     set_query(queries, PredicateKey::Module, module_query.to_string());
     set_query(queries, PredicateKey::Import, IMPORT_QUERY.to_string());
-    set_query(queries, PredicateKey::Call, CALL_QUERY.to_string());
+    // The TypeScript grammars read a generic call under a prefix operator
+    // (`await db.get<T>(k)`, `!isA<T>(x)`, `delete this.raw<T>(x)[k]`) as a call whose
+    // function is the operator expression; the callee is the operand.
+    let generic_call_under_prefix = "
+    (call_expression
+      function: [
+        (await_expression [
+          (identifier) @match
+          (member_expression property: [(property_identifier) (private_property_identifier)] @match)
+        ])
+        (unary_expression argument: [
+          (identifier) @match
+          (member_expression property: [(property_identifier) (private_property_identifier)] @match)
+        ])
+      ]
+      type_arguments: (_))
+    ";
+    set_query(
+        queries,
+        PredicateKey::Call,
+        format!("{CALL_QUERY}\n{generic_call_under_prefix}"),
+    );
 
     set_query(
         queries,
@@ -255,5 +276,13 @@ exports.legacy = function () {};
         );
         assert_eq!(get(&PredicateKey::Hook), ["useEffect"]);
         assert_eq!(get(&PredicateKey::CustomHook), ["useThing"]);
+    }
+
+    #[test]
+    fn generic_calls_under_prefix_operators_name_their_callee() {
+        let source = "async function f() {\n  const a = await db.insert<Row>(x);\n  const b = await load<T>();\n  if (!isA<T>(v)) {}\n  delete this.raw<J>(d)[k];\n  return typeof check<T>(v);\n}\n";
+        let expected = ["insert", "load", "isA", "raw", "check"];
+        assert_eq!(captures("ts", &PredicateKey::Call, source), expected);
+        assert_eq!(captures("jsx", &PredicateKey::Call, source), expected);
     }
 }
