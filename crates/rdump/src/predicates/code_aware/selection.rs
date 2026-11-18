@@ -195,7 +195,9 @@ fn detect_shebang_profile(context: &mut FileContext) -> Result<Option<String>> {
 /// while a directory such as `/home/shared/bin/python` says nothing about the language.
 fn shebang_profile_key(first_line: &str) -> Option<&'static str> {
     // Some editors write a UTF-8 byte-order mark before `#!`; the language is still clear.
-    let command = first_line.trim_start_matches('\u{feff}').strip_prefix("#!")?;
+    let command = first_line
+        .trim_start_matches('\u{feff}')
+        .strip_prefix("#!")?;
     let mut words = command.split_whitespace();
     let mut program = words.next()?;
     if program.rsplit('/').next() == Some("env") {
