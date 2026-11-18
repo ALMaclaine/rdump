@@ -136,6 +136,9 @@ pub(super) static LANGUAGE_PROFILES: LazyLock<HashMap<&'static str, LanguageProf
             ("csx", csharp::create_csharp_profile()),
             ("php", php::create_php_profile()),
             ("rb", ruby::create_ruby_profile()),
+            ("rake", ruby::create_ruby_profile()),
+            ("gemspec", ruby::create_ruby_profile()),
+            ("ru", ruby::create_ruby_profile()),
             ("sh", bash::create_bash_profile()),
             ("bash", bash::create_bash_profile()),
             ("css", css::create_css_profile()),
@@ -152,6 +155,8 @@ pub(super) static LANGUAGE_PROFILES: LazyLock<HashMap<&'static str, LanguageProf
             ("swift", swift::create_swift_profile()),
             ("rs", rust::create_rust_profile()),
             ("py", python::create_python_profile()),
+            ("pyi", python::create_python_profile()),
+            ("pyw", python::create_python_profile()),
             ("go", go::create_go_profile()),
             ("java", java::create_java_profile()),
             ("ts", typescript::create_typescript_profile()),
@@ -709,6 +714,25 @@ mod tests {
             failures.len(),
             failures.join("\n")
         );
+    }
+
+    #[test]
+    fn stub_script_and_build_file_extensions_use_their_language() {
+        for (ext, name) in [
+            ("pyi", "Python"),
+            ("pyw", "Python"),
+            ("rake", "Ruby"),
+            ("gemspec", "Ruby"),
+            ("ru", "Ruby"),
+        ] {
+            assert_eq!(
+                get_profile(ext).map(|profile| profile.name),
+                Some(name),
+                "{ext}"
+            );
+        }
+        let ruby = find_canonical_language_profile("rake").map(|entry| entry.id);
+        assert_eq!(ruby, Some("rb"));
     }
 
     #[test]

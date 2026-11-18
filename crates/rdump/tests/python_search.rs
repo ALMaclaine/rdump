@@ -909,3 +909,48 @@ fn test_python_all_classes_count() {
     let file_count = stdout.lines().filter(|l| !l.is_empty()).count();
     assert!(file_count >= 2, "Expected at least 2 files with classes");
 }
+
+#[test]
+fn stub_and_windowed_script_files_are_python() {
+    let dir = setup_custom_project(&[
+        ("shapes.pyi", "def area(r: float) -> float: ...\n"),
+        ("launcher.pyw", "def start():\n    pass\n"),
+    ]);
+    for (name, file) in [("area", "shapes.pyi"), ("start", "launcher.pyw")] {
+        let _assert = isolated::rdump()
+            .current_dir(dir.path())
+            .args(["search", "--format", "paths", &format!("func:{name}")])
+            .assert()
+            .success()
+            .stdout(predicate::str::contains(file));
+    }
+}
+
+/// `.` is "match any" for every semantic predicate, not only definitions: `!import:.` means
+/// "no imports", even though no import here contains a dot.
+#[test]
+fn dot_matches_any_import_call_comment_and_string() {
+    let dir = setup_custom_project(&[
+        (
+            "full.py",
+            "import os\n# note\ndef f():\n    return g('x')\n",
+        ),
+        ("bare.py", "def h():\n    return 1\n"),
+    ]);
+    for query in ["import:.", "call:.", "comment:.", "str:."] {
+        let _assert = isolated::rdump()
+            .current_dir(dir.path())
+            .args(["search", "--format", "paths", query])
+            .assert()
+            .success()
+            .stdout(predicate::str::contains("full.py"))
+            .stdout(predicate::str::contains("bare.py").not());
+    }
+    let _assert = isolated::rdump()
+        .current_dir(dir.path())
+        .args(["search", "--format", "paths", "ext:py & !import:."])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("bare.py"))
+        .stdout(predicate::str::contains("full.py").not());
+}

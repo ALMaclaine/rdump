@@ -238,3 +238,24 @@ fn test_ruby_not_found() {
         .success()
         .stdout(predicate::str::is_empty());
 }
+
+#[test]
+fn rake_gemspec_and_rackup_files_are_ruby() {
+    let dir = setup_custom_project(&[
+        ("Tasks.rake", "def build_task\nend\n"),
+        ("app.gemspec", "def gem_files\nend\n"),
+        ("config.ru", "def rack_app\nend\n"),
+    ]);
+    for (name, file) in [
+        ("build_task", "Tasks.rake"),
+        ("gem_files", "app.gemspec"),
+        ("rack_app", "config.ru"),
+    ] {
+        let _assert = isolated::rdump()
+            .current_dir(dir.path())
+            .args(["search", "--format", "paths", &format!("func:{name}")])
+            .assert()
+            .success()
+            .stdout(predicate::str::contains(file));
+    }
+}

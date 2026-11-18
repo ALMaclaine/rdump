@@ -14,8 +14,18 @@ pub(super) fn create_python_profile() -> LanguageProfile {
 
     set_query(&mut queries, PredicateKey::Class, class_query.to_string());
     set_query(&mut queries, PredicateKey::Func, func_query.to_string());
+    // PEP 695 aliases: `type Ids = list[int]` and generic `type Pair[T] = tuple[T, T]`.
+    set_query(
+        &mut queries,
+        PredicateKey::Type,
+        "
+        (type_alias_statement left: (type (identifier) @match))
+        (type_alias_statement left: (type (generic_type (identifier) @match)))
+        "
+        .to_string(),
+    );
 
-    // Query for `import` and `from ... import` statements.
+    // Query for `import`, `from ... import` and `from __future__ import` statements.
     set_query(
         &mut queries,
         PredicateKey::Import,
@@ -23,6 +33,7 @@ pub(super) fn create_python_profile() -> LanguageProfile {
         [
             (import_statement) @match
             (import_from_statement) @match
+            (future_import_statement) @match
         ]
         "
         .to_string(),
@@ -56,7 +67,7 @@ pub(super) fn create_python_profile() -> LanguageProfile {
 
     LanguageProfile {
         name: "Python",
-        extensions: vec!["py"],
+        extensions: vec!["py", "pyi", "pyw"],
         language,
         queries,
         def_is_union: false,
@@ -68,7 +79,8 @@ pub(super) mod tests {
     use super::super::captures;
     use crate::parser::PredicateKey;
 
-    pub(in super::super) const SOURCE: &str = r#"import os
+    pub(in super::super) const SOURCE: &str = r#"from __future__ import annotations
+import os
 import numpy as np
 from typing import List, Optional
 from . import sibling
@@ -92,6 +104,8 @@ class Outer(Base):
         return f"val {self.x}"
 
 lam = lambda q: q
+type Ids = list[int]
+type Pair[T] = tuple[T, T]
 # a comment
 s = 'single' + b"bytes"
 "#;
@@ -106,8 +120,11 @@ s = 'single' + b"bytes"
         assert_eq!(get(&PredicateKey::Class), ["Outer", "Inner"]);
         assert_eq!(
             get(&PredicateKey::Def),
-            ["top", "fetch", "Outer", "Inner", "method", "prop"]
+            [
+                "top", "fetch", "Outer", "Inner", "method", "prop", "Ids", "Pair"
+            ]
         );
+        assert_eq!(get(&PredicateKey::Type), ["Ids", "Pair"]);
     }
 
     #[test]
@@ -115,6 +132,7 @@ s = 'single' + b"bytes"
         assert_eq!(
             get(&PredicateKey::Import),
             [
+                "from __future__ import annotations",
                 "import os",
                 "import numpy as np",
                 "from typing import List, Optional",

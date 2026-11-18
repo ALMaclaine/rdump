@@ -27,11 +27,12 @@ pub(super) fn create_ruby_profile() -> LanguageProfile {
 
     // --- Imports ---
     // `require`, `require_relative`, `load` and `autoload` are method calls; the whole call
-    // is the import statement.
+    // is the import statement. A receiver makes it an ordinary method (`YAML.load(text)`,
+    // `Marshal.load(bytes)`), not an import.
     set_query(
         &mut queries,
         PredicateKey::Import,
-        r#"(call method: (identifier) @_method (#any-of? @_method "require" "require_relative" "load" "autoload")) @match"#
+        r#"(call !receiver method: (identifier) @_method (#any-of? @_method "require" "require_relative" "load" "autoload")) @match"#
             .to_string(),
     );
 
@@ -39,7 +40,9 @@ pub(super) fn create_ruby_profile() -> LanguageProfile {
     set_query(
         &mut queries,
         PredicateKey::Call,
-        "(call method: (identifier) @match)".to_string(),
+        // Capitalized methods called with arguments (`Integer("3")`, `Foo::Bar(x)`) parse with
+        // a constant as the method.
+        "[(call method: (identifier) @match) (call method: (constant) @match)]".to_string(),
     );
 
     // --- Comments / Strings ---
@@ -56,7 +59,7 @@ pub(super) fn create_ruby_profile() -> LanguageProfile {
 
     LanguageProfile {
         name: "Ruby",
-        extensions: vec!["rb"],
+        extensions: vec!["rb", "rake", "gemspec", "ru"],
         language,
         queries,
         def_is_union: false,
@@ -75,6 +78,7 @@ module Api
   class Client::Http < Base
     def fetch(url)
       body = JSON.parse(get(url))
+      config = YAML.load(Integer(body))
       log "fetched"
       body
     end
@@ -95,7 +99,7 @@ end
         assert_eq!(of(&PredicateKey::Class), ["Http"]);
         assert_eq!(of(&PredicateKey::Func), ["fetch", "valid?", "build"]);
         let defs = of(&PredicateKey::Def);
-        for not_a_definition in ["url", "body", "Base", "JSON", "Client"] {
+        for not_a_definition in ["url", "body", "config", "Base", "JSON", "Client"] {
             assert!(
                 !defs.contains(&not_a_definition.to_string()),
                 "{not_a_definition}: {defs:?}"
@@ -115,7 +119,15 @@ end
     fn calls_are_method_names() {
         assert_eq!(
             of(&PredicateKey::Call),
-            ["require", "require_relative", "parse", "get", "log"]
+            [
+                "require",
+                "require_relative",
+                "parse",
+                "get",
+                "load",
+                "Integer",
+                "log"
+            ]
         );
     }
 

@@ -416,6 +416,7 @@
           "func",
           "import",
           "interface",
+          "module",
           "str"
         ]
       },
@@ -588,10 +589,14 @@
       "id": "py",
       "name": "Python",
       "extensions": [
-        "py"
+        "py",
+        "pyi",
+        "pyw"
       ],
       "aliases": [
-        "py"
+        "py",
+        "pyi",
+        "pyw"
       ],
       "support_tier": "stable",
       "predicates": {
@@ -615,7 +620,8 @@
           "def",
           "func",
           "import",
-          "str"
+          "str",
+          "type"
         ]
       },
       "semantic_caveats": [],
@@ -675,10 +681,16 @@
       "id": "rb",
       "name": "Ruby",
       "extensions": [
-        "rb"
+        "rb",
+        "rake",
+        "gemspec",
+        "ru"
       ],
       "aliases": [
-        "rb"
+        "gemspec",
+        "rake",
+        "rb",
+        "ru"
       ],
       "support_tier": "stable",
       "predicates": {

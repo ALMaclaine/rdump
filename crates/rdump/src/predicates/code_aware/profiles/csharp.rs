@@ -31,8 +31,11 @@ pub(super) fn create_csharp_profile() -> LanguageProfile {
         (local_function_statement name: (identifier) @match)
     ]
     ";
-    // `using Ids = List<int>;` is C#'s type alias.
-    let type_query = "(using_directive name: (identifier) @match)";
+    // `using Ids = List<int>;` is C#'s type alias; a delegate declares a named function type.
+    let type_query = "
+    (using_directive name: (identifier) @match)
+    (delegate_declaration name: (identifier) @match)
+    ";
 
     set_query(&mut queries, PredicateKey::Class, class_query.to_string());
     set_query(&mut queries, PredicateKey::Struct, struct_query.to_string());
@@ -58,7 +61,8 @@ pub(super) fn create_csharp_profile() -> LanguageProfile {
     );
 
     // --- Calls ---
-    // Callee names: plain, member (`a.F()`), generic (`F<T>()`, `a.F<T>()`) and `new T()`.
+    // Callee names: plain, member (`a.F()`), null-conditional (`a?.F()`), generic (`F<T>()`,
+    // `a.F<T>()`, `a?.F<T>()`) and `new T()`.
     set_query(
         &mut queries,
         PredicateKey::Call,
@@ -71,6 +75,10 @@ pub(super) fn create_csharp_profile() -> LanguageProfile {
                 (generic_name (identifier) @match)
             ])
         ])
+        (invocation_expression function: (conditional_access_expression
+            (member_binding_expression name: (identifier) @match)))
+        (invocation_expression function: (conditional_access_expression
+            (member_binding_expression name: (generic_name (identifier) @match))))
         (object_creation_expression type: [
             (identifier) @match
             (generic_name (identifier) @match)
@@ -121,6 +129,7 @@ namespace App.Core {
     interface IShape { double Area(); }
     struct Point { public int X; }
     enum Color { Red }
+    delegate bool Matcher<T>(T item);
     record Money(decimal Amount);
     class Box<T> {
         public Box() {}
@@ -128,6 +137,8 @@ namespace App.Core {
             Console.WriteLine(value);
             Run<int>();
             this.Go();
+            value?.Check();
+            value?.Inner?.Cast<int>();
             var created = new Box<int>();
             var plain = new Point();
             int Local() => 1;
@@ -155,19 +166,19 @@ namespace Flat.Scoped;
     }
 
     #[test]
-    fn namespaces_are_modules_and_using_aliases_are_types() {
+    fn namespaces_are_modules_and_aliases_and_delegates_are_types() {
         assert_eq!(
             got(&PredicateKey::Module, SOURCE),
             ["App.Core", "Flat.Scoped"]
         );
-        assert_eq!(got(&PredicateKey::Type, SOURCE), ["Ids"]);
+        assert_eq!(got(&PredicateKey::Type, SOURCE), ["Ids", "Matcher"]);
     }
 
     #[test]
     fn calls_capture_callee_names_including_generic_and_constructor_calls() {
         assert_eq!(
             got(&PredicateKey::Call, SOURCE),
-            ["Box", "Go", "Point", "Run", "WriteLine"]
+            ["Box", "Cast", "Check", "Go", "Point", "Run", "WriteLine"]
         );
     }
 

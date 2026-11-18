@@ -374,9 +374,9 @@ This is a general list. Use `rdump lang list` and `rdump lang describe <language
 | `enum`| `enum:Status` | Finds an `enum` definition. | Rust, TS, React, Java, C, C++, C#, PHP, Scala, Swift, Zig |
 | `trait` | `trait:Runnable` | Finds a `trait` definition. | Rust, PHP, Scala |
 | `impl` | `impl:User` | Finds an `impl` block (Elixir: `defimpl`). | Rust, Elixir |
-| `type` | `type:UserID` | Finds a type alias or type definition. | Rust, TS, React, Go, C, C++, C#, Scala, Swift, Haskell, OCaml, SQL, Zig |
+| `type` | `type:UserID` | Finds a type alias or type definition. | Rust, Python, TS, React, Go, C, C++, C#, Scala, Swift, Haskell, OCaml, SQL, Zig |
 | `interface`| `interface:Serializable`| Finds an `interface` definition. | TS, React, Go, Java, C#, PHP |
-| `module` | `module:Auth` | Finds a module or namespace definition. | Rust, C++, C#, Elixir, Haskell, OCaml, PHP, Ruby, TypeScript, React |
+| `module` | `module:Auth` | Finds a module, namespace or package declaration. | Rust, C++, C#, Java, Elixir, Haskell, OCaml, PHP, Ruby, TypeScript, React |
 | `protocol` | `protocol:Codable` | Finds a protocol definition. | Swift, Elixir |
 | `object` | `object:Config` | Finds an `object` definition. | Scala |
 | `macro` | `macro:println` | Finds a macro definition. | Rust, C, C++, Elixir |
@@ -831,6 +831,7 @@ value     = quoted_string | identifier | pattern ;
 |----------|------------|
 | Rust | `.rs` |
 | Python | `.py`, `.pyi`, `.pyw` |
+| Ruby | `.rb`, `.rake`, `.gemspec`, `.ru` |
 | JavaScript | `.js`, `.mjs`, `.cjs`, `.jsx` |
 | TypeScript | `.ts`, `.tsx`, `.mts`, `.cts` |
 | Go | `.go` |
