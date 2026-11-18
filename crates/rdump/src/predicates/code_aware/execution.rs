@@ -378,13 +378,14 @@ fn fallback_execution_plan(
 fn is_capture_match(key: &PredicateKey, matcher: &TextMatcher<'_>, captured_text: &str) -> bool {
     let value = matcher.value;
     match key {
-        PredicateKey::Import | PredicateKey::Comment | PredicateKey::Str => {
-            matcher.matches(captured_text, true)
+        // `.` matches any capture for every semantic predicate (README "Match Any"), so
+        // `!import:.` means "no imports" rather than "no import containing a dot".
+        PredicateKey::Import | PredicateKey::Comment | PredicateKey::Str | PredicateKey::Call => {
+            value == "." || matcher.matches(captured_text, true)
         },
         PredicateKey::Hook | PredicateKey::CustomHook => {
             value == "." || matcher.matches(captured_text, false)
         },
-        PredicateKey::Call => matcher.matches(captured_text, true),
         PredicateKey::Ext
         | PredicateKey::Name
         | PredicateKey::Path
