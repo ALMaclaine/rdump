@@ -30,7 +30,10 @@ pub(super) fn create_c_profile() -> LanguageProfile {
         "(type_definition declarator: [{} {} {} {}])",
         pointer_declarators("(type_identifier) @match", 2),
         "(array_declarator declarator: (type_identifier) @match)",
-        pointer_declarators("(function_declarator declarator: (type_identifier) @match)", 2),
+        pointer_declarators(
+            "(function_declarator declarator: (type_identifier) @match)",
+            2
+        ),
         "(function_declarator declarator: (parenthesized_declarator (pointer_declarator declarator: (type_identifier) @match)))",
     );
     let macro_query = "[(preproc_def name: (identifier) @match) (preproc_function_def name: (identifier) @match)]";

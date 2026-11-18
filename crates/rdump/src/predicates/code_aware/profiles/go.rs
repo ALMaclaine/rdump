@@ -143,7 +143,10 @@ func helper(n int) {}
                       \tx.y.Reduce[T](c)\n\
                       \tvar _ = (*T)(nil)\n\
                       }\n";
-        assert_eq!(got(&PredicateKey::Call, source), ["Map", "Reduce", "Sorted"]);
+        assert_eq!(
+            got(&PredicateKey::Call, source),
+            ["Map", "Reduce", "Sorted"]
+        );
     }
 
     #[test]

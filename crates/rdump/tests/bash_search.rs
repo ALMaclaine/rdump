@@ -362,7 +362,10 @@ fn test_bash_startup_files_and_env_sh_shebangs_are_bash() {
         (".bashrc", "greet() {\n  echo hi\n}\n"),
         ("bin/deploy", "#!/usr/bin/env sh\nship() {\n  echo go\n}\n"),
         // A directory named like an interpreter does not make this a shell script.
-        ("bin/tool", "#!/home/shared/bin/python3\ndef ship():\n    pass\n"),
+        (
+            "bin/tool",
+            "#!/home/shared/bin/python3\ndef ship():\n    pass\n",
+        ),
     ]);
 
     let output = isolated::rdump()

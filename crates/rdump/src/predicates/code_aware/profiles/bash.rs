@@ -38,7 +38,8 @@ pub(super) fn create_bash_profile() -> LanguageProfile {
         &mut queries,
         PredicateKey::Str,
         // Quoted and ANSI-C (`$'\n'`) strings and here-document bodies.
-        "[ (string) @match (raw_string) @match (ansi_c_string) @match (heredoc_body) @match ]".to_string(),
+        "[ (string) @match (raw_string) @match (ansi_c_string) @match (heredoc_body) @match ]"
+            .to_string(),
     );
 
     LanguageProfile {

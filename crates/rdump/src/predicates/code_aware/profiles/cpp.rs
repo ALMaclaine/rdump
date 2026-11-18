@@ -29,8 +29,9 @@ pub(super) fn create_cpp_profile() -> LanguageProfile {
     let declarator_names = format!(
         "[{names} (qualified_identifier name: [{names} (qualified_identifier name: [{names}])])]"
     );
-    let mut func_declarators =
-        return_declarators(&format!("(function_declarator declarator: {declarator_names})"));
+    let mut func_declarators = return_declarators(&format!(
+        "(function_declarator declarator: {declarator_names})"
+    ));
     // A function returning a function pointer: `int (*pick(int))(int) {...}`.
     func_declarators.push(format!(
         "(function_declarator declarator: (parenthesized_declarator (pointer_declarator declarator: (function_declarator declarator: {declarator_names}))))"
@@ -67,7 +68,10 @@ pub(super) fn create_cpp_profile() -> LanguageProfile {
     // `std::this_thread::sleep_for`, `std::numeric_limits<T>::max`), template (`f<T>()`,
     // `a.f<T>()`, `std::make_unique<T>()`) and the class of `new T()` (`new ns::Box<T>`).
     // Each form is its own top-level pattern (see the alternation note above).
-    let callee_names = ["(identifier) @match", "(template_function name: (identifier) @match)"];
+    let callee_names = [
+        "(identifier) @match",
+        "(template_function name: (identifier) @match)",
+    ];
     let mut call_patterns = vec![
         "(call_expression function: (field_expression field: (field_identifier) @match))"
             .to_string(),
@@ -87,7 +91,10 @@ pub(super) fn create_cpp_profile() -> LanguageProfile {
         "(template_type name: (type_identifier) @match)",
     ] {
         for depth in 0..=QUALIFIED_DEPTH {
-            call_patterns.push(format!("(new_expression type: {})", qualified(class, depth)));
+            call_patterns.push(format!(
+                "(new_expression type: {})",
+                qualified(class, depth)
+            ));
         }
     }
     set_query(&mut queries, PredicateKey::Call, call_patterns.join("\n"));
@@ -111,7 +118,9 @@ pub(super) fn create_cpp_profile() -> LanguageProfile {
 
     LanguageProfile {
         name: "C++",
-        extensions: vec!["cpp", "cc", "cxx", "c++", "hpp", "hh", "hxx", "h++", "ipp", "inl", "tpp", "tcc"],
+        extensions: vec![
+            "cpp", "cc", "cxx", "c++", "hpp", "hh", "hxx", "h++", "ipp", "inl", "tpp", "tcc",
+        ],
         language,
         queries,
         def_is_union: false,
