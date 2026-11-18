@@ -73,18 +73,26 @@ fn call_query() -> String {
     .collect();
     patterns.extend([
         format!("(pair value: {callee})"),
-        format!("(binary_operator right: {callee} operator: _ @_op (#not-eq? @_op \"::\"))"),
+        // Fields in source order: a pattern naming `right:` before `operator:` never matches.
+        format!("(binary_operator operator: _ @_op right: {callee} (#not-eq? @_op \"::\"))"),
         format!(
             "(binary_operator left: {callee} operator: _ @_op (#not-any-of? @_op \"when\" \"::\"))"
         ),
         format!("(unary_operator operator: _ @_op operand: {callee} (#not-eq? @_op \"@\"))"),
         // Not the first argument: never a definition head.
-        format!("(arguments (_) . {callee})"),
+        // The preceding sibling is captured: in tree-sitter 0.26 an uncaptured `(_) .` only
+        // ever binds the first argument, so the third and later arguments were missed.
+        format!("(arguments (_) @_previous . {callee})"),
         // The first argument of anything but a defining macro.
         format!(
             "(call target: (identifier) @_outer (arguments . {callee}) (#not-any-of? @_outer {DEFINING_MACROS}))"
         ),
         format!("(call target: (dot) (arguments . {callee}))"),
+        format!("(call target: (call) (arguments . {callee}))"),
+        // A clause head that is a condition (`cond do is_list(x) -> …`).
+        format!("(stab_clause left: (arguments . {callee}))"),
+        // The receiver of a chained remote call (`Mix.shell().info("…")`).
+        format!("(dot left: {callee})"),
         // `value |> name` pipes into a function without parentheses.
         "(binary_operator operator: \"|>\" right: (identifier) @match)".to_string(),
     ]);
@@ -250,6 +258,30 @@ end
                 "finish",
                 "transform",
                 "map_size"
+            ]
+        );
+    }
+
+    #[test]
+    fn calls_in_every_argument_operand_clause_and_receiver_position() {
+        let source = r#"defmodule Calls do
+  def run(x) do
+    y = first(x)
+    second(x) + third(x)
+    outer(a, b, fourth(x), fifth(x))
+    cond do
+      sixth(x) -> :ok
+    end
+    Mix.seventh().eighth(x)
+    unquote(f)(ninth(x))
+  end
+end
+"#;
+        assert_eq!(
+            captures("ex", &PredicateKey::Call, source),
+            [
+                "first", "second", "third", "outer", "fourth", "fifth", "sixth", "seventh",
+                "eighth", "ninth"
             ]
         );
     }
