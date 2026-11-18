@@ -14,7 +14,8 @@ pub(super) fn create_rust_profile() -> LanguageProfile {
     let trait_query = "(trait_item name: (_) @match)";
     let type_query = "(type_item name: (type_identifier) @match)";
     // The implemented type's name, whether plain (`Foo`), generic (`Foo<T>`) or
-    // path-qualified (`a::Foo`, `a::Foo<T>`); never the trait in `impl Trait for Foo`.
+    // path-qualified (`a::Foo`, `a::Foo<T>`), also behind references (`impl Read for &File`,
+    // `&mut Foo<T>`); never the trait in `impl Trait for Foo`.
     let impl_query = "
     (impl_item type: [
         (type_identifier) @match
@@ -24,6 +25,14 @@ pub(super) fn create_rust_profile() -> LanguageProfile {
             (scoped_type_identifier name: (type_identifier) @match)
         ])
     ])
+    (impl_item type: (reference_type type: [
+        (type_identifier) @match
+        (scoped_type_identifier name: (type_identifier) @match)
+        (generic_type type: [
+            (type_identifier) @match
+            (scoped_type_identifier name: (type_identifier) @match)
+        ])
+    ]))
     ";
     let macro_query = "(macro_definition name: (identifier) @match)";
     let module_query = "(mod_item name: (identifier) @match)";
@@ -48,11 +57,11 @@ pub(super) fn create_rust_profile() -> LanguageProfile {
         "
         .to_string(),
     );
-    // Query for the entire `use` declaration. We will match against its text content.
+    // The entire `use` or `extern crate` declaration; values match against its text.
     set_query(
         &mut queries,
         PredicateKey::Import,
-        "\n        (use_declaration) @match\n        ".to_string(),
+        "[(use_declaration) @match (extern_crate_declaration) @match]".to_string(),
     );
 
     // Call sites capture the callee's name: plain (`f()`), method (`x.f()`), path
@@ -206,5 +215,15 @@ fn run(param: Point<i32>) {
             got(&PredicateKey::Str, SOURCE),
             ["\"1\"", "\"text\"", "\"{}\"", "r\"raw\""]
         );
+    }
+
+    #[test]
+    fn extern_crate_is_an_import_and_impl_sees_through_references() {
+        let source = "extern crate alloc;\n\
+                      impl Read for &File {}\n\
+                      impl<'a, T> Iterator for &'a mut io::Lines<T> {}\n\
+                      impl Clone for (A, B) {}\n";
+        assert_eq!(got(&PredicateKey::Import, source), ["extern crate alloc;"]);
+        assert_eq!(got(&PredicateKey::Impl, source), ["File", "Lines"]);
     }
 }
