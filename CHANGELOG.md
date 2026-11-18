@@ -191,6 +191,52 @@ every reported major change is listed here.
   New predicates: Elixir `macro:`/`impl:`, Haskell `class:`, PHP `enum:`, CSS `call:`
   (functions), SQL `type:`, C++ `type:`/`module:`, C# `module:`, Scala `enum:`, Swift
   `struct:`/`enum:`/`type:`, OCaml `class:`.
+- **Fixed: corpus language pass (every language).** Every predicate was run on 100–1,300 real
+  files per language and compared, byte range for byte range, with a tree walk that counts the
+  grammar's nodes directly. Cross-language:
+  - `.` matches any value for `call:`, `import:`, `comment:` and `str:` as documented; it used
+    to match only text containing a dot, so `!import:.` listed files that do import.
+  - Every extension a profile lists selects it: `.h` (C), `.htm`, `.phtml`, `.psql`, `.pgsql`,
+    `.mysql` and `.sqlite` matched no language at all.
+  - Shebangs are judged by the interpreter name (`#!/usr/bin/env sh` is Bash;
+    `#!/home/shared/venv/bin/python` no longer is), and `deno`, `bun`, `ts-node` and `tsx`
+    (also via `npx`/`bunx`/`pnpx`) select TypeScript.
+  - Outline signatures drop comments between a header and its body, keep the parameters of
+    `exports.f = function (x)`, and show the definition, not the wrapper, for parenthesised
+    operators, multi-name `val`s and qualified type names.
+
+  Per language (misses unless noted):
+  - **C/C++:** functions and typedefs returning function pointers; C++ calls qualified to any
+    depth (`std::this_thread::sleep_for`), the class in `new ns::T`/`new T<U>`; C++ `struct:`
+    includes unions. **Rust:** `extern crate` imports, `impl Read for &File`. **Go:** explicitly
+    instantiated generic calls (`Map[K, V](x)`). **Zig:** negated calls (`!isOk(x)`). **Bash:**
+    `$'…'` strings and heredoc bodies.
+  - **JS/TS:** functions named by properties, assignments (`exports.f = …`) and class fields;
+    TS `declare`/overload signatures, abstract and interface methods; class expressions bound
+    to a name; re-exports (`export … from`); `#private` calls. False positive: `app.use(mw)` was
+    a `hook:`. **PHP:** nowdoc strings. **HTML:** upper-case `<SCRIPT SRC>`/`<LINK HREF>`.
+  - **Python:** `from __future__ import`. **Ruby:** `Integer(x)`-style calls; false positive:
+    `YAML.load` was an `import:`. **Elixir:** about one call in five (right of operators, third
+    and later arguments, `cond` heads, chained receivers). **C#:** `a?.F()` calls.
+  - **Scala:** every `/* */` comment, operator methods, `new a.b.C()`. **Swift:** operator
+    functions, `/* */` comments, implicit member calls (`.success(x)`) and calls under prefix
+    operators. **Haskell:** operator and infix definitions, class defaults, foreign imports.
+    **OCaml:** operator bindings, externals, type extensions, quoted strings (`{|…|}`),
+    record-field callees; `.mli` files were parsed with the implementation grammar and now use
+    the interface grammar (new profile `mli`, "OCaml Interface": `func:` is a function-typed
+    `val`/`external`, no `call:`). **SQL:** false positive: keyword operands (`id` in
+    `substring(id FROM 10)`) were calls; dialect detection recognises `AUTO_INCREMENT`,
+    `ENGINE=`, `AUTOINCREMENT`, `PRAGMA`, `WITHOUT ROWID`, `$$` bodies, Postgres-only types and
+    `CREATE EXTENSION` (it labelled 6 of 432 real files, now about 250), and `LANGUAGE plpgsql`
+    in any case.
+
+  New predicates: `module:` for TypeScript/React namespaces, PHP namespaces, and Java packages
+  and modules; `type:` for Python PEP 695 aliases and C# delegates; CSS `def:` includes
+  `@keyframes` names and custom properties. New extensions: `.mjs`/`.cjs`, `.mts`/`.cts`,
+  `.pyi`/`.pyw`, `.rake`/`.gemspec`/`.ru`, `.sbt`, `.c++`/`.h++`/`.ipp`/`.inl`/`.tpp`/`.tcc`;
+  `.bashrc`, `.bash_profile`, `.bash_login`, `.bash_logout` and `.profile` are Bash. Grammars:
+  tree-sitter-scala 0.26.13 (parse errors on the Scala sample 82 files → 0), tree-sitter-swift
+  0.7.4, tree-sitter-sequel 0.3.13.
 
 ### Behavior changes
 
@@ -213,6 +259,13 @@ every reported major change is listed here.
   Scala `type:` is a `type` alias (it was objects, still `object:`); Ruby `type:` (a duplicate
   of `module:`), CSS `type:` (a duplicate of `def:`) and HTML `call:` (an empty query) are
   removed. Every predicate listed under the audit returns different matches.
+- Corpus pass meaning changes: `call:.`, `import:.`, `comment:.` and `str:.` match any capture;
+  `.lhs` is no longer Haskell (the grammar does not parse literate Haskell, so prose matched
+  `str:`); `.mli` reports language `mli` ("OCaml Interface"); C++ `struct:` matches unions;
+  Swift `func:` includes `init`/`deinit`; OCaml `module:` includes module types; Scala `def:`
+  adds named givens and member `val`/`var`s; Java and C# `def:` add packages and delegates; JS
+  and TS `func:`/`def:` and outlines return the newly found functions; Bash `str:` matches
+  heredoc bodies; extensionless `deno`/`bun` scripts use the TypeScript grammar.
 - `rdump query normalize` and `rdump::parser::normalize_query` (and query simplification) refuse
   with exit 2, `invalid query syntax: normalized query is N bytes; …`, when the canonical form
   exceeds the 64 KiB query limit: alias expansion and quoting can lengthen a query, and they used

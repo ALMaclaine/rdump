@@ -322,6 +322,20 @@ Decisions recorded in this pass:
     pager, `rdump::pack` and `rdump::render`. Pack budgets under a real tokenizer count each
     document's rendered text plus its tree lines (unshared, so conservative) and the fixed parts
     as text, with the byte slack charged one token per byte.
+  - **Corpus language pass (2026-11-18):** predicates are checked against real code, not only
+    fixtures written alongside the queries: each was compared, by byte range, with an
+    independent tree walk over 100–1,300 files per language (public sources plus local code
+    used only as input; every committed fixture is synthetic). Remaining gaps are deliberate:
+    primitive `new uint8_t[n]` is not a call; string-keyed, computed and table-field functions
+    (JS, Lua) and PHP closures in variables are values, not definitions; Ruby `attr_*`/
+    `define_method` are not definitions; constructor applications (Haskell, OCaml) and `_(x)`
+    placeholders (Scala) are not calls; `.sc` (also SuperCollider), `.scss`/`.less` (the CSS
+    grammar fails on nesting), zsh, Rakefile/Gemfile (detection is by extension) are not
+    mapped. Parse-error residue is grammar limits with local recovery: unexpanded C/C++
+    macros, C# `#if` blocks, Zig 0.16 syntax, Swift (13.8% of files), SQL procedural bodies
+    (31%), Tailwind/SCSS at-rules in CSS. Tiers are unchanged; the evidence supports promoting
+    Scala (0 parse errors and 0 misses on 923 files) and, with larger corpora, Haskell and
+    OCaml `.ml`; Swift and the new `mli` profile stay experimental.
   - **Language query audit (2026-11-17):** conventions are definitions capture the name,
     `call:` the callee, `import:` the whole statement, `comment:`/`str:` the node. Every query
     compiles (`every_query_compiles_against_its_grammar`) and every predicate has an
