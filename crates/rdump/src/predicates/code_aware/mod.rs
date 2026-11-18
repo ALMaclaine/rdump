@@ -340,6 +340,60 @@ mod tests {
         assert_eq!(selection::detect_sql_dialect(content), None);
     }
 
+    /// Markers found in real migrations, which rarely contain the strong ones above.
+    #[test]
+    fn test_detect_sql_dialect_from_common_migration_markers() {
+        let cases = [
+            (
+                "CREATE TABLE t (id INT AUTO_INCREMENT PRIMARY KEY);",
+                Some(SqlDialect::Mysql),
+            ),
+            (
+                "CREATE TABLE t (id INT) ENGINE=InnoDB;",
+                Some(SqlDialect::Mysql),
+            ),
+            (
+                "CREATE TABLE t (id INTEGER PRIMARY KEY AUTOINCREMENT);",
+                Some(SqlDialect::Sqlite),
+            ),
+            (
+                "PRAGMA foreign_keys = ON;\nCREATE TABLE t (id INT);",
+                Some(SqlDialect::Sqlite),
+            ),
+            (
+                "CREATE TABLE t (k TEXT PRIMARY KEY) WITHOUT ROWID;",
+                Some(SqlDialect::Sqlite),
+            ),
+            ("DO $$ BEGIN PERFORM 1; END $$;", Some(SqlDialect::Postgres)),
+            (
+                "CREATE TABLE t (doc JSONB NOT NULL);",
+                Some(SqlDialect::Postgres),
+            ),
+            (
+                "CREATE TABLE t (at TIMESTAMPTZ);",
+                Some(SqlDialect::Postgres),
+            ),
+            (
+                "CREATE EXTENSION IF NOT EXISTS pgcrypto;",
+                Some(SqlDialect::Postgres),
+            ),
+            (
+                "CREATE FUNCTION f() RETURNS void LANGUAGE PLPGSQL AS 'x';",
+                Some(SqlDialect::Postgres),
+            ),
+            // SQLite's `jsonb()` function is not the PostgreSQL type.
+            ("SELECT jsonb(payload) FROM t;", None),
+            ("SELECT jsonb (payload) FROM t;", None),
+        ];
+        for (content, expected) in cases {
+            assert_eq!(
+                selection::detect_sql_dialect(content),
+                expected,
+                "{content}"
+            );
+        }
+    }
+
     #[test]
     fn test_code_aware_evaluator_new() {
         let settings = CodeAwareSettings::default();

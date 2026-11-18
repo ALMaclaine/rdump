@@ -144,12 +144,30 @@ pub(crate) fn detect_sql_dialect_with_trace(content: &str) -> (Option<SqlDialect
             "Detected `sqlsqlite` because the file contains `BEGIN ATOMIC`.".to_string(),
         );
     }
-    if POSTGRES_RETURNS_TABLE_RE.is_match(content) || content.contains("language plpgsql") {
+    if POSTGRES_RETURNS_TABLE_RE.is_match(content) || POSTGRES_PLPGSQL_RE.is_match(content) {
         return (
             Some(SqlDialect::Postgres),
             "Detected `sqlpostgres` because the file contains PostgreSQL-specific `RETURNS TABLE` or `LANGUAGE plpgsql` syntax."
                 .to_string(),
         );
+    }
+    // Weaker markers, after the ones above. Most real migrations have none of those (a pass
+    // over 432 real files detected 6), so `--sql-strict` skipped nearly every file.
+    for (dialect, marker, pattern) in DIALECT_MARKERS.iter() {
+        if pattern.is_match(content) {
+            return (
+                Some(*dialect),
+                format!(
+                    "Detected `{}` because the file contains {marker}.",
+                    match dialect {
+                        SqlDialect::Mysql => "sqlmysql",
+                        SqlDialect::Sqlite => "sqlsqlite",
+                        SqlDialect::Postgres => "sqlpostgres",
+                        SqlDialect::Generic => "sqlgeneric",
+                    }
+                ),
+            );
+        }
     }
     (
         None,
@@ -219,3 +237,64 @@ static SQLITE_BEGIN_ATOMIC_RE: LazyLock<Regex> =
 )]
 static POSTGRES_RETURNS_TABLE_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new("(?i)returns\\s+table").unwrap());
+#[expect(
+    clippy::unwrap_used,
+    reason = "literal pattern; compiled by the SQL dialect detection tests"
+)]
+static POSTGRES_PLPGSQL_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new("(?i)language\\s+plpgsql").unwrap());
+
+/// Dialect markers tried in order after the strong ones: `(dialect, description, pattern)`.
+/// Each is syntax only that dialect accepts. Type names count only as types, not as calls
+/// (SQLite has a `jsonb()` function).
+#[expect(
+    clippy::unwrap_used,
+    reason = "literal patterns; compiled by the SQL dialect detection tests"
+)]
+static DIALECT_MARKERS: LazyLock<Vec<(SqlDialect, &'static str, Regex)>> = LazyLock::new(|| {
+    [
+        (
+            SqlDialect::Mysql,
+            "MySQL `AUTO_INCREMENT`",
+            r"(?i)\bauto_increment\b",
+        ),
+        (
+            SqlDialect::Mysql,
+            "a MySQL `ENGINE=` table option",
+            r"(?i)\bengine\s*=",
+        ),
+        (
+            SqlDialect::Sqlite,
+            "SQLite `AUTOINCREMENT`",
+            r"(?i)\bautoincrement\b",
+        ),
+        (
+            SqlDialect::Sqlite,
+            "a SQLite `PRAGMA`",
+            r"(?im)^\s*pragma\s+\w",
+        ),
+        (
+            SqlDialect::Sqlite,
+            "SQLite `WITHOUT ROWID`",
+            r"(?i)\bwithout\s+rowid\b",
+        ),
+        (
+            SqlDialect::Postgres,
+            "a PostgreSQL `$$` dollar-quoted body",
+            r"\$\$",
+        ),
+        (
+            SqlDialect::Postgres,
+            "a PostgreSQL-only type (`JSONB`, `TIMESTAMPTZ`, `BIGSERIAL`, `BYTEA`)",
+            r"(?i)\b(jsonb|timestamptz|bigserial|bytea)\b\s*([^\s(]|$)",
+        ),
+        (
+            SqlDialect::Postgres,
+            "PostgreSQL `CREATE EXTENSION`",
+            r"(?i)\bcreate\s+extension\b",
+        ),
+    ]
+    .into_iter()
+    .map(|(dialect, marker, pattern)| (dialect, marker, Regex::new(pattern).unwrap()))
+    .collect()
+});
