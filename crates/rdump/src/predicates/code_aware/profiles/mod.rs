@@ -117,7 +117,9 @@ pub struct CanonicalLanguageProfile {
 pub fn support_tier_for_id(id: &str) -> rdump_contracts::LanguageSupportTier {
     match id {
         "html" | "css" | "sql" => rdump_contracts::LanguageSupportTier::Partial,
-        "hs" | "ml" | "mli" | "swift" | "scala" => rdump_contracts::LanguageSupportTier::Experimental,
+        "hs" | "ml" | "mli" | "swift" | "scala" => {
+            rdump_contracts::LanguageSupportTier::Experimental
+        },
         _ => rdump_contracts::LanguageSupportTier::Stable,
     }
 }

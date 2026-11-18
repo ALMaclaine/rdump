@@ -222,6 +222,10 @@ object Ops:
             .set_language(&tree_sitter_scala::LANGUAGE.into())
             .expect("scala grammar");
         let tree = parser.parse(SCALA3, None).expect("parse");
-        assert!(!tree.root_node().has_error(), "{}", tree.root_node().to_sexp());
+        assert!(
+            !tree.root_node().has_error(),
+            "{}",
+            tree.root_node().to_sexp()
+        );
     }
 }

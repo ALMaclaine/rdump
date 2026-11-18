@@ -225,7 +225,10 @@ let run r = r.handler 1
         );
         assert_eq!(got(&PredicateKey::Type, MORE), ["t"]);
         assert_eq!(got(&PredicateKey::Module, MORE), ["S"]);
-        assert_eq!(got(&PredicateKey::Str, MORE), ["\"caml_ml_string_length\"", "{|raw text|}"]);
+        assert_eq!(
+            got(&PredicateKey::Str, MORE),
+            ["\"caml_ml_string_length\"", "{|raw text|}"]
+        );
         assert!(got(&PredicateKey::Call, MORE).contains(&"handler".to_string()));
     }
 
@@ -260,7 +263,11 @@ class counter : object method incr : unit end
             .set_language(&tree_sitter_ocaml::LANGUAGE_OCAML_INTERFACE.into())
             .expect("interface grammar");
         let tree = parser.parse(INTERFACE, None).expect("parse");
-        assert!(!tree.root_node().has_error(), "{}", tree.root_node().to_sexp());
+        assert!(
+            !tree.root_node().has_error(),
+            "{}",
+            tree.root_node().to_sexp()
+        );
     }
 
     #[test]
@@ -272,15 +279,18 @@ class counter : object method incr : unit end
         assert_eq!(
             got_mli(&PredicateKey::Def, INTERFACE),
             [
-                ">>=", "Make", "S", "color", "counter", "empty", "incr", "length", "push",
-                "size", "t",
+                ">>=", "Make", "S", "color", "counter", "empty", "incr", "length", "push", "size",
+                "t",
             ]
         );
         assert_eq!(got_mli(&PredicateKey::Type, INTERFACE), ["color", "t"]);
         assert_eq!(got_mli(&PredicateKey::Module, INTERFACE), ["Make", "S"]);
         assert_eq!(got_mli(&PredicateKey::Class, INTERFACE), ["counter"]);
         assert_eq!(got_mli(&PredicateKey::Import, INTERFACE), ["open Base"]);
-        assert_eq!(got_mli(&PredicateKey::Comment, INTERFACE), ["(** Stacks. *)"]);
+        assert_eq!(
+            got_mli(&PredicateKey::Comment, INTERFACE),
+            ["(** Stacks. *)"]
+        );
         assert_eq!(
             got_mli(&PredicateKey::Str, INTERFACE),
             ["\"caml_ml_string_length\""]

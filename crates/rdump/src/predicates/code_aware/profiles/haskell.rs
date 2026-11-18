@@ -18,7 +18,11 @@ pub(super) fn create_haskell_profile() -> LanguageProfile {
     // parentheses, `x <+> y = ...` defines it infix (backticked names too: ``x `op` y``).
     // Foreign imports declare functions (`foreign import ccall "sin" c_sin :: ...`).
     let mut func_patterns = Vec::new();
-    for parent in ["declarations", "class_declarations", "instance_declarations"] {
+    for parent in [
+        "declarations",
+        "class_declarations",
+        "instance_declarations",
+    ] {
         for kind in ["function", "bind", "signature"] {
             func_patterns.push(format!("({parent} ({kind} name: (variable) @match))"));
             func_patterns.push(format!(
@@ -32,9 +36,8 @@ pub(super) fn create_haskell_profile() -> LanguageProfile {
             "({parent} (function (infix operator: (infix_id (variable) @match))))"
         ));
     }
-    func_patterns.push(
-        "(foreign_import signature: (signature name: (variable) @match))".to_string(),
-    );
+    func_patterns
+        .push("(foreign_import signature: (signature name: (variable) @match))".to_string());
     let func_query = func_patterns.join("\n");
     let type_query = "
     [
