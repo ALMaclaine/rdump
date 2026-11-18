@@ -42,7 +42,8 @@ pub(super) fn create_ruby_profile() -> LanguageProfile {
         PredicateKey::Call,
         // Capitalized methods called with arguments (`Integer("3")`, `Foo::Bar(x)`) parse with
         // a constant as the method.
-        "[(call method: (identifier) @match) (call method: (constant) @match)]".to_string(),
+        // Operator methods called by name (`a.-(b)`, `keys.&(other)`, `x&.[](1)`) too.
+        "[(call method: (identifier) @match) (call method: (constant) @match) (call method: (operator) @match)]".to_string(),
     );
 
     // --- Comments / Strings ---
@@ -137,6 +138,15 @@ end
         assert_eq!(
             of(&PredicateKey::Str),
             ["'json'", "\"lib/util\"", "\"fetched\""]
+        );
+    }
+
+    #[test]
+    fn operator_methods_called_by_name_are_calls() {
+        let source = "names.-(locked).each { |g| g }\nkeys.&(other)\nm&.[](1)\na + b\n";
+        assert_eq!(
+            captures("rb", &PredicateKey::Call, source),
+            ["-", "each", "&", "[]"]
         );
     }
 }
