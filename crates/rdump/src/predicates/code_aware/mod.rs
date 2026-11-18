@@ -407,6 +407,28 @@ mod tests {
     }
 
     #[test]
+    fn typescript_runner_shebangs_select_typescript() {
+        let dir = tempdir().unwrap();
+        let evaluator = CodeAwareEvaluator::new(CodeAwareSettings::default());
+        for (shebang, expected) in [
+            ("#!/usr/bin/env node", "js"),
+            ("#!/usr/bin/env -S deno run --allow-read", "ts"),
+            ("#!/usr/bin/env ts-node", "ts"),
+            ("#!/usr/bin/env -S npx tsx", "ts"),
+            ("#!/usr/bin/env bun", "ts"),
+        ] {
+            let file_path = dir.path().join("script");
+            fs::write(&file_path, format!("{shebang}\nconst x: number = 1;\n")).unwrap();
+            let mut context = FileContext::new(file_path, dir.path().to_path_buf());
+            let (key, _) = evaluator
+                .select_language_profile("", &mut context)
+                .unwrap()
+                .unwrap();
+            assert_eq!(key, expected, "{shebang}");
+        }
+    }
+
+    #[test]
     fn test_select_language_profile_sql_with_dialect() {
         let dir = tempdir().unwrap();
         let file_path = dir.path().join("test.sql");

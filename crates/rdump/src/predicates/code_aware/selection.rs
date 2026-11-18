@@ -168,7 +168,14 @@ fn detect_shebang_profile(context: &mut FileContext) -> Result<Option<String>> {
         Some("sh")
     } else if shebang.contains("python") {
         Some("py")
-    } else if shebang.contains("node") || shebang.contains("deno") {
+    } else if ["ts-node", "tsx", "deno", "bun"]
+        .iter()
+        .any(|runner| shebang.contains(runner))
+    {
+        // TypeScript runners (Deno and Bun run TypeScript directly); the TypeScript
+        // grammar also reads their plain JavaScript scripts.
+        Some("ts")
+    } else if shebang.contains("node") {
         Some("js")
     } else if shebang.contains("ruby") {
         Some("rb")
