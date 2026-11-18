@@ -37,7 +37,8 @@ pub(super) fn create_bash_profile() -> LanguageProfile {
     set_query(
         &mut queries,
         PredicateKey::Str,
-        "[ (string) @match (raw_string) @match ]".to_string(),
+        // Quoted and ANSI-C (`$'\n'`) strings and here-document bodies.
+        "[ (string) @match (raw_string) @match (ansi_c_string) @match (heredoc_body) @match ]".to_string(),
     );
 
     LanguageProfile {
@@ -101,6 +102,15 @@ echo 'raw'
         assert_eq!(
             got(&PredicateKey::Str, SOURCE),
             ["\"$HOME/env\"", "\"grep $1\"", "'raw'"]
+        );
+    }
+
+    #[test]
+    fn ansi_c_and_heredoc_strings_are_strings() {
+        let source = "printf $'a\\tb\\n'\necho $\"hello\"\ncat <<EOF\nbody line\nEOF\n";
+        assert_eq!(
+            got(&PredicateKey::Str, source),
+            ["\"hello\"", "$'a\\tb\\n'", "body line\n"]
         );
     }
 }
