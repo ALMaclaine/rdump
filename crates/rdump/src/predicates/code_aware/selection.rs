@@ -194,7 +194,8 @@ fn detect_shebang_profile(context: &mut FileContext) -> Result<Option<String>> {
 /// `/usr/bin/env -S python3 -u` and `/opt/py3.12/bin/python3.12` all name their interpreter,
 /// while a directory such as `/home/shared/bin/python` says nothing about the language.
 fn shebang_profile_key(first_line: &str) -> Option<&'static str> {
-    let command = first_line.strip_prefix("#!")?;
+    // Some editors write a UTF-8 byte-order mark before `#!`; the language is still clear.
+    let command = first_line.trim_start_matches('\u{feff}').strip_prefix("#!")?;
     let mut words = command.split_whitespace();
     let mut program = words.next()?;
     if program.rsplit('/').next() == Some("env") {
@@ -352,6 +353,7 @@ mod tests {
             ("#!/usr/bin/lua5.4", Some("lua")),
             ("#!/usr/bin/env zsh", None),
             ("#!/usr/bin/shellcheck", None),
+            ("\u{feff}#!/bin/bash", Some("sh")),
             ("#!", None),
             ("# not a shebang", None),
         ] {
