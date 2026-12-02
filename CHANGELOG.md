@@ -276,11 +276,27 @@ every reported major change is listed here.
   to be searched silently, so its definitions and calls were just missing. It is now counted in
   `stats.semantic_degraded_parses` and `semantic_degraded_parses_by_language` (library and
   `rdump-contracts` `SearchStats`; struct literals must name the new fields), gets a
-  warn-level `semantic_degraded` diagnostic (new `DiagnosticKind::SemanticDegraded`), and the
+  warn-level diagnostic (new `DiagnosticKind::SemanticDegraded`, `"semanticdegraded"` in the
+  JSON `diagnostics`), and the
   CLI prints `rdump: warning: N file(s) mostly failed to parse, so semantic matches in them may
   be missing` on stderr. The status and exit code do not change: the file was searched, and
   its matches are a best effort rather than unexamined. `query explain` names it as the likely
   cause of an empty result.
+- A `.h` header is no longer always C: when it has parse errors as C it is also parsed as
+  C++, and the parse with fewer error bytes is used, so `class:`, `namespace:` and the other
+  C++ predicates work on C++ headers. Clean C headers are parsed once, as before. On a local
+  corpus of 195k files this removed about 3,800 of 8,600 mostly-error reports.
+
+### Dependencies
+
+- tree-sitter core 0.26.6 -> 0.27.2 (query-engine fixes for alternations, anchors and
+  `MISSING` nodes; error-recovery fixes; lexer speedups). Every grammar loads unchanged and
+  no capture in the test suite changed.
+- Grammars: tree-sitter-rust 0.24.0 -> 0.24.2 (0.24.0 read a borrow of a variable named
+  `raw`, as in `from_str(&raw)`, as the start of `&raw const`, which could turn a whole file
+  into one parse error), tree-sitter-c 0.24.1 -> 0.24.2, tree-sitter-scala 0.26.13 -> 0.26.14.
+- `url` 2.5.8 -> 2.5.9 for RUSTSEC-2026-0592 (stack overflow in `Url::origin()` on nested
+  `blob:` URLs), reached through the MCP server's dependencies.
 
 ### Behavior changes
 

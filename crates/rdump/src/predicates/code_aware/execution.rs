@@ -138,19 +138,79 @@ const DEGRADED_PARSE_ERROR_PERCENT: usize = 50;
 /// A fresh tree that is mostly parse errors is counted in telemetry and reported as a
 /// [`SemanticDegraded`](crate::content::DiagnosticKind::SemanticDegraded) warning, so
 /// matches lost to a grammar limitation are visible instead of silently missing.
+///
+/// A `.h` file is C by its extension, but many are C++. When its C parse has any error it
+/// is parsed as C++ too, and the parse with fewer error bytes is used (and kept cached, so
+/// later predicates on the file reuse it). A header that parses cleanly as C is parsed once.
 pub(super) fn resolve_execution_plan(
     context: &mut FileContext,
-    profile_key: String,
-    profile: &'static profiles::LanguageProfile,
+    mut profile_key: String,
+    mut profile: &'static profiles::LanguageProfile,
     settings: &CodeAwareSettings,
 ) -> Result<Option<ExecutionPlan>> {
-    let plan = parse_execution_plan(context, profile_key, profile, settings)?;
-    if let Some(plan) = &plan
-        && context.first_tree_quality_check()
+    let header = is_c_header(context, &profile_key);
+    if header
+        && context.has_tree_for(CPP_KEY)
+        && let Some(cpp) = profiles::get_profile(CPP_KEY)
     {
-        report_degraded_parse(context, plan, settings);
+        // An earlier predicate already found this header parses better as C++.
+        profile_key = CPP_KEY.to_string();
+        profile = cpp;
+    }
+    let mut plan = parse_execution_plan(context, profile_key, profile, settings)?;
+    let Some(current) = &plan else {
+        return Ok(None);
+    };
+    if !context.first_tree_quality_check() {
+        return Ok(plan);
+    }
+    let mut percent = error_percent(&current.tree);
+    if header && current.profile_key == C_KEY && current.tree.root_node().has_error() {
+        let c_profile = current.profile;
+        if let Some(cpp) = profiles::get_profile(CPP_KEY)
+            && let Some(cpp_plan) =
+                parse_execution_plan(context, CPP_KEY.to_string(), cpp, settings)?
+        {
+            let _cpp_checked = context.first_tree_quality_check();
+            let cpp_percent = error_percent(&cpp_plan.tree);
+            if cpp_percent < percent {
+                percent = cpp_percent;
+                plan = Some(cpp_plan);
+            } else {
+                // C was no worse: cache its tree again so later predicates reuse it.
+                plan = parse_execution_plan(context, C_KEY.to_string(), c_profile, settings)?;
+                let _c_checked = context.first_tree_quality_check();
+            }
+        }
+    }
+    if let Some(plan) = &plan
+        && percent > DEGRADED_PARSE_ERROR_PERCENT
+    {
+        report_degraded_parse(context, plan, percent, settings);
     }
     Ok(plan)
+}
+
+const C_KEY: &str = "c";
+const CPP_KEY: &str = "cpp";
+
+/// Whether the file is a `.h` header selected as C.
+fn is_c_header(context: &FileContext, profile_key: &str) -> bool {
+    profile_key == C_KEY
+        && context
+            .path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("h"))
+}
+
+/// Percentage of `tree`'s bytes inside parse errors (0 for an empty file).
+fn error_percent(tree: &Tree) -> usize {
+    let len = tree.root_node().byte_range().len();
+    if len == 0 {
+        return 0;
+    }
+    // File content is bounded by MAX_FILE_SIZE, far below usize::MAX / 100.
+    error_bytes(tree).saturating_mul(100) / len
 }
 
 /// Bytes covered by the outermost `ERROR` nodes of `tree` (nested errors are not counted
@@ -181,21 +241,14 @@ fn error_bytes(tree: &Tree) -> usize {
     }
 }
 
-/// Warn when more than [`DEGRADED_PARSE_ERROR_PERCENT`]% of the file is inside parse errors.
+/// Count and report a parse that is `percent`% errors (above
+/// [`DEGRADED_PARSE_ERROR_PERCENT`]).
 fn report_degraded_parse(
     context: &mut FileContext,
     plan: &ExecutionPlan,
+    percent: usize,
     settings: &CodeAwareSettings,
 ) {
-    let len = plan.tree.root_node().byte_range().len();
-    if len == 0 {
-        return;
-    }
-    // File content is bounded by MAX_FILE_SIZE, far below usize::MAX / 100.
-    let percent = error_bytes(&plan.tree).saturating_mul(100) / len;
-    if percent <= DEGRADED_PARSE_ERROR_PERCENT {
-        return;
-    }
     if let Some(telemetry) = &settings.telemetry {
         telemetry.record_degraded_parse(&plan.profile_key);
     }

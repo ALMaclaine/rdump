@@ -627,7 +627,7 @@ version = "0.25.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.tree-sitter-c]]
-version = "0.24.1"
+version = "0.24.2"
 criteria = "safe-to-deploy"
 
 [[exemptions.tree-sitter-c-sharp]]
@@ -691,11 +691,11 @@ version = "0.23.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.tree-sitter-rust]]
-version = "0.24.0"
+version = "0.24.2"
 criteria = "safe-to-deploy"
 
 [[exemptions.tree-sitter-scala]]
-version = "0.26.13"
+version = "0.26.14"
 criteria = "safe-to-deploy"
 
 [[exemptions.tree-sitter-sequel]]

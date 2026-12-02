@@ -77,6 +77,8 @@
     "semantic_budget_exhaustions": 0,
     "semantic_parse_failures": 0,
     "semantic_parse_failures_by_language": {},
+    "semantic_degraded_parses": 0,
+    "semantic_degraded_parses_by_language": {},
     "semaphore_wait_millis": 0,
     "suppressed_binary": 0,
     "suppressed_secret_like": 0,

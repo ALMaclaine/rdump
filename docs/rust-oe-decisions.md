@@ -359,6 +359,25 @@ Decisions recorded in this pass:
     `&` in JSX text), tree-sitter-swift (`f(())`), tree-sitter-sequel (`ON CONFLICT … DO`,
     `?1` parameters, `DO $$`), tree-sitter-rust (`pub type X;` in extern blocks), and
     macro-attributed C++ declarations (`class _LIBCPP_TEMPLATE_VIS X`).
+  - **Grammar health (2026-12-01):** the tree-sitter core is actively maintained (0.27.2,
+    2026-11-07), but grammars are maintained one by one and unevenly: tree-sitter-bash has
+    had no commit since 0.25.1 (2025-12-02) while fixes wait as open PRs (#368 `for x do`),
+    and its worst defect (an unmatched `]` in `"${var%]}"`, issue #285 since 2025-01) is
+    unfixed. Decision: stay on released grammars and do not fork one; instead make the
+    failure visible. A fresh tree whose outermost `ERROR` nodes cover more than 50% of the
+    file is counted (`semantic_degraded_parses`), gets a `semantic_degraded` warning, and
+    the CLI warns on stderr; status and exit code are unchanged because the file was
+    searched. Core upgraded 0.26.6 -> 0.27.2 (only `QueryMatch::captures` became an
+    accessor; every grammar's ABI still loads; test totals unchanged). `url` 2.5.9 for
+    RUSTSEC-2026-0592 (reached through turbomcp and reqwest) came with it. Running the
+    warning over a 195k-file local corpus flagged 4.9% of files, which exposed two rdump
+    bugs rather than noise: `.h` was always C (now re-parsed as C++ when it has errors, best
+    parse wins), and tree-sitter-rust 0.24.0 lost whole files at `&raw` used as a variable
+    borrow (fixed in 0.24.2; c 0.24.2 and scala 0.26.14 bumped with it). The rest are real
+    grammar limits: `#if` splitting a C++ constructor's initializer list, macro-heavy C
+    (libpng, libFLAC), SQLite migrations, and CMake `compiler_depend.ts` timestamp files
+    taken for TypeScript. Patch releases are taken when found; minor grammar releases
+    (c-sharp 0.24, haskell 0.24, ocaml 0.26, php 0.25) need a query audit first.
   - **Language query audit (2026-11-17):** conventions are definitions capture the name,
     `call:` the callee, `import:` the whole statement, `comment:`/`str:` the node. Every query
     compiles (`every_query_compiles_against_its_grammar`) and every predicate has an
@@ -673,7 +692,7 @@ Decisions recorded in this pass:
 
 | Gap | Rule | Owner decision needed |
 | --- | --- | --- |
-| 192 cargo-vet exemptions are unaudited (179 from adoption, dev-only `roxmltree` for the XML tests, 5 for the optional `tokenizer` feature, 7 for jiff and portable-atomic); publisher trust expires 2027-11-14 | DEPS | review/replace with audits or imports; decide when `vet` becomes required |
+| 193 cargo-vet exemptions are unaudited (179 from adoption, dev-only `roxmltree` for the XML tests, 5 for the optional `tokenizer` feature, 7 for jiff and portable-atomic, `form_urlencoded` 1.2.3 required by the `url` security fix); publisher trust expires 2027-11-14 | DEPS | review/replace with audits or imports; decide when `vet` becomes required |
 | Windows test lane informational; macOS/Windows/`/dev/full` tests not run in CI yet | CI-6 | promote after the first green runs |
 | MCP root confinement is opt-in and lexical (canonical prefix), not race-free | INPUT-5 | set `RDUMP_MCP_ALLOWED_ROOTS` in deployments; OS sandboxing if stronger isolation is needed |
 | Full `rust-oe check` not in GitHub CI (rust-oe-cli is on the private Kellnr registry); CI runs the offline `guidance-lock` subset, which cannot see upstream changes or recompute the config fingerprint | TOOLS | run `cargo xtask guidance` locally before release |

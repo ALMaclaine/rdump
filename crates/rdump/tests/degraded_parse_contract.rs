@@ -141,3 +141,55 @@ fn cli_warns_on_stderr_and_still_succeeds() {
             "rdump: warning: 1 file mostly failed to parse, so semantic matches in it may be missing",
         ));
 }
+
+/// A C++ header (`.h`) fails as C; it is parsed as C++ instead, so C++ predicates find its
+/// definitions and nothing is reported as degraded.
+const CPP_HEADER: &str = "#pragma once\n#include <vector>\n\nnamespace audio {\n\
+template <typename Sample>\nclass Mixer : public Processor\n{\npublic:\n\
+    explicit Mixer (int channels) : channels_ (channels) {}\n\
+    void process (std::vector<Sample>& buffer) override;\n\
+    int channels() const noexcept { return channels_; }\n\
+private:\n    int channels_ = 0;\n    std::vector<std::unique_ptr<Bus>> buses_;\n};\n\
+} // namespace audio\n";
+
+const C_HEADER: &str = "#ifndef MIX_H\n#define MIX_H\nstruct mixer { int channels; };\nstatic inline int mixer_process(struct mixer *m) { return m->channels; }\n#endif\n";
+
+#[test]
+fn cpp_header_with_h_extension_is_parsed_as_cpp() {
+    let temp = tempdir().unwrap();
+    fs::write(temp.path().join("mixer.h"), CPP_HEADER).unwrap();
+    fs::write(temp.path().join("mix.h"), C_HEADER).unwrap();
+
+    let report = SearchRuntime::real_fs()
+        .search_with_stats("class:Mixer & func:channels", &options(temp.path()))
+        .unwrap();
+    let matched: Vec<_> = report
+        .results
+        .iter()
+        .map(|result| result.path.display().to_string())
+        .collect();
+    assert!(
+        matches!(matched.as_slice(), [only] if only.ends_with("mixer.h")),
+        "{matched:?}"
+    );
+    assert_eq!(
+        report.stats.semantic_degraded_parses, 0,
+        "{:?}",
+        report.diagnostics
+    );
+
+    // A real C header keeps the C grammar.
+    let c_report = SearchRuntime::real_fs()
+        .search_with_stats("struct:mixer & func:mixer_process", &options(temp.path()))
+        .unwrap();
+    let c_matched: Vec<_> = c_report
+        .results
+        .iter()
+        .map(|result| result.path.display().to_string())
+        .collect();
+    assert!(
+        matches!(c_matched.as_slice(), [only] if only.ends_with("mix.h")),
+        "{c_matched:?}"
+    );
+    assert_eq!(c_report.stats.semantic_degraded_parses, 0);
+}

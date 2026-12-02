@@ -179,7 +179,7 @@ The storage seam is now explicit:
 | Language | Version | Extensions |
 |----------|---------|------------|
 | Bash | 0.25.1 | .sh, .bash; `.bashrc`, `.bash_profile`, `.bash_login`, `.bash_logout`, `.profile`; extensionless `sh`/`bash`/`dash` shebangs |
-| C | 0.24.1 | .c, .h |
+| C | 0.24.2 | .c, .h (a header that parses better as C++ uses C++) |
 | C# | 0.23.1 | .cs, .csx |
 | C++ | 0.23.4 | .cpp, .cc, .cxx, .c++, .hpp, .hh, .hxx, .h++, .ipp, .inl, .tpp, .tcc |
 | CSS | 0.25.0 | .css |
@@ -195,8 +195,8 @@ The storage seam is now explicit:
 | Python | 0.25.0 | .py, .pyi, .pyw |
 | React (JSX/TSX) | 0.23.2 (TSX grammar) | .jsx, .tsx |
 | Ruby | 0.23.1 | .rb, .rake, .gemspec, .ru |
-| Rust | 0.24.0 | .rs |
-| Scala | 0.26.13 | .scala, .sbt |
+| Rust | 0.24.2 | .rs |
+| Scala | 0.26.14 | .scala, .sbt |
 | SQL | 0.3.13 | .sql (generic, dialect detected); .psql, .pgsql, .mysql |
 | Swift | 0.7.4 | .swift |
 | TypeScript | 0.23.2 | .ts, .mts, .cts |
