@@ -728,7 +728,11 @@ mod tests {
     fn skips_secret_like_files() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("secret.txt");
-        std::fs::write(&path, "aws_secret_access_key=123").unwrap();
+        std::fs::write(
+            &path,
+            "aws_secret_access_key=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        )
+        .unwrap();
 
         let loaded = load_search_content(&path).unwrap();
         assert_eq!(

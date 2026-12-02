@@ -303,6 +303,18 @@ every reported major change is listed here.
 
 ### Behavior changes
 
+- Fewer files are withheld as secret-like (`[content unavailable: secret_like]`). Naming a
+  secret no longer counts: `private_key`, `secret_key`, `aws_secret_access_key`,
+  `aws_access_key_id` and `Authorization: Bearer` now need a credential-shaped value on the
+  same line (at least 20 base64/hex characters with a letter, a digit and a 12-character
+  segment), so crypto sources (`EC_KEY_get0_private_key(...)`), HTTP clients and tests
+  (`Authorization: Bearer ${TOKEN}`, `Bearer secret`) and CI files are searchable again. On a
+  local corpus of 149k text files this cut withheld files from 1,782 to 392; what remains is
+  private-key armor, JWTs and real-looking keys. Detection also widened: AWS access key ids
+  (`AKIA`/`ASIA` + 16) anywhere, typed and spaced assignments (`SECRET_KEY = '...'`,
+  `const AWS_SECRET_ACCESS_KEY: &str = "..."`) and suffixed names (`COSIGN_PRIVATE_KEY_B64=`).
+  A short value such as `secret_key=mykey` is no longer withheld. This is still a heuristic,
+  not a guarantee.
 - `def:` finds where a name is defined whatever the kind, in every language: functions and
   methods, classes, structs, enums, traits, interfaces, protocols, objects, types, modules and
   macros (the union of the language's definition predicates; not `impl` blocks). Rust, Java,

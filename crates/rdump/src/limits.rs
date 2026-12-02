@@ -32,6 +32,26 @@ const PRIVATE_KEY_LABELS: [&str; 7] = [
     "pgp private key block-----",
 ];
 
+/// Names whose assignment to a credential-shaped value marks a secret (lowercase).
+const SECRET_NAMES: [&str; 5] = [
+    "private_key",
+    "secret_key",
+    "secret-key",
+    "aws_secret_access_key",
+    "aws_access_key_id",
+];
+
+/// How far past a secret name, on the same line, an assigned value is looked for.
+const SECRET_VALUE_WINDOW_BYTES: usize = 120;
+
+/// Shortest value accepted as credential-shaped.
+const SECRET_VALUE_MIN_BYTES: usize = 20;
+
+/// Shortest segment (between `_`, `-` and `/`) a credential-shaped value must contain, so that
+/// identifiers such as `cosign_private_key_b64` or paths such as `doc/man3/x509v3_config` are
+/// not taken for random key material.
+const SECRET_VALUE_MIN_SEGMENT_BYTES: usize = 12;
+
 /// Light heuristic to skip obvious secrets before printing them.
 ///
 /// Private keys are matched by their armor header: PKCS#8 (`-----BEGIN PRIVATE KEY-----`),
@@ -41,16 +61,127 @@ const PRIVATE_KEY_LABELS: [&str; 7] = [
 /// JSON Web Tokens are matched by shape (`eyJ` + base64url + `.` + base64url, case-sensitive)
 /// rather than by the bare `eyj` substring, which also occurs in identifiers such as
 /// `keyJson` or `surveyJs`.
+///
+/// AWS access key ids are matched by shape (`AKIA`/`ASIA` + 16 uppercase letters or digits).
+///
+/// A secret name (`private_key`, `secret_key`, `aws_secret_access_key`, ...) or an
+/// `Authorization: Bearer` header counts only when it is given a credential-shaped value: a
+/// run of at least 20 base64/hex characters with a letter, a digit and a 12-character segment.
+/// Merely naming one (`EC_KEY_get0_private_key(key)`, `"Authorization: Bearer ${TOKEN}"`,
+/// `let private_key = load()?`) is common in crypto code, HTTP clients and their tests, and
+/// used to withhold those files.
 pub fn maybe_contains_secret(content: &str) -> bool {
-    let lower = content.to_lowercase();
+    let lower = content.to_ascii_lowercase();
     contains_private_key_header(&lower)
-        || lower.contains("aws_secret_access_key")
-        || lower.contains("aws_access_key_id")
-        || lower.contains("secret_key=")
-        || lower.contains("secret-key=")
-        || lower.contains("authorization: bearer")
-        || lower.contains("private_key")
         || contains_jwt(content)
+        || contains_aws_access_key_id(content)
+        || contains_bearer_credential(&lower)
+        || SECRET_NAMES
+            .iter()
+            .any(|name| contains_assigned_secret(&lower, name))
+}
+
+/// Whether a byte can be part of a credential-shaped value (lowercased base64, base64url, hex).
+fn is_value_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'=' | b'_' | b'-')
+}
+
+/// Whether `value` (a run of [`is_value_byte`]s) looks like key material rather than a word,
+/// identifier or path.
+fn is_credential_shaped(value: &[u8]) -> bool {
+    value.len() >= SECRET_VALUE_MIN_BYTES
+        && value.iter().any(u8::is_ascii_digit)
+        && value.iter().any(u8::is_ascii_alphabetic)
+        && value
+            .split(|byte| matches!(byte, b'_' | b'-' | b'/'))
+            .any(|segment| segment.len() >= SECRET_VALUE_MIN_SEGMENT_BYTES)
+}
+
+/// Whether `bytes`, from `start`, has an `=` or `:` before the end of the line (within
+/// [`SECRET_VALUE_WINDOW_BYTES`]) followed by a credential-shaped value that is not a call or a
+/// path into a module (`name(`, `name::`).
+fn has_assigned_value(bytes: &[u8], start: usize) -> bool {
+    let line = bytes.get(start..).unwrap_or_default();
+    let line = line.split(|byte| *byte == b'\n').next().unwrap_or_default();
+    let window = line.get(..SECRET_VALUE_WINDOW_BYTES).unwrap_or(line);
+    let Some(assign) = window.iter().position(|byte| matches!(byte, b'=' | b':')) else {
+        return false;
+    };
+    let rest = window.get(assign + 1..).unwrap_or_default();
+    let mut index = 0;
+    while let Some(offset) = rest
+        .get(index..)
+        .and_then(|tail| tail.iter().position(|byte| is_value_byte(*byte)))
+    {
+        let value_start = index + offset;
+        let tail = rest.get(value_start..).unwrap_or_default();
+        let len = tail.iter().take_while(|byte| is_value_byte(**byte)).count();
+        let value = tail.get(..len).unwrap_or_default();
+        let after = tail.get(len..).unwrap_or_default();
+        let is_code = after.first() == Some(&b'(') || after.starts_with(b"::");
+        if !is_code && is_credential_shaped(value) {
+            return true;
+        }
+        index = value_start + len.max(1);
+    }
+    false
+}
+
+/// Whether lowercased `lower` assigns a credential-shaped value to `name` (or to an identifier
+/// containing it, such as `cosign_private_key_b64`) on the same line.
+fn contains_assigned_secret(lower: &str, name: &str) -> bool {
+    let bytes = lower.as_bytes();
+    lower.match_indices(name).any(|(start, _)| {
+        let after_name = start + name.len();
+        let suffix = bytes
+            .get(after_name..)
+            .unwrap_or_default()
+            .iter()
+            .take_while(|byte| byte.is_ascii_alphanumeric() || **byte == b'_')
+            .count();
+        let end = after_name + suffix;
+        bytes.get(end) != Some(&b'(') && has_assigned_value(bytes, end)
+    })
+}
+
+/// Whether lowercased `lower` has an `authorization: bearer` header with a credential-shaped
+/// token rather than a placeholder (`${TOKEN}`, `%s`, `secret`).
+fn contains_bearer_credential(lower: &str) -> bool {
+    const HEADER: &str = "authorization: bearer";
+    let bytes = lower.as_bytes();
+    lower.match_indices(HEADER).any(|(start, _)| {
+        let tail = bytes.get(start + HEADER.len()..).unwrap_or_default();
+        let blanks = tail
+            .iter()
+            .take_while(|byte| matches!(byte, b' ' | b'\t'))
+            .count();
+        let tail = tail.get(blanks..).unwrap_or_default();
+        let len = tail.iter().take_while(|byte| is_value_byte(**byte)).count();
+        blanks > 0 && is_credential_shaped(tail.get(..len).unwrap_or_default())
+    })
+}
+
+/// Whether `content` contains an AWS access key id (`AKIA` or `ASIA` + 16 of `A-Z0-9`, not
+/// inside a longer word).
+fn contains_aws_access_key_id(content: &str) -> bool {
+    const ID_BYTES: usize = 20;
+    let bytes = content.as_bytes();
+    let is_id_byte = |byte: &u8| byte.is_ascii_uppercase() || byte.is_ascii_digit();
+    ["AKIA", "ASIA"].iter().any(|prefix| {
+        content.match_indices(prefix).any(|(start, _)| {
+            let before_ok = start
+                .checked_sub(1)
+                .and_then(|prev| bytes.get(prev))
+                .is_none_or(|byte| !byte.is_ascii_alphanumeric());
+            let run = bytes
+                .get(start..)
+                .unwrap_or_default()
+                .iter()
+                .take_while(|byte| is_id_byte(byte))
+                .count();
+            before_ok && run == ID_BYTES
+        })
+    })
 }
 
 /// Whether lowercased `lower` contains a private key's armor header ([`PRIVATE_KEY_LABELS`]).
@@ -169,20 +300,53 @@ mod tests {
     }
 
     #[test]
-    fn test_maybe_contains_secret_aws() {
-        assert!(maybe_contains_secret("aws_secret_access_key=abcd1234"));
-        assert!(maybe_contains_secret("AWS_ACCESS_KEY_ID=AKIA..."));
+    fn assigned_credentials_are_secrets() {
+        for source in [
+            "aws_secret_access_key=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            "const AWS_SECRET_ACCESS_KEY: &str = \"wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\";",
+            "AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE",
+            "key = 'AKIAIOSFODNN7EXAMPLE'",
+            "SECRET_KEY = 'django-insecure-8f3k2j1h9g8f7d6s5a4'",
+            "secret-key=Zk3qP9vX2mL8nR4tW7yB1cD6",
+            "PRIVATE_KEY=0x4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318",
+            "COSIGN_PRIVATE_KEY_B64: \"LS0tLS1CRUdJTiBFTkNSWVBURUQgQ09TSUdO\"",
+            "curl -H \"Authorization: Bearer ghp_1a2b3c4d5e6f7g8h9i0jklmnopqrstuv\" url",
+            "token = \"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sig\"",
+        ] {
+            assert!(maybe_contains_secret(source), "missed: {source}");
+        }
     }
 
     #[test]
-    fn test_maybe_contains_secret_other() {
-        assert!(maybe_contains_secret("secret_key=mykey"));
-        assert!(maybe_contains_secret("secret-key=mykey"));
-        assert!(maybe_contains_secret("Authorization: Bearer token"));
-        assert!(maybe_contains_secret(
-            "token = \"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sig\""
+    fn naming_a_secret_without_a_credential_is_not_a_secret() {
+        for source in [
+            "let private_key = PrivateKeyDer::Pkcs8(der);",
+            "if (!TEST_ptr(priv = EC_KEY_get0_private_key(eckey1)))",
+            "private_key: key_material.private_key_pem,",
+            "required: COSIGN_PRIVATE_KEY_B64 (see docs)",
+            ": \"${COSIGN_PRIVATE_KEY_B64:?cosign_private_key_b64 is required in key mode}\"",
+            "AWS_SECRET_ACCESS_KEY: ${{ secrets.ci_artifacts_secret_access_key }}",
+            "aws_secret_access_key=123",
+            "secret_key=mykey",
+            "curl -H \"Authorization: Bearer ${TOKEN}\" url",
+            "GET / HTTP/1.1\\r\\nAuthorization: Bearer secret\\r\\n",
+            "printf 'Authorization: Bearer %s\\n' \"$api_token\"",
+            "private_key.html: doc/man3/EVP_PKEY_get_private_key.pod",
+            "PAKIAIOSFODNN7EXAMPLE and AKIAIOSFODNN7EXAMPLEX",
+        ] {
+            assert!(!maybe_contains_secret(source), "false positive: {source}");
+        }
+    }
+
+    #[test]
+    fn a_credential_is_only_looked_for_on_the_same_line() {
+        assert!(!maybe_contains_secret(
+            "private_key:\nwJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
         ));
-        assert!(maybe_contains_secret("private_key: xyz"));
+        assert!(!maybe_contains_secret(&format!(
+            "private_key = {}wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            " ".repeat(SECRET_VALUE_WINDOW_BYTES)
+        )));
     }
 
     #[test]
