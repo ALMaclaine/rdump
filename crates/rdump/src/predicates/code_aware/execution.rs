@@ -231,7 +231,7 @@ pub(super) fn execute_captures(
             timed_out = true;
             break;
         }
-        for capture in matched.captures {
+        for capture in matched.captures() {
             let capture_name = usize::try_from(capture.index)
                 .ok()
                 .and_then(|index| query.capture_names().get(index));

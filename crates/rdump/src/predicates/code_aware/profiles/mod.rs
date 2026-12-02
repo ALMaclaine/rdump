@@ -550,7 +550,7 @@ pub(super) fn captures(id: &str, key: &PredicateKey, source: &str) -> Vec<String
     let mut excluded = std::collections::BTreeSet::new();
     let mut matches = cursor.matches(&query, tree.root_node(), source.as_bytes());
     while let Some(found_match) = tree_sitter::StreamingIterator::next(&mut matches) {
-        for capture in found_match.captures {
+        for capture in found_match.captures() {
             let range = (capture.node.start_byte(), capture.node.end_byte());
             if Some(capture.index) == exclude {
                 let _ = excluded.insert(range);
