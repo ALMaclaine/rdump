@@ -39,6 +39,16 @@ pub(super) fn select_language_profile(
         }
     }
 
+    if is_generated_non_source(context) {
+        emit_language_debug(
+            settings,
+            context,
+            "No semantic profile: a generated file that only borrows a source extension."
+                .to_string(),
+        );
+        return Ok(None);
+    }
+
     if extension.eq_ignore_ascii_case("sql") {
         let selected_key = select_sql_profile(settings, context)?;
         if let Some(profile) = profiles::get_profile(&selected_key) {
@@ -225,6 +235,19 @@ fn shebang_profile_key(first_line: &str) -> Option<&'static str> {
 }
 
 /// Bash startup files, which carry neither an extension nor a shebang.
+/// Generated files whose extension names a language they are not written in. CMake writes a
+/// `compiler_depend.ts` timestamp file (a `#` comment line) into every target's build
+/// directory; parsing it as TypeScript is all errors and reports a degraded parse for each one.
+const GENERATED_NON_SOURCE_NAMES: &[&str] = &["compiler_depend.ts"];
+
+fn is_generated_non_source(context: &FileContext) -> bool {
+    context
+        .path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| GENERATED_NON_SOURCE_NAMES.contains(&name))
+}
+
 fn is_shell_startup_file(context: &FileContext) -> bool {
     matches!(
         context.path.file_name().and_then(|name| name.to_str()),

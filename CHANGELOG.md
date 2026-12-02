@@ -286,6 +286,9 @@ every reported major change is listed here.
   C++, and the parse with fewer error bytes is used, so `class:`, `namespace:` and the other
   C++ predicates work on C++ headers. Clean C headers are parsed once, as before. On a local
   corpus of 195k files this removed about 3,800 of 8,600 mostly-error reports.
+- CMake's `compiler_depend.ts` timestamp files (a `#` comment, written into every target's
+  build directory) are no longer parsed as TypeScript, so they no longer each report a
+  mostly-error parse. Other predicates (`contains:`, `path:` and so on) still see them.
 
 ### Dependencies
 

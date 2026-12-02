@@ -193,3 +193,46 @@ fn cpp_header_with_h_extension_is_parsed_as_cpp() {
     );
     assert_eq!(c_report.stats.semantic_degraded_parses, 0);
 }
+
+/// CMake's `compiler_depend.ts` timestamp file is not TypeScript: it gets no semantic parse,
+/// so it is neither matched nor reported, while a real `.ts` file beside it still is.
+#[test]
+fn cmake_compiler_depend_ts_is_not_parsed_as_typescript() {
+    let temp = tempdir().unwrap();
+    let build = temp.path().join("build/CMakeFiles/app.dir");
+    fs::create_dir_all(&build).unwrap();
+    fs::write(
+        build.join("compiler_depend.ts"),
+        "# CMAKE generated file: DO NOT EDIT!\n# Timestamp file for compiler generated dependencies management for app.\n",
+    )
+    .unwrap();
+    fs::write(
+        temp.path().join("app.ts"),
+        "export function start(): void {}\n",
+    )
+    .unwrap();
+
+    let report = SearchRuntime::real_fs()
+        .search_with_stats(
+            "comment:CMAKE | func:start",
+            &SearchOptions {
+                no_ignore: true,
+                ..options(temp.path())
+            },
+        )
+        .unwrap();
+    let matched: Vec<_> = report
+        .results
+        .iter()
+        .map(|result| result.path.display().to_string())
+        .collect();
+    assert!(
+        matches!(matched.as_slice(), [only] if only.ends_with("app.ts")),
+        "{matched:?}"
+    );
+    assert_eq!(
+        report.stats.semantic_degraded_parses, 0,
+        "{:?}",
+        report.diagnostics
+    );
+}
