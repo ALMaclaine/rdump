@@ -56,7 +56,7 @@ toml = "1.0.6"
 # `--format find` times. `tzdb-zoneinfo` reads the system tzdb; `tzdb-bundle-platform` bundles
 # one only where the platform has none (Windows, wasm).
 jiff = { version = "0.2.38", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
-tree-sitter = "0.26.6"
+tree-sitter = "0.27.2"
 tree-sitter-c = "0.24.1"
 tree-sitter-cpp = "0.23.4"
 tree-sitter-rust = "0.24.0"

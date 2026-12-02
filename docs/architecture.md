@@ -165,7 +165,7 @@ The storage seam is now explicit:
 | Parser | pest | 2.8.3 | RQL grammar |
 | Parallelism | rayon | 1.11.0 | Multi-core execution |
 | File Discovery | ignore | 0.4.25 | Directory traversal |
-| Code Parsing | tree-sitter | 0.26.6 | AST generation |
+| Code Parsing | tree-sitter | 0.27.2 | AST generation |
 | Highlighting | syntect | 5.3.0 | Syntax highlighting |
 | Regex | regex | 1.12.2 | Pattern matching |
 | Serialization | serde | 1.0.228 | Data serialization |

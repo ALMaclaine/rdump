@@ -259,7 +259,7 @@ fn collect_definitions(
         while let Some(matched) = query_matches.next() {
             names.extend(
                 matched
-                    .captures
+                    .captures()
                     .iter()
                     .filter(|capture| capture.index == match_index)
                     .map(|capture| (rank, key, capture.node)),
