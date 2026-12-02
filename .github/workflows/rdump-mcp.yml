@@ -395,13 +395,15 @@ jobs:
           else
             sum() { shasum -a 256 "$@"; }
           fi
+          # The license texts ship next to each binary, at the archive root.
+          cp LICENSE-MIT LICENSE-APACHE dist/
           for bin in rdump rdump-mcp; do
             cp "target/$TARGET/release/$bin$BIN_EXT" "dist/$bin$BIN_EXT"
             archive="$bin-$TAG-$TARGET.$ARCHIVE_EXT"
             if [ "$ARCHIVE_EXT" = zip ]; then
-              7z a "dist/$archive" "./dist/$bin$BIN_EXT"
+              7z a "dist/$archive" "./dist/$bin$BIN_EXT" ./dist/LICENSE-MIT ./dist/LICENSE-APACHE
             else
-              tar -czf "dist/$archive" -C dist "$bin$BIN_EXT"
+              tar -czf "dist/$archive" -C dist "$bin$BIN_EXT" LICENSE-MIT LICENSE-APACHE
             fi
             # Digest recorded by the job that built the archive; publish verifies it.
             (cd dist && sum "$archive" > "$archive.sha256")

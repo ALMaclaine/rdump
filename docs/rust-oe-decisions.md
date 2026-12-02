@@ -39,6 +39,11 @@ exceptions, and gaps live here.
   A `RUSTUP_TOOLCHAIN` environment override (seen on the maintainer's shell: `1.96.1`) defeats
   the pin; unset it in this repo.
 - `Cargo.lock` is committed; required lanes use `--locked`.
+- License: `MIT OR Apache-2.0` (owner decision, 2026-12-02), declared once in
+  `[workspace.package]`. `LICENSE-MIT` and `LICENSE-APACHE` at the root are the edited copies;
+  each crate directory holds identical copies so `cargo package` ships them, and the release
+  archives carry them next to the binary. `cargo xtask package-contents` fails if a package
+  lacks them or a copy differs.
 - Features: `cargo xtask features` checks `rdump` with default (`cli`), `--no-default-features`,
   and `--no-default-features --features async`; other lanes use `--all-features`.
   Test targets that need a feature declare `required-features` (`api_exports`, `async_api`).
@@ -726,6 +731,5 @@ Decisions recorded in this pass:
 | SIGINT/SIGTERM during `-o` leaves the uniquely named `.partial` file behind (the destination is intact); neither binary installs signal handlers | CLI-5 | accepted (proposed default in `docs/rust-oe-coverage.md`); a handler would add a dependency |
 | CLI default (interactive profile) has no execution deadline, so adversarial source can run a semantic predicate for minutes | standards §3 | accepted; use `--execution-budget-ms` / `--execution-profile agent` on untrusted trees |
 | The fuzz graph is checked by cargo-deny (`deny-fuzz.toml`) but not cargo-vet (fuzz-only crates: `arbitrary`, `libfuzzer-sys`) | DEPS | accepted |
-| No LICENSE file although every crate declares `license = "MIT"`; packages and release archives ship without the notice | standards §1 | **owner**: add `LICENSE` with the copyright holder line |
 | CLI templates (`--template`, minijinja) for custom rendering | API | deferred past 0.2.0 (2026-11-16): pack + `--pack-instructions`, `--format json \| jq` and `rdump::render::Renderer` cover the uses; templates would freeze contract field names a second time and add a dependency. Additive, so it can land in a minor release if users ask |
 | chrono (RUSTSEC-2026-0543, unmaintained) remains only in rdump-mcp's graph, through turbomcp -> schemars (`chrono04`); the deny ignore stays for that path | DEPS | drop the ignore when turbomcp no longer pulls chrono |

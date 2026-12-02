@@ -13,6 +13,9 @@
 //!   by `cargo test`, so they may default to the repository root.
 //!
 //! Workspace-only tests are kept out of the package with `exclude` in the crate manifest.
+//!
+//! Every package must also ship the license texts (`LICENSE-MIT`, `LICENSE-APACHE`), and its
+//! copies must be identical to the repository root's, which are the ones edited.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -25,6 +28,9 @@ const CRATES: [(&str, &str); 3] = [
     ("rdump", "crates/rdump"),
     ("rdump-mcp", "crates/rdump-mcp"),
 ];
+
+/// License texts every package ships, copied from the repository root.
+const LICENSE_FILES: [&str; 2] = ["LICENSE-MIT", "LICENSE-APACHE"];
 
 /// Files cargo adds to every package itself.
 const CARGO_GENERATED: [&str; 3] = [".cargo_vcs_info.json", "Cargo.toml.orig", "Cargo.lock"];
@@ -51,6 +57,7 @@ pub fn check(sh: &Shell, root: &Path) -> Result<(), ()> {
         problems.extend(
             package_problems(&root.join(dir), &files)
                 .into_iter()
+                .chain(license_problems(root, &root.join(dir), &files))
                 .map(|problem| format!("{package}: {problem}")),
         );
     }
@@ -80,6 +87,25 @@ fn package_problems(crate_dir: &Path, files: &BTreeSet<PathBuf>) -> Vec<String> 
         }
     }
     problems
+}
+
+/// Missing or stale license texts in the package in `crate_dir` whose files are `files`.
+fn license_problems(root: &Path, crate_dir: &Path, files: &BTreeSet<PathBuf>) -> Vec<String> {
+    LICENSE_FILES
+        .iter()
+        .filter_map(|name| {
+            if !files.contains(Path::new(name)) {
+                return Some(format!(
+                    "{name} is not in the package; copy it from the root"
+                ));
+            }
+            let same = fs::read(root.join(name))
+                .ok()
+                .zip(fs::read(crate_dir.join(name)).ok())
+                .is_some_and(|(root_text, crate_text)| root_text == crate_text);
+            (!same).then(|| format!("{name} differs from the root's; copy it from the root"))
+        })
+        .collect()
 }
 
 fn is_hidden(file: &Path) -> bool {
@@ -251,5 +277,31 @@ mod tests {
             Some(PathBuf::from("docs/a.md"))
         );
         assert_eq!(normalize(Path::new("tests/../../x")), None);
+    }
+
+    #[test]
+    fn packages_must_ship_the_root_license_texts() {
+        let base = std::env::temp_dir().join(format!("xtask-licenses-{}", std::process::id()));
+        let crate_dir = base.join("crates/a");
+        fs::create_dir_all(&crate_dir).unwrap();
+        for name in LICENSE_FILES {
+            fs::write(base.join(name), name).unwrap();
+            fs::write(crate_dir.join(name), name).unwrap();
+        }
+        let both = files(&["Cargo.toml", "LICENSE-MIT", "LICENSE-APACHE"]);
+        assert!(license_problems(&base, &crate_dir, &both).is_empty());
+
+        let missing = license_problems(&base, &crate_dir, &files(&["LICENSE-MIT"]));
+        assert_eq!(
+            missing,
+            ["LICENSE-APACHE is not in the package; copy it from the root"]
+        );
+
+        fs::write(crate_dir.join("LICENSE-MIT"), "edited").unwrap();
+        assert_eq!(
+            license_problems(&base, &crate_dir, &both),
+            ["LICENSE-MIT differs from the root's; copy it from the root"]
+        );
+        fs::remove_dir_all(&base).unwrap();
     }
 }

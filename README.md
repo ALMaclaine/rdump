@@ -791,7 +791,7 @@ Adding support for a new language is possible if there is a tree-sitter grammar 
 
 ---
 
-## 10. Troubleshooting & FAQ
+## 11. Troubleshooting & FAQ
 - **Q: My query is slow! Why?**
     - A: You are likely starting with an expensive predicate like `contains` or a semantic one. Always try to filter by `ext:`, `path:`, or `name:` first to reduce the number of files that need to be read and parsed.
 - **Q: `rdump` isn't finding a file I know is there.**
@@ -801,7 +801,7 @@ Adding support for a new language is possible if there is a tree-sitter grammar 
 
 ---
 
-## 11. Performance Benchmarks
+## 12. Performance Benchmarks
 (Illustrative) `rdump` is designed for accuracy and expressiveness, but it's still fast. On a large codebase (e.g., the Linux kernel):
 - `ripgrep "some_string"`: ~0.1s
 - `rdump search "contains:some_string"`: ~0.5s
@@ -811,7 +811,7 @@ Adding support for a new language is possible if there is a tree-sitter grammar 
 
 ---
 
-## 12. Appendices
+## 13. Appendices
 
 ### Appendix A: RQL Grammar (EBNF)
 
@@ -1305,10 +1305,19 @@ rdump search "ext:rs" --format=markdown # Slower, full content
 
 ---
 
-## 13. Contributing
+## 14. Contributing
 Contributions are welcome! Please check the [GitHub Issues](https://github.com/almaclaine/rdump/issues).
 
 ---
 
-## 14. License
-This project is licensed under the **MIT License**.
+## 15. License
+This project is licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or <https://www.apache.org/licenses/LICENSE-2.0>)
+- MIT license ([LICENSE-MIT](LICENSE-MIT) or <https://opensource.org/licenses/MIT>)
+
+at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in
+this project by you, as defined in the Apache-2.0 license, shall be dual licensed as above,
+without any additional terms or conditions.

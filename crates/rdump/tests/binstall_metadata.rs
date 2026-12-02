@@ -32,6 +32,12 @@ fn binstall_metadata_matches_the_release_archives() {
         "archived binaries changed"
     );
     assert!(
+        workflow.contains(
+            "tar -czf \"dist/$archive\" -C dist \"$bin$BIN_EXT\" LICENSE-MIT LICENSE-APACHE"
+        ) && workflow.contains("./dist/LICENSE-MIT ./dist/LICENSE-APACHE"),
+        "release archives must carry the license texts"
+    );
+    assert!(
         release.contains("TAG=\"v$VERSION\""),
         "tag convention changed"
     );

@@ -311,6 +311,13 @@ every reported major change is listed here.
 - `url` 2.5.8 -> 2.5.9 for RUSTSEC-2026-0592 (stack overflow in `Url::origin()` on nested
   `blob:` URLs), reached through the MCP server's dependencies.
 
+### Licensing
+
+- rdump, rdump-contracts and rdump-mcp are now dual-licensed under MIT OR Apache-2.0 (was
+  MIT only, declared but never shipped with a license text). `LICENSE-MIT` and
+  `LICENSE-APACHE` are in the repository, in every published package and in every release
+  archive.
+
 ### Behavior changes
 
 - Fewer files are withheld as secret-like (`[content unavailable: secret_like]`). Naming a

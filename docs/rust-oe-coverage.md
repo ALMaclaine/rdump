@@ -26,8 +26,8 @@ Found while building this matrix in the fifth pass. Each was reproduced with the
 binaries at `345b969`.
 
 **Status:** D1 (private keys), D2 (panic text), D4 (env parsing) and D6 (fuzz determinism) are
-fixed; D5 needed no change (`rayon` is a dev-dependency); D3 (signals) is accepted and D7
-(LICENSE) is an owner action, both in the decisions doc's open-gaps table.
+fixed; D5 needed no change (`rayon` is a dev-dependency); D3 (signals) is accepted, in the decisions doc's open-gaps table; D7 (LICENSE) is fixed
+(2026-12-02: dual MIT/Apache-2.0).
 
 | # | Rule | Defect | Evidence |
 | --- | --- | --- | --- |
@@ -37,7 +37,7 @@ fixed; D5 needed no change (`rayon` is a dev-dependency); D3 (signals) is accept
 | D4 | §9 configuration | **defect (low):** every numeric `RDUMP_*` variable is parsed with `.parse().ok()` and silently falls back to the default when invalid (`RDUMP_MAX_SEARCH_MILLIS=5s` means *no budget*; `RDUMP_MCP_MAX_EXECUTION_BUDGET_MS=60s` means 600 s) | `crates/rdump/src/engine.rs:580-584`, `crates/rdump-mcp/src/lib.rs:1401-1405` and siblings |
 | D5 | §1, DEPS | **defect (low):** `rayon` is a normal dependency of `rdump` but is used only by `tests/thread_safety.rs` and `examples/streaming_search.rs` (`src/lib.rs`/`main.rs` only `use rayon as _;`). Every library consumer builds it | `grep -rn 'rayon::' crates/` |
 | D6 | FUZZ-2 | **defect:** `fuzz_targets/preset_expansion.rs` writes a temp project and calls `load_config_report_for_dir`, which also reads the host's global config; the harness is neither side-effect free nor deterministic | fixed in the fifth pass (explicit-config API for the harness) |
-| D7 | §1 | **defect:** no license file in the repository, the three packages, or release archives although all declare `license = "MIT"` | open: needs the owner's copyright line |
+| D7 | §1 | **defect:** no license file in the repository, the three packages, or release archives although all declare `license = "MIT"` | fixed 2026-12-02: `LICENSE-MIT` and `LICENSE-APACHE` at the root and in every package (`license = "MIT OR Apache-2.0"`) and release archive; `cargo xtask package-contents` keeps the copies identical |
 
 ## CLI failure reporting (CLI)
 
@@ -162,7 +162,7 @@ fixed; D5 needed no change (`rayon` is a dev-dependency); D3 (signals) is accept
 
 | Section | Status | Where / decision |
 | --- | --- | --- |
-| §1 toolchain/package | partial (D7) | edition 2024, resolver 3, MSRV, lockfile, fmt, `[workspace.lints]`, `cargo publish --dry-run` in `smoke`, build-script and proc-macro allow-lists, `cargo xtask package-contents` (no hidden files, no include or test reading outside the package; seventh pass found a developer-local `.claude/` file in published 0.1.11), lower bounds checked by `minimal-versions`. Gap: license file (D7, owner) |
+| §1 toolchain/package | covered | edition 2024, resolver 3, MSRV, lockfile, fmt, `[workspace.lints]`, `cargo publish --dry-run` in `smoke`, build-script and proc-macro allow-lists, `cargo xtask package-contents` (no hidden files, no include or test reading outside the package; seventh pass found a developer-local `.claude/` file in published 0.1.11), lower bounds checked by `minimal-versions`. License texts in every package and archive (D7, fixed) |
 | §2 API/docs | implemented | crate docs, doctests, `# Errors`, docs.rs `all-features`, READMEs rewritten with a compiled options snippet |
 | §3 safety/FFI/concurrency | implemented | safe-only; async shutdown and cancellation above |
 | §4 verification/perf | implemented | see TEST, FUZZ, PERF. Language queries: every query compiles against its grammar (`every_query_compiles_against_its_grammar`) and every predicate of every profile has an exact-capture test with negative cases (`profiles/*.rs` test modules), plus end-to-end checks in `language_predicates_contract.rs`; `def:` equals the union of the definition predicates in every language (`def_is_the_union_of_the_definition_predicates_in_every_language`); `modified:` parsing and find time formatting have zone-explicit unit tests (DST gap and fold, midnight transitions, leap second, LMT rounding, range limits) and subprocess `TZ` tests (`modified_predicate.rs`) |
@@ -208,6 +208,6 @@ fixed; D5 needed no change (`rayon` is a dev-dependency); D3 (signals) is accept
 Counted over every rule row above, excluding the defects table and the `§9 activation` pointer
 row; a row whose status mentions "partial" (including "partial / accepted") counts as partial.
 Re-counted after the sixth-pass merge (was 42 / 34 / 1 / 18). The remaining partial rows are
-owner actions (LICENSE, vet exemptions, repository settings), recorded accepted risks
+owner actions (vet exemptions, repository settings), recorded accepted risks
 (INPUT-5 races, heuristic secret withholding, untested `x86_64-apple-darwin`), or measurement
 not yet in place (MCP latency).

@@ -13,4 +13,4 @@ Most users want the [`rdump`](https://crates.io/crates/rdump) crate (search engi
 or [`rdump-mcp`](https://crates.io/crates/rdump-mcp) (MCP stdio server) rather than this
 crate directly.
 
-License: MIT
+License: MIT OR Apache-2.0
