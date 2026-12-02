@@ -128,9 +128,90 @@ pub(crate) fn compile_semantic_pattern(
     }
 }
 
+/// Percentage of a file's bytes inside parse-error nodes above which its parse is reported
+/// as degraded: most of the file is then invisible to semantic queries.
+const DEGRADED_PARSE_ERROR_PERCENT: usize = 50;
+
 /// Parse the file for `profile_key`, falling back to generic SQL when a dialect-specific
 /// SQL parse fails or reports syntax errors.
+///
+/// A fresh tree that is mostly parse errors is counted in telemetry and reported as a
+/// [`SemanticDegraded`](crate::content::DiagnosticKind::SemanticDegraded) warning, so
+/// matches lost to a grammar limitation are visible instead of silently missing.
 pub(super) fn resolve_execution_plan(
+    context: &mut FileContext,
+    profile_key: String,
+    profile: &'static profiles::LanguageProfile,
+    settings: &CodeAwareSettings,
+) -> Result<Option<ExecutionPlan>> {
+    let plan = parse_execution_plan(context, profile_key, profile, settings)?;
+    if let Some(plan) = &plan
+        && context.first_tree_quality_check()
+    {
+        report_degraded_parse(context, plan, settings);
+    }
+    Ok(plan)
+}
+
+/// Bytes covered by the outermost `ERROR` nodes of `tree` (nested errors are not counted
+/// twice). Zero-width `MISSING` nodes cover nothing.
+fn error_bytes(tree: &Tree) -> usize {
+    let root = tree.root_node();
+    if !root.has_error() {
+        return 0;
+    }
+    let mut total = 0usize;
+    let mut cursor = root.walk();
+    loop {
+        let node = cursor.node();
+        if node.is_error() {
+            total = total.saturating_add(node.byte_range().len());
+        } else if node.has_error() && cursor.goto_first_child() {
+            continue;
+        }
+        // Next sibling, or climb until one exists.
+        loop {
+            if cursor.goto_next_sibling() {
+                break;
+            }
+            if !cursor.goto_parent() {
+                return total;
+            }
+        }
+    }
+}
+
+/// Warn when more than [`DEGRADED_PARSE_ERROR_PERCENT`]% of the file is inside parse errors.
+fn report_degraded_parse(
+    context: &mut FileContext,
+    plan: &ExecutionPlan,
+    settings: &CodeAwareSettings,
+) {
+    let len = plan.tree.root_node().byte_range().len();
+    if len == 0 {
+        return;
+    }
+    // File content is bounded by MAX_FILE_SIZE, far below usize::MAX / 100.
+    let percent = error_bytes(&plan.tree).saturating_mul(100) / len;
+    if percent <= DEGRADED_PARSE_ERROR_PERCENT {
+        return;
+    }
+    if let Some(telemetry) = &settings.telemetry {
+        telemetry.record_degraded_parse(&plan.profile_key);
+    }
+    let diagnostic = crate::content::SearchDiagnostic::semantic_degraded(
+        context.display_path.clone(),
+        format!(
+            "{percent}% of {} did not parse as {}; semantic matches in it may be missing \
+             (often a grammar limitation, not a problem with the file)",
+            context.display_path.display(),
+            plan.profile_key
+        ),
+    );
+    context.push_diagnostic(diagnostic);
+}
+
+fn parse_execution_plan(
     context: &mut FileContext,
     profile_key: String,
     profile: &'static profiles::LanguageProfile,

@@ -512,6 +512,8 @@ impl SearchRequestPager {
             tree_cache_misses: engine_stats.tree_cache_misses,
             semaphore_wait_millis: engine_stats.semaphore_wait_millis,
             semantic_parse_failures_by_language: engine_stats.semantic_parse_failures_by_language,
+            semantic_degraded_parses: engine_stats.semantic_degraded_parses,
+            semantic_degraded_parses_by_language: engine_stats.semantic_degraded_parses_by_language,
             directory_hotspots: engine_stats.directory_hotspots,
         };
 

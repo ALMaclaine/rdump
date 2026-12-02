@@ -447,6 +447,9 @@ impl SearchRawIterator {
         self.stats.semantic_budget_exhaustions = self.semantic_telemetry.budget_exhaustions();
         self.stats.semantic_parse_failures_by_language =
             self.semantic_telemetry.parse_failures_by_language();
+        self.stats.semantic_degraded_parses = self.semantic_telemetry.total_degraded_parses();
+        self.stats.semantic_degraded_parses_by_language =
+            self.semantic_telemetry.degraded_parses_by_language();
         self.stats.tree_cache_hits = self.semantic_telemetry.tree_cache_hits();
         self.stats.tree_cache_misses = self.semantic_telemetry.tree_cache_misses();
         let (cache_hits_after, cache_misses_after) =

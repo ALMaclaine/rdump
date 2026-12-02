@@ -44,6 +44,9 @@ pub enum DiagnosticKind {
     PathResolutionFallback,
     /// Semantic evaluation was skipped for a file.
     SemanticSkip,
+    /// The file's syntax tree was mostly parse errors (often a grammar limitation), so
+    /// semantic predicates ran but may have missed definitions, calls or other matches.
+    SemanticDegraded,
     /// Explanation of language-profile selection (emitted with language debugging).
     LanguageSelection,
     /// SQL dialect heuristic trace (emitted with SQL tracing).
@@ -164,6 +167,17 @@ impl SearchDiagnostic {
         Self::new(
             DiagnosticLevel::Warn,
             DiagnosticKind::SemanticSkip,
+            message,
+            Some(path.into()),
+        )
+    }
+
+    /// Warn-level [`DiagnosticKind::SemanticDegraded`].
+    #[must_use]
+    pub fn semantic_degraded(path: impl Into<PathBuf>, message: impl Into<String>) -> Self {
+        Self::new(
+            DiagnosticLevel::Warn,
+            DiagnosticKind::SemanticDegraded,
             message,
             Some(path.into()),
         )

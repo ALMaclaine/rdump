@@ -345,6 +345,11 @@ fn no_results_hint(report: &crate::SearchReport) -> String {
             "semantic parsing failed for {} file(s).",
             report.stats.semantic_parse_failures
         )
+    } else if report.stats.semantic_degraded_parses > 0 {
+        format!(
+            "{} file(s) mostly failed to parse, so their semantic matches may be missing.",
+            report.stats.semantic_degraded_parses
+        )
     } else {
         "surviving files did not produce true content or semantic matches.".to_string()
     }

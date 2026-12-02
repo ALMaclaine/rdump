@@ -64,6 +64,9 @@ struct Completeness {
     /// Entries beyond the default depth limit (not searched). Counted only when the caller
     /// did not choose `--max-depth`, where the cut-off is the request rather than a gap.
     depth_skipped: usize,
+    /// Files whose syntax tree was mostly parse errors: searched, but their semantic
+    /// matches may be missing. Reported on stderr without changing the status.
+    semantic_degraded: usize,
     /// Estimated tokens of the output, when `--token-budget` was given.
     estimated_tokens: Option<usize>,
 }
@@ -91,6 +94,7 @@ impl Completeness {
             semantic_exhausted: 0,
             unreadable_entries: 0,
             depth_skipped: 0,
+            semantic_degraded: 0,
             estimated_tokens: None,
         }
     }
@@ -131,6 +135,7 @@ impl Completeness {
             status: response.status,
             errors: response.errors.len(),
             truncation_reason: response.truncation_reason.clone(),
+            semantic_degraded: stats.semantic_degraded_parses,
             ..Self::full()
         }
         .with_gaps(Gaps {
@@ -159,6 +164,7 @@ impl Completeness {
         Self {
             status,
             errors,
+            semantic_degraded: report.stats.semantic_degraded_parses,
             ..Self::full()
         }
         .with_gaps(Gaps {
@@ -184,6 +190,16 @@ impl Completeness {
         }
     }
 
+    /// Names the files whose parse was mostly errors.
+    fn degraded_clause(&self) -> String {
+        let count = self.semantic_degraded;
+        let plural = if count == 1 { "" } else { "s" };
+        format!(
+            "{count} file{plural} mostly failed to parse, so semantic matches in {} may be missing",
+            if count == 1 { "it" } else { "them" }
+        )
+    }
+
     /// Whether results are missing, rather than present with content withheld by policy.
     fn missing_results(&self) -> bool {
         self.errors > 0
@@ -193,10 +209,16 @@ impl Completeness {
             || self.depth_skipped > 0
     }
 
-    /// The one-line stderr summary, or `None` for a full success.
+    /// The one-line stderr summary, or `None` for a full success with no mostly-error
+    /// parses.
     fn summary(&self, output: Option<&Path>) -> Option<String> {
         if self.status == SearchStatus::FullSuccess {
-            return None;
+            return (self.semantic_degraded > 0).then(|| {
+                format!(
+                    "rdump: warning: {}; set RDUMP_LOG_DIAGNOSTICS=1 or use --format json for details",
+                    self.degraded_clause()
+                )
+            });
         }
         let status = serde_json::to_value(self.status)
             .ok()
@@ -250,6 +272,9 @@ impl Completeness {
                 if self.depth_skipped == 1 { "y" } else { "ies" },
                 crate::limits::DEFAULT_MAX_DEPTH
             );
+        }
+        if self.semantic_degraded > 0 {
+            let _infallible = write!(line, "; {}", self.degraded_clause());
         }
         if self.missing_results() {
             line.push(')');

@@ -269,6 +269,19 @@ every reported major change is listed here.
   statements with their keywords. `search --help` lists `module:`, `object:` and `protocol:`.
   A shebang behind a UTF-8 byte-order mark selects its language.
 
+### Added: mostly-error parses are reported
+
+- A file whose syntax tree is more than half parse errors (usually a grammar limitation, such
+  as tree-sitter-bash losing the rest of a script after `"${var%]}"`, upstream issue #285) used
+  to be searched silently, so its definitions and calls were just missing. It is now counted in
+  `stats.semantic_degraded_parses` and `semantic_degraded_parses_by_language` (library and
+  `rdump-contracts` `SearchStats`; struct literals must name the new fields), gets a
+  warn-level `semantic_degraded` diagnostic (new `DiagnosticKind::SemanticDegraded`), and the
+  CLI prints `rdump: warning: N file(s) mostly failed to parse, so semantic matches in them may
+  be missing` on stderr. The status and exit code do not change: the file was searched, and
+  its matches are a best effort rather than unexamined. `query explain` names it as the likely
+  cause of an empty result.
+
 ### Behavior changes
 
 - `def:` finds where a name is defined whatever the kind, in every language: functions and

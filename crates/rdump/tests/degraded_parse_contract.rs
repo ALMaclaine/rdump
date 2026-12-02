@@ -1,0 +1,143 @@
+//! A file whose syntax tree is mostly parse errors is reported, not silently searched.
+//!
+//! The fixture is tree-sitter-bash's unmatched `]` inside a quoted `${…}` pattern
+//! (upstream issue #285): bash reads `"${var%]}"` fine, but the grammar loses the rest of
+//! the file, so `func:` finds nothing after that line. The search still runs and keeps
+//! its status; the file is counted in `semantic_degraded_parses` and gets a
+//! `semantic_degraded` warning, and the CLI says so on stderr.
+#![cfg(test)]
+
+#[path = "support/isolated.rs"]
+#[allow(
+    dead_code,
+    reason = "each test crate uses a subset of the spawn helpers"
+)]
+mod isolated;
+#[path = "support/linked_deps.rs"]
+mod linked_deps;
+
+use predicates::prelude::*;
+use rdump::content::DiagnosticKind;
+use rdump::{SearchOptions, SearchRuntime};
+use std::fs;
+use std::path::Path;
+use tempfile::tempdir;
+
+const FUNCTIONS: &str =
+    "first() { echo one; }\nsecond() { echo two; }\nthird() { first; second; }\n";
+
+fn write_scripts(root: &Path) {
+    fs::write(
+        root.join("broken.sh"),
+        format!("#!/bin/bash\nx=\"${{var%]}}\"\n{FUNCTIONS}"),
+    )
+    .unwrap();
+    fs::write(root.join("clean.sh"), format!("#!/bin/bash\n{FUNCTIONS}")).unwrap();
+}
+
+fn options(root: &Path) -> SearchOptions {
+    SearchOptions {
+        root: root.to_path_buf(),
+        ..SearchOptions::default()
+    }
+}
+
+fn degraded_paths(report: &rdump::SearchReport) -> Vec<String> {
+    report
+        .diagnostics
+        .iter()
+        .filter(|diagnostic| diagnostic.kind == DiagnosticKind::SemanticDegraded)
+        .filter_map(|diagnostic| diagnostic.path.as_ref())
+        .map(|path| path.display().to_string())
+        .collect()
+}
+
+#[test]
+fn mostly_error_parse_is_counted_and_reported_once() {
+    let temp = tempdir().unwrap();
+    write_scripts(temp.path());
+
+    // Two semantic predicates reuse each file's tree; the parse is still reported once.
+    let report = SearchRuntime::real_fs()
+        .search_with_stats("func:third | call:second", &options(temp.path()))
+        .unwrap();
+
+    let matched: Vec<_> = report
+        .results
+        .iter()
+        .map(|result| result.path.display().to_string())
+        .collect();
+    assert!(
+        matched.iter().all(|path| !path.ends_with("broken.sh")),
+        "the grammar loses broken.sh's functions: {matched:?}"
+    );
+    assert!(matched.iter().any(|path| path.ends_with("clean.sh")));
+
+    assert_eq!(
+        report.stats.semantic_degraded_parses, 1,
+        "{:?}",
+        report.stats
+    );
+    assert_eq!(
+        report.stats.semantic_degraded_parses_by_language.get("sh"),
+        Some(&1)
+    );
+    let paths = degraded_paths(&report);
+    assert!(
+        matches!(paths.as_slice(), [only] if only.ends_with("broken.sh")),
+        "{paths:?} / {:?}",
+        report.diagnostics
+    );
+    assert_eq!(
+        report.status(),
+        rdump::contracts::SearchStatus::FullSuccess,
+        "a degraded parse is reported without changing the status"
+    );
+}
+
+#[test]
+fn clean_and_mildly_broken_files_are_not_reported() {
+    let temp = tempdir().unwrap();
+    fs::write(
+        temp.path().join("clean.sh"),
+        format!("#!/bin/bash\n{FUNCTIONS}"),
+    )
+    .unwrap();
+    // A local error that tree-sitter recovers from leaves most of the file intact.
+    fs::write(
+        temp.path().join("local.rs"),
+        "fn ok() {}\nfn broken( {}\nfn also_ok() {}\nfn more() {}\nfn fine() {}\n",
+    )
+    .unwrap();
+
+    let report = SearchRuntime::real_fs()
+        .search_with_stats("func:ok | func:third", &options(temp.path()))
+        .unwrap();
+
+    assert_eq!(
+        report.stats.semantic_degraded_parses, 0,
+        "{:?}",
+        report.stats
+    );
+    assert!(
+        degraded_paths(&report).is_empty(),
+        "{:?}",
+        report.diagnostics
+    );
+}
+
+#[test]
+fn cli_warns_on_stderr_and_still_succeeds() {
+    let temp = tempdir().unwrap();
+    write_scripts(temp.path());
+
+    let _assert = isolated::rdump()
+        .current_dir(temp.path())
+        .args(["search", "func:third"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("clean.sh"))
+        .stderr(predicate::str::contains(
+            "rdump: warning: 1 file mostly failed to parse, so semantic matches in it may be missing",
+        ));
+}

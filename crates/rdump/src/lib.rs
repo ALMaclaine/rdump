@@ -927,6 +927,11 @@ pub struct SearchStats {
     pub semaphore_wait_millis: u64,
     /// Semantic parse failures keyed by language name.
     pub semantic_parse_failures_by_language: BTreeMap<String, usize>,
+    /// Files whose syntax tree was mostly parse errors, so semantic matches in them may be
+    /// missing (each also gets a `semantic_degraded` warning diagnostic).
+    pub semantic_degraded_parses: usize,
+    /// Mostly-error parses keyed by language id.
+    pub semantic_degraded_parses_by_language: BTreeMap<String, usize>,
     /// Top-level directories with the most candidates (at most 10, descending).
     pub directory_hotspots: Vec<rdump_contracts::DirectoryHotspot>,
 }

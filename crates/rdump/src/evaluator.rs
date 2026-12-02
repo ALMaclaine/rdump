@@ -61,6 +61,8 @@ pub struct FileContext {
     parse_permit: Option<crate::parse_gate::ParsePermit>,
     /// Language key for the cached tree (used to reparse when dialect changes).
     tree_language_key: Option<String>,
+    /// Whether the cached tree's error coverage has been checked (once per parse).
+    tree_quality_checked: bool,
     /// Cached SQL dialect/profile key chosen for this file.
     sql_profile_key: Option<String>,
     diagnostics: Vec<SearchDiagnostic>,
@@ -108,6 +110,7 @@ impl FileContext {
             tree: None,
             parse_permit: None,
             tree_language_key: None,
+            tree_quality_checked: false,
             sql_profile_key: None,
             diagnostics: Vec::new(),
             semantic_skip_reasons: Vec::new(),
@@ -137,6 +140,7 @@ impl FileContext {
             tree: None,
             parse_permit: None,
             tree_language_key: None,
+            tree_quality_checked: false,
             sql_profile_key: None,
             diagnostics: Vec::new(),
             semantic_skip_reasons: Vec::new(),
@@ -347,12 +351,20 @@ impl FileContext {
                 None => return Err(anyhow!("tree-sitter failed to parse {path_display}")),
             };
             self.tree_language_key = Some(language_key.to_string());
+            self.tree_quality_checked = false;
             self.parse_permit = Some(permit);
             return Ok(self.tree.insert(tree));
         }
         self.tree
             .as_ref()
             .ok_or_else(|| anyhow!("syntax tree cache unexpectedly empty"))
+    }
+
+    /// `true` the first time it is called for the cached tree, then `false` until the file
+    /// is parsed again, so a parse's error coverage is reported once however many
+    /// predicates reuse the tree.
+    pub(crate) fn first_tree_quality_check(&mut self) -> bool {
+        !std::mem::replace(&mut self.tree_quality_checked, true)
     }
 
     /// Whether a tree for `language_key` is already cached.

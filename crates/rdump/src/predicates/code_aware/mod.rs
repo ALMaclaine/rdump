@@ -97,6 +97,7 @@ impl CodeAwareSettings {
 #[derive(Debug, Default)]
 pub struct SemanticTelemetry {
     parse_failures_by_language: Mutex<BTreeMap<String, usize>>,
+    degraded_parses_by_language: Mutex<BTreeMap<String, usize>>,
     budget_exhaustions: AtomicUsize,
     unsupported_language_skips: AtomicUsize,
     tree_cache_hits: AtomicUsize,
@@ -108,6 +109,16 @@ impl SemanticTelemetry {
     pub fn record_parse_failure(&self, profile_key: &str) {
         let mut guard = self
             .parse_failures_by_language
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let count = guard.entry(profile_key.to_string()).or_default();
+        *count = count.saturating_add(1);
+    }
+
+    /// Count a file whose syntax tree for `profile_key` was mostly parse errors.
+    pub fn record_degraded_parse(&self, profile_key: &str) {
+        let mut guard = self
+            .degraded_parses_by_language
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         let count = guard.entry(profile_key.to_string()).or_default();
@@ -147,6 +158,19 @@ impl SemanticTelemetry {
     /// Parse failures summed over all languages.
     pub fn total_parse_failures(&self) -> usize {
         self.parse_failures_by_language().values().copied().sum()
+    }
+
+    /// Mostly-error parses per language profile key.
+    pub fn degraded_parses_by_language(&self) -> BTreeMap<String, usize> {
+        self.degraded_parses_by_language
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Mostly-error parses summed over all languages.
+    pub fn total_degraded_parses(&self) -> usize {
+        self.degraded_parses_by_language().values().copied().sum()
     }
 
     /// Number of files whose semantic time budget ran out.
