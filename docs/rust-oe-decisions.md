@@ -375,9 +375,18 @@ Decisions recorded in this pass:
     parse wins), and tree-sitter-rust 0.24.0 lost whole files at `&raw` used as a variable
     borrow (fixed in 0.24.2; c 0.24.2 and scala 0.26.14 bumped with it). The rest are real
     grammar limits: `#if` splitting a C++ constructor's initializer list, macro-heavy C
-    (libpng, libFLAC), SQLite migrations, and CMake `compiler_depend.ts` timestamp files
-    taken for TypeScript. Patch releases are taken when found; minor grammar releases
-    (c-sharp 0.24, haskell 0.24, ocaml 0.26, php 0.25) need a query audit first.
+    (libpng, libFLAC) and SQLite migrations. CMake `compiler_depend.ts` timestamp files
+    were taken for TypeScript; they now get no semantic profile (2026-12-02). Patch
+    releases are taken when found; a minor grammar release needs a query audit first.
+  - **Minor grammar upgrades (2026-12-02):** c-sharp 0.24.0, haskell 0.24.1, ocaml 0.26.0,
+    php 0.25.2. Audit: node-type and field diffs of each grammar's `node-types.json`
+    (c-sharp and php only add; haskell renamed `type_synomym` to `type_synonym`; ocaml
+    removed `coercion_expression`, the `let_*_expression` forms and `type_binding.equation`
+    and added an `open_module_signature` node), then every predicate (`ext:X & pred:.`) and
+    `--format outline --outline-all` run with the old and new grammars over 735 local files
+    plus synthetic C# and Haskell samples. Two differences were found and fixed: `.mli`
+    `import:` (the new signature `open` node) and the outline of OCaml type abbreviations
+    (now the `body` field). After the fixes both runs are identical and no file degrades.
   - **Language query audit (2026-11-17):** conventions are definitions capture the name,
     `call:` the callee, `import:` the whole statement, `comment:`/`str:` the node. Every query
     compiles (`every_query_compiles_against_its_grammar`) and every predicate has an

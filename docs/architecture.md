@@ -180,18 +180,18 @@ The storage seam is now explicit:
 |----------|---------|------------|
 | Bash | 0.25.1 | .sh, .bash; `.bashrc`, `.bash_profile`, `.bash_login`, `.bash_logout`, `.profile`; extensionless `sh`/`bash`/`dash` shebangs |
 | C | 0.24.2 | .c, .h (a header that parses better as C++ uses C++) |
-| C# | 0.23.1 | .cs, .csx |
+| C# | 0.24.0 | .cs, .csx |
 | C++ | 0.23.4 | .cpp, .cc, .cxx, .c++, .hpp, .hh, .hxx, .h++, .ipp, .inl, .tpp, .tcc |
 | CSS | 0.25.0 | .css |
 | Elixir | 0.3.5 | .ex, .exs |
 | Go | 0.25.0 | .go |
-| Haskell | 0.23.1 | .hs |
+| Haskell | 0.24.1 | .hs |
 | HTML | 0.23.2 | .html, .htm |
 | Java | 0.23.5 | .java |
 | JavaScript | 0.25.0 | .js, .mjs, .cjs |
 | Lua | 0.5.0 | .lua |
-| OCaml | 0.24.2 | .ml, .mli (interface grammar) |
-| PHP | 0.24.2 | .php, .phtml |
+| OCaml | 0.26.0 | .ml, .mli (interface grammar) |
+| PHP | 0.25.2 | .php, .phtml |
 | Python | 0.25.0 | .py, .pyi, .pyw |
 | React (JSX/TSX) | 0.23.2 (TSX grammar) | .jsx, .tsx |
 | Ruby | 0.23.1 | .rb, .rake, .gemspec, .ru |

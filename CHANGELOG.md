@@ -298,6 +298,14 @@ every reported major change is listed here.
 - Grammars: tree-sitter-rust 0.24.0 -> 0.24.2 (0.24.0 read a borrow of a variable named
   `raw`, as in `from_str(&raw)`, as the start of `&raw const`, which could turn a whole file
   into one parse error), tree-sitter-c 0.24.1 -> 0.24.2, tree-sitter-scala 0.26.13 -> 0.26.14.
+- Grammars: tree-sitter-c-sharp 0.23.1 -> 0.24.0, tree-sitter-haskell 0.23.1 -> 0.24.1,
+  tree-sitter-ocaml 0.24.2 -> 0.26.0, tree-sitter-php 0.24.2 -> 0.25.2 (newer syntax: C#
+  collection expressions and extension blocks, OCaml modes, kinds and comprehensions, PHP
+  partial-application placeholders). Queries were updated for the renamed Haskell
+  `type_synonym` node and OCaml's `open` in signatures, and the outline still shows an OCaml
+  type abbreviation's right-hand side. Every predicate and the outline give the same results as
+  before on 735 local C#, Haskell, OCaml and PHP files.
+- pin-project-lite 0.2.17 -> 0.2.19 (0.2.17 was yanked).
 - `url` 2.5.8 -> 2.5.9 for RUSTSEC-2026-0592 (stack overflow in `Url::origin()` on nested
   `blob:` URLs), reached through the MCP server's dependencies.
 

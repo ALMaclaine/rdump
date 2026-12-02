@@ -43,7 +43,7 @@ pub(super) fn create_haskell_profile() -> LanguageProfile {
     [
       (data_type name: (name) @match)
       (newtype name: (name) @match)
-      (type_synomym name: (name) @match)
+      (type_synonym name: (name) @match)
       (type_family name: (name) @match)
     ]
     ";

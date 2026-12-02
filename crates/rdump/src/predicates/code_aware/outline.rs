@@ -638,6 +638,13 @@ fn body_start(node: Node<'_>) -> Option<usize> {
 /// `node`'s `body` field, or its first named child whose kind is a body or block.
 fn direct_body(node: Node<'_>) -> Option<Node<'_>> {
     if let Some(body) = node.child_by_field_name("body") {
+        // Since tree-sitter-ocaml 0.26 a type abbreviation's right-hand side (`type t = int`)
+        // is its `body` too; it is the definition, so only constructors and fields are cut.
+        if node.kind() == "type_binding"
+            && !matches!(body.kind(), "variant_declaration" | "record_declaration")
+        {
+            return None;
+        }
         return Some(body);
     }
     let mut cursor = node.walk();
@@ -949,6 +956,24 @@ mod tests {
             outline_file(source("a.ml", "type color = Red | Green\n", &[]), &settings)
                 .expect("outline");
         assert_eq!(signatures(&ocaml_outline), ["type color ="]);
+
+        let ocaml_aliases = outline_file(
+            source(
+                "a.ml",
+                "type env = (string * int) list\ntype point = { x : int }\ntype ext = ..\n",
+                &[],
+            ),
+            &settings,
+        )
+        .expect("outline");
+        assert_eq!(
+            signatures(&ocaml_aliases),
+            [
+                "type env = (string * int) list",
+                "type point =",
+                "type ext = .."
+            ]
+        );
     }
 
     #[test]

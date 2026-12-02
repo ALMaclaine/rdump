@@ -36,11 +36,12 @@ fn shared_queries() -> HashMap<PredicateKey, String> {
         "
         .to_string(),
     );
-    // `open Module` is the import statement.
+    // `open Module` is the import statement; since tree-sitter-ocaml 0.26 an `open` inside a
+    // signature (all of an `.mli`) is its own `open_module_signature` node.
     set_query(
         &mut queries,
         PredicateKey::Import,
-        "(open_module) @match".to_string(),
+        "[(open_module) (open_module_signature)] @match".to_string(),
     );
     set_query(
         &mut queries,
