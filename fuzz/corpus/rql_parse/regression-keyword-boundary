@@ -1,0 +1,1 @@
+notes:foo | not ext:rs & ext:rs andext:py

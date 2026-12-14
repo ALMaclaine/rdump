@@ -1,3 +1,15 @@
+//! CLI tests combining hunk-producing semantic predicates with boolean logic against `insane_test_bed`.
+#![cfg(test)]
+
+#[path = "support/isolated.rs"]
+#[allow(
+    dead_code,
+    reason = "each test crate uses a subset of the spawn helpers"
+)]
+mod isolated;
+#[path = "support/linked_deps.rs"]
+mod linked_deps;
+
 use predicates::prelude::*;
 use std::path::PathBuf;
 
@@ -13,15 +25,17 @@ fn insane_test_bed() -> PathBuf {
 #[test]
 fn test_distinguishes_function_call_from_definition() {
     let root = insane_test_bed();
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    cmd.arg("search")
+    let mut cmd = isolated::rdump();
+    let _cmd = cmd
+        .arg("search")
         .arg("--root")
         .arg(root)
         .arg("--format=hunks")
         .arg("call:my_func & path:same_file_def_call.rs");
 
     // The output should contain the CALL line but not the DEFINITION line.
-    cmd.assert()
+    let _assert = cmd
+        .assert()
         .success()
         .stdout(predicate::str::contains("my_func();"))
         .stdout(predicate::str::contains("fn my_func()").not());
@@ -30,15 +44,17 @@ fn test_distinguishes_function_call_from_definition() {
 #[test]
 fn test_and_combination_of_hunk_and_boolean_predicates() {
     let root = insane_test_bed();
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    cmd.arg("search")
+    let mut cmd = isolated::rdump();
+    let _cmd = cmd
+        .arg("search")
         .arg("--root")
         .arg(root)
         .arg("--format=hunks")
         .arg("struct:MyStruct & ext:rs & path:code.rs");
 
     // The output should be just the struct hunk, not the whole file.
-    cmd.assert()
+    let _assert = cmd
+        .assert()
         .success()
         .stdout(predicate::str::contains("struct MyStruct"))
         .stdout(predicate::str::contains("fn my_func").not());
@@ -47,8 +63,9 @@ fn test_and_combination_of_hunk_and_boolean_predicates() {
 #[test]
 fn test_or_combination_with_negation() {
     let root = insane_test_bed();
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    cmd.arg("search")
+    let mut cmd = isolated::rdump();
+    let _cmd = cmd
+        .arg("search")
         .arg("--root")
         .arg(root)
         .arg("--format=paths")
@@ -56,7 +73,8 @@ fn test_or_combination_with_negation() {
 
     // Should find logical1.rs (contains foo) and logical2.rs (does not contain baz),
     // but not logical3.rs (because it contains baz).
-    cmd.assert()
+    let _assert = cmd
+        .assert()
         .success()
         .stdout(predicate::str::contains("logical1.rs"))
         .stdout(predicate::str::contains("logical2.rs"))
@@ -65,14 +83,15 @@ fn test_or_combination_with_negation() {
 
 #[test]
 fn test_graceful_failure_on_non_existent_root_path() {
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    cmd.arg("search")
+    let mut cmd = isolated::rdump();
+    let _cmd = cmd
+        .arg("search")
         .arg(".")
         .arg("--root")
         .arg("/path/that/absolutely/does/not/exist");
 
     // Should fail with a clear error message.
-    cmd.assert().failure().stderr(predicate::str::contains(
+    let _assert = cmd.assert().failure().stderr(predicate::str::contains(
         "root path '/path/that/absolutely/does/not/exist' does not exist",
     ));
 }
@@ -80,17 +99,19 @@ fn test_graceful_failure_on_non_existent_root_path() {
 #[test]
 fn test_behavior_on_unknown_predicate() {
     let root = insane_test_bed();
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
+    let mut cmd = isolated::rdump();
     // Search for a predicate that doesn't exist.
-    cmd.arg("search")
+    let _cmd = cmd
+        .arg("search")
         .arg("--root")
         .arg(root)
         .arg("nonexistent:predicate");
 
     // The correct behavior is to fail with a clear error message.
-    cmd.assert()
+    let _assert = cmd
+        .assert()
         .failure()
-        .stderr(predicate::str::contains("Unknown predicate: 'nonexistent'"));
+        .stderr(predicate::str::contains("unknown predicate: 'nonexistent'"));
 }
 
 #[test]
@@ -99,43 +120,49 @@ fn test_negation_of_hunk_predicate_produces_boolean_match() {
     // Case 1: Negating a predicate that DOES match the file.
     // The file code.rs contains `struct MyStruct`.
     // `!struct:MyStruct` should evaluate to false for this file.
-    let mut cmd1 = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    cmd1.arg("search")
+    let mut cmd1 = isolated::rdump();
+    let _cmd = cmd1
+        .arg("search")
         .arg("--root")
         .arg(&root)
         .arg("!struct:MyStruct & name:code.rs");
 
-    cmd1.assert().success().stdout(predicate::str::is_empty());
+    let _assert = cmd1.assert().success().stdout(predicate::str::is_empty());
 
     // Case 2: Negating a predicate that does NOT match the file.
     // The file code.rs does NOT contain `struct NonExistent`.
     // `!struct:NonExistent` should evaluate to true for this file.
-    let mut cmd2 = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    cmd2.arg("search")
+    let mut cmd2 = isolated::rdump();
+    let _cmd2 = cmd2
+        .arg("search")
         .arg("--root")
         .arg(&root)
         .arg("!struct:NonExistent & name:code.rs");
 
-    cmd2.assert()
+    let _assert2 = cmd2
+        .assert()
         .success()
+        // Result paths use `/` on every platform.
         .stdout(predicate::str::contains(format!(
             "File: {}",
-            root.join("code.rs").display()
+            root.join("code.rs").display().to_string().replace('\\', "/")
         )));
 }
 
 #[test]
 fn test_empty_contains_predicate_matches_all_files() {
     let root = insane_test_bed();
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    cmd.arg("search")
+    let mut cmd = isolated::rdump();
+    let _cmd = cmd
+        .arg("search")
         .arg("--root")
         .arg(root)
         .arg("--format=paths")
         .arg("contains:''"); // Empty string
 
     // An empty `contains` query should match every file.
-    cmd.assert()
+    let _assert = cmd
+        .assert()
         .success()
         .stdout(predicate::str::contains("code.rs"))
         .stdout(predicate::str::contains("logical1.rs"))
@@ -145,11 +172,12 @@ fn test_empty_contains_predicate_matches_all_files() {
 #[test]
 fn test_empty_name_predicate_fails_gracefully() {
     let root = insane_test_bed();
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    cmd.arg("search").arg("--root").arg(root).arg("name:''"); // Empty glob pattern
+    let mut cmd = isolated::rdump();
+    let _cmd = cmd.arg("search").arg("--root").arg(root).arg("name:''"); // Empty glob pattern
 
     // An empty glob is invalid, so this should fail with a clear error.
-    cmd.assert()
+    let _assert = cmd
+        .assert()
         .failure()
-        .stderr(predicate::str::contains("Invalid glob pattern"));
+        .stderr(predicate::str::contains("invalid glob pattern"));
 }

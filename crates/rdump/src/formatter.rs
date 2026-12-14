@@ -1,16 +1,44 @@
+//! Rendering of search results for the CLI and library callers.
+//!
+//! Every renderer writes to a caller-supplied [`std::io::Write`] and returns write
+//! failures instead of printing directly, so callers (the CLI's `main`) can classify
+//! them (Rust-OE CLI-1, CLI-5).
+
+#[path = "formatter/outline.rs"]
+mod outline;
+#[path = "formatter/pack.rs"]
+mod pack;
 #[path = "formatter/raw.rs"]
 mod raw;
 #[path = "formatter/report.rs"]
 mod report;
 #[path = "formatter/shared.rs"]
 mod shared;
+#[path = "formatter/xml.rs"]
+mod xml;
 
+pub(crate) use outline::{OutlinedResult, outline_report, print_outline_results};
+pub(crate) use pack::{
+    KeptDocuments, MAX_PACK_INSTRUCTIONS_BYTES, PackOptions, PackPlan, PackStatus, PackWritten,
+    status_label,
+};
 pub use raw::{print_output, print_output_with_backend};
+pub(crate) use report::{pack_notes, print_outline_report};
+
+/// The XML escaping `--format xml` uses, shared with [`crate::render`].
+pub(crate) mod xml_support {
+    pub(crate) use super::xml::{
+        LanguageCache, cdata, escape_attribute, escape_text, language_for, replace_non_xml_chars,
+    };
+}
+pub(crate) use report::{ReportRendering, print_report_with};
 pub use report::{
     print_contract_path_items, print_path_output, print_path_output_with_backend,
     print_report_output,
 };
+#[cfg(unix)]
 pub(crate) use shared::format_mode;
+pub(crate) use shared::{escape_human_text, neutralize_terminal_controls, report_stderr_note};
 
 #[cfg(test)]
 pub(crate) use shared::get_contextual_line_ranges;
@@ -26,7 +54,7 @@ mod tests {
     use crate::{
         ContentState, Match, SearchReport, SearchResult, SearchResultMetadata, SearchStats,
     };
-    use anyhow::{anyhow, Result};
+    use anyhow::{Result, anyhow};
     use std::collections::BTreeMap;
     use std::io::Write;
     use std::ops::Range;
@@ -131,7 +159,7 @@ mod tests {
         }
 
         fn read_bytes(&self, path: &Path) -> Result<Vec<u8>> {
-            let _ = self.relative_key(path)?;
+            let _known_path = self.relative_key(path)?;
             Ok(b"placeholder".to_vec())
         }
     }

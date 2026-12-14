@@ -1,3 +1,12 @@
+//! CLI semantic-predicate tests for Elixir sources.
+#![cfg(test)]
+
+#[path = "support/isolated.rs"]
+#[allow(
+    dead_code,
+    reason = "each test crate uses a subset of the spawn helpers"
+)]
+mod isolated;
 use predicates::prelude::*;
 mod common;
 use common::{setup_custom_project, setup_fixture};
@@ -9,7 +18,7 @@ use common::{setup_custom_project, setup_fixture};
 #[test]
 fn test_def_predicate_elixir() {
     let dir = setup_fixture("elixir_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("def:Demo")
@@ -21,7 +30,7 @@ fn test_def_predicate_elixir() {
 #[test]
 fn test_func_predicate_elixir() {
     let dir = setup_fixture("elixir_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:greet")
@@ -33,7 +42,7 @@ fn test_func_predicate_elixir() {
 #[test]
 fn test_call_predicate_elixir() {
     let dir = setup_fixture("elixir_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("call:greet")
@@ -45,7 +54,7 @@ fn test_call_predicate_elixir() {
 #[test]
 fn test_str_predicate_elixir() {
     let dir = setup_fixture("elixir_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("str:Hello")
@@ -61,7 +70,7 @@ fn test_str_predicate_elixir() {
 #[test]
 fn test_elixir_def_demo() {
     let dir = setup_fixture("elixir_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("def:Demo")
@@ -77,7 +86,7 @@ fn test_elixir_def_demo() {
 #[test]
 fn test_elixir_def_and_func() {
     let dir = setup_fixture("elixir_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("def:Demo & func:greet")
@@ -89,7 +98,7 @@ fn test_elixir_def_and_func() {
 #[test]
 fn test_elixir_or_operations() {
     let dir = setup_fixture("elixir_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:greet | call:greet")
@@ -129,7 +138,7 @@ end
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("def:Counter & func:start_link")
@@ -157,7 +166,7 @@ end
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("def:User & func:new")
@@ -185,7 +194,7 @@ end
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:to_string & ext:ex")
@@ -214,7 +223,7 @@ end
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("def:DataProcessor & func:process")
@@ -238,7 +247,7 @@ end
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("def:Calculator & func:calculate")
@@ -270,7 +279,7 @@ end
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("def:MyMacros & ext:ex")
@@ -286,7 +295,7 @@ end
 #[test]
 fn test_elixir_format_paths() {
     let dir = setup_fixture("elixir_project");
-    let output = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let output = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=paths")
@@ -300,7 +309,7 @@ fn test_elixir_format_paths() {
 #[test]
 fn test_elixir_format_markdown() {
     let dir = setup_fixture("elixir_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=markdown")
@@ -317,7 +326,7 @@ fn test_elixir_format_markdown() {
 #[test]
 fn test_elixir_not_found() {
     let dir = setup_fixture("elixir_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("def:NonExistent & ext:ex")
@@ -329,7 +338,7 @@ fn test_elixir_not_found() {
 #[test]
 fn test_elixir_ext_filter() {
     let dir = setup_fixture("elixir_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:. & ext:ex")

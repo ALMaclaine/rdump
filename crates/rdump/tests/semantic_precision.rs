@@ -1,8 +1,10 @@
+//! Integration tests for semantic-match precision and match counting across languages.
+
 mod common;
 
 use common::{setup_custom_project, setup_fixture};
 use rdump::contracts::SemanticMatchMode;
-use rdump::{search_with_stats, SearchOptions};
+use rdump::{SearchOptions, search_with_stats};
 
 fn total_match_count(report: &rdump::SearchReport) -> usize {
     report
@@ -33,10 +35,12 @@ fn semantic_case_insensitive_is_shared_across_rust_and_python() {
     .unwrap();
 
     assert_eq!(report.results.len(), 2);
-    assert!(report
-        .results
-        .iter()
-        .all(|result| result.match_count() == 1));
+    assert!(
+        report
+            .results
+            .iter()
+            .all(|result| result.match_count() == 1)
+    );
     assert!(report.results.iter().all(|result| {
         result
             .matches
@@ -96,10 +100,12 @@ fn exact_semantic_matches_do_not_capture_near_miss_identifiers() {
     .unwrap();
 
     assert_eq!(report.results.len(), 2);
-    assert!(report
-        .results
-        .iter()
-        .all(|result| result.match_count() == 1));
+    assert!(
+        report
+            .results
+            .iter()
+            .all(|result| result.match_count() == 1)
+    );
     assert!(report.results.iter().all(|result| {
         result
             .matches
@@ -130,12 +136,16 @@ fn language_debug_reports_profile_selection_and_unsupported_extensions() {
         .iter()
         .map(|diagnostic| diagnostic.message.as_str())
         .collect();
-    assert!(messages
-        .iter()
-        .any(|message| message.contains("Selected semantic profile `rs`")));
-    assert!(messages
-        .iter()
-        .any(|message| message.contains("No semantic profile matched extension `.txt`")));
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("Selected semantic profile `rs`"))
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("No semantic profile matched extension `.txt`"))
+    );
 }
 
 #[test]
@@ -214,9 +224,16 @@ fn helper() {}
 
     assert_eq!(report.results.len(), 1);
     assert_eq!(total_match_count(&report), 1);
-    assert!(report.results[0].matches[0]
-        .text
-        .contains("use helper::Thing"));
+    let first_match = report
+        .results
+        .first()
+        .and_then(|result| result.matches.first())
+        .expect("one result with one match");
+    assert!(
+        first_match.text.contains("use helper::Thing"),
+        "match text should contain use helper::Thing, got {:?}",
+        first_match.text
+    );
 }
 
 #[test]
@@ -244,9 +261,16 @@ fn main() {
 
     assert_eq!(report.results.len(), 1);
     assert_eq!(total_match_count(&report), 1);
-    assert!(report.results[0].matches[0]
-        .text
-        .contains("// TODO: comment hit"));
+    let first_match = report
+        .results
+        .first()
+        .and_then(|result| result.matches.first())
+        .expect("one result with one match");
+    assert!(
+        first_match.text.contains("// TODO: comment hit"),
+        "match text should contain // TODO: comment hit, got {:?}",
+        first_match.text
+    );
 }
 
 #[test]
@@ -275,7 +299,46 @@ fn main() {
 
     assert_eq!(report.results.len(), 1);
     assert_eq!(total_match_count(&report), 1);
-    assert!(report.results[0].matches[0]
-        .text
-        .contains("\"target in a string should count\""));
+    let first_match = report
+        .results
+        .first()
+        .and_then(|result| result.matches.first())
+        .expect("one result with one match");
+    assert!(
+        first_match
+            .text
+            .contains("\"target in a string should count\""),
+        "string literal match expected, got {:?}",
+        first_match.text
+    );
+}
+
+#[test]
+fn semantic_case_insensitive_folds_non_ascii_letters() {
+    let dir = setup_custom_project(&[
+        (
+            "a.py",
+            "def Größe():\n    pass\n\ndef Grosse():\n    pass\n",
+        ),
+        ("b.js", "function ÄRGER() {}\nfoo(ärger());\n"),
+    ]);
+    let search = |query: &str| {
+        search_with_stats(
+            query,
+            SearchOptions {
+                root: dir.path().to_path_buf(),
+                semantic_match_mode: SemanticMatchMode::CaseInsensitive,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+
+    let upper = search("func:GRÖßE");
+    assert_eq!(upper.results.len(), 1);
+    assert_eq!(total_match_count(&upper), 1);
+
+    let mixed = search("func:ärger | call:Ärger");
+    assert_eq!(mixed.results.len(), 1);
+    assert_eq!(total_match_count(&mixed), 2);
 }

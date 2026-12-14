@@ -1,7 +1,13 @@
+//! Runs every query documented in the docs through the CLI search path.
+#![cfg(test)]
+
+#[path = "support/linked_deps.rs"]
+mod linked_deps;
+
 use anyhow::Result;
-use filetime::{set_file_times, FileTime};
+use filetime::{FileTime, set_file_times};
 use rdump::commands::search::search_request_from_args;
-use rdump::{execute_search_request, ColorChoice, Format, SearchArgs};
+use rdump::{ColorChoice, Format, SearchArgs, execute_search_request};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -18,10 +24,10 @@ fn load_doc_queries() -> Vec<String> {
         .collect()
 }
 
-fn build_args(root: &PathBuf, query: &str) -> SearchArgs {
+fn build_args(root: &Path, query: &str) -> SearchArgs {
     SearchArgs {
         query: Some(query.to_string()),
-        root: root.clone(),
+        root: root.to_path_buf(),
         format: Format::Paths,
         no_ignore: true,
         hidden: true,
@@ -43,47 +49,47 @@ fn copy_tree(src: &Path, dst: &Path) -> Result<()> {
         if file_type.is_dir() {
             copy_tree(&entry.path(), &dest_path)?;
         } else {
-            fs::copy(entry.path(), &dest_path)?;
+            let _bytes_copied = fs::copy(entry.path(), &dest_path)?;
         }
     }
     Ok(())
 }
 
 #[test]
-fn doc_queries_have_real_matches() -> Result<()> {
+fn doc_queries_have_real_matches() {
     let fixture_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
         .parent()
         .unwrap()
         .join("insane_test_bed");
-    let temp = tempdir()?;
+    let temp = tempdir().unwrap();
     let root = temp.path().join("fixture");
-    copy_tree(&fixture_root, &root)?;
+    copy_tree(&fixture_root, &root).unwrap();
 
     // Normalize timestamps for deterministic time filters.
     let now = SystemTime::now();
     let now_ft = FileTime::from_system_time(now);
-    let old_ft = FileTime::from_unix_time(
-        now.duration_since(SystemTime::UNIX_EPOCH)?.as_secs() as i64 - 9 * 24 * 3600,
-        0,
-    );
-    let half_day_ago = FileTime::from_unix_time(
-        now.duration_since(SystemTime::UNIX_EPOCH)?.as_secs() as i64 - 12 * 3600,
-        0,
-    );
+    let now_secs = i64::try_from(
+        now.duration_since(SystemTime::UNIX_EPOCH)
+            .expect("clock is after the unix epoch")
+            .as_secs(),
+    )
+    .expect("unix time fits in i64");
+    let old_ft = FileTime::from_unix_time(now_secs - 9 * 24 * 3600, 0);
+    let half_day_ago = FileTime::from_unix_time(now_secs - 12 * 3600, 0);
 
     let fresh_path = root.join("fresh_now.txt");
-    fs::write(&fresh_path, "fresh")?;
-    set_file_times(&fresh_path, now_ft, now_ft)?;
+    fs::write(&fresh_path, "fresh").unwrap();
+    set_file_times(&fresh_path, now_ft, now_ft).unwrap();
 
     let old_tmp = root.join("tmp/old.tmp");
     if old_tmp.exists() {
-        set_file_times(&old_tmp, old_ft, old_ft)?;
+        set_file_times(&old_tmp, old_ft, old_ft).unwrap();
     }
     let recent_toml = root.join("config_recent.toml");
     if recent_toml.exists() {
-        set_file_times(&recent_toml, half_day_ago, half_day_ago)?;
+        set_file_times(&recent_toml, half_day_ago, half_day_ago).unwrap();
     }
 
     let queries = load_doc_queries();
@@ -106,7 +112,7 @@ fn doc_queries_have_real_matches() -> Result<()> {
 
         let request = search_request_from_args(&build_args(&root, &query));
         match execute_search_request(&request) {
-            Ok(_) => {}
+            Ok(_) => {},
             Err(err) => failures.push(format!("Query '{}' failed: {}", query, err)),
         }
     }
@@ -117,6 +123,4 @@ fn doc_queries_have_real_matches() -> Result<()> {
             failures.join("\n")
         );
     }
-
-    Ok(())
 }

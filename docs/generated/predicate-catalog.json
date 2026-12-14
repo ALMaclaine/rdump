@@ -1,9 +1,15 @@
 {
-  "schema_version": "rdump.v1",
+  "schema_version": "rdump.v2",
   "predicates": [
     {
       "name": "call",
       "category": "semantic",
+      "aliases": [],
+      "deprecated_aliases": []
+    },
+    {
+      "name": "changed",
+      "category": "metadata",
       "aliases": [],
       "deprecated_aliases": []
     },

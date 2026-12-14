@@ -1,6 +1,9 @@
-// tests/macos_debug.rs
+//! Regression test for an RQL query that previously failed to parse on macOS.
 
-extern crate rdump;
+#[path = "support/linked_deps.rs"]
+mod linked_deps;
+
+// tests/macos_debug.rs
 
 use rdump::parser::{Parser, RqlParser, Rule};
 

@@ -1,0 +1,4 @@
+[presets.a]
+includes = ["b"]
+[presets.b]
+includes = ["a"]

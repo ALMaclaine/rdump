@@ -1,5 +1,5 @@
 {
-  "schema_version": "rdump.v1",
+  "schema_version": "rdump.v2",
   "capture_convention": "Language-profile queries that emit hunks must expose tree-sitter captures named @match.",
   "languages": [
     {
@@ -21,7 +21,8 @@
           "path",
           "in",
           "size",
-          "modified"
+          "modified",
+          "changed"
         ],
         "content": [
           "contains",
@@ -36,7 +37,8 @@
           "str"
         ]
       },
-      "semantic_caveats": []
+      "semantic_caveats": [],
+      "outline": "signatures"
     },
     {
       "id": "c",
@@ -56,7 +58,8 @@
           "path",
           "in",
           "size",
-          "modified"
+          "modified",
+          "changed"
         ],
         "content": [
           "contains",
@@ -75,7 +78,8 @@
           "type"
         ]
       },
-      "semantic_caveats": []
+      "semantic_caveats": [],
+      "outline": "signatures"
     },
     {
       "id": "cs",
@@ -96,7 +100,8 @@
           "path",
           "in",
           "size",
-          "modified"
+          "modified",
+          "changed"
         ],
         "content": [
           "contains",
@@ -111,12 +116,14 @@
           "func",
           "import",
           "interface",
+          "module",
           "str",
           "struct",
           "type"
         ]
       },
-      "semantic_caveats": []
+      "semantic_caveats": [],
+      "outline": "signatures"
     },
     {
       "id": "cpp",
@@ -125,9 +132,15 @@
         "cpp",
         "cc",
         "cxx",
+        "c++",
         "hpp",
         "hh",
-        "hxx"
+        "hxx",
+        "h++",
+        "ipp",
+        "inl",
+        "tpp",
+        "tcc"
       ],
       "aliases": [
         "cc",
@@ -145,7 +158,8 @@
           "path",
           "in",
           "size",
-          "modified"
+          "modified",
+          "changed"
         ],
         "content": [
           "contains",
@@ -160,11 +174,14 @@
           "func",
           "import",
           "macro",
+          "module",
           "str",
-          "struct"
+          "struct",
+          "type"
         ]
       },
-      "semantic_caveats": []
+      "semantic_caveats": [],
+      "outline": "signatures"
     },
     {
       "id": "css",
@@ -183,7 +200,8 @@
           "path",
           "in",
           "size",
-          "modified"
+          "modified",
+          "changed"
         ],
         "content": [
           "contains",
@@ -194,14 +212,14 @@
           "comment",
           "def",
           "import",
-          "str",
-          "type"
+          "str"
         ]
       },
       "semantic_caveats": [
         "CSS semantic coverage is partial and focuses on selectors and declarations, not cascade resolution.",
         "Support tier is partial; some language constructs may not produce semantic captures yet."
-      ]
+      ],
+      "outline": "partial"
     },
     {
       "id": "ex",
@@ -222,7 +240,8 @@
           "path",
           "in",
           "size",
-          "modified"
+          "modified",
+          "changed"
         ],
         "content": [
           "contains",
@@ -233,13 +252,16 @@
           "comment",
           "def",
           "func",
+          "impl",
           "import",
+          "macro",
           "module",
           "protocol",
           "str"
         ]
       },
-      "semantic_caveats": []
+      "semantic_caveats": [],
+      "outline": "signatures"
     },
     {
       "id": "go",
@@ -258,7 +280,8 @@
           "path",
           "in",
           "size",
-          "modified"
+          "modified",
+          "changed"
         ],
         "content": [
           "contains",
@@ -276,7 +299,8 @@
           "type"
         ]
       },
-      "semantic_caveats": []
+      "semantic_caveats": [],
+      "outline": "signatures"
     },
     {
       "id": "html",
@@ -296,14 +320,14 @@
           "path",
           "in",
           "size",
-          "modified"
+          "modified",
+          "changed"
         ],
         "content": [
           "contains",
           "matches"
         ],
         "semantic": [
-          "call",
           "comment",
           "def",
           "import",
@@ -313,18 +337,17 @@
       "semantic_caveats": [
         "HTML semantic coverage is partial and focuses on structural nodes rather than browser/runtime behavior.",
         "Support tier is partial; some language constructs may not produce semantic captures yet."
-      ]
+      ],
+      "outline": "partial"
     },
     {
       "id": "hs",
       "name": "Haskell",
       "extensions": [
-        "hs",
-        "lhs"
+        "hs"
       ],
       "aliases": [
-        "hs",
-        "lhs"
+        "hs"
       ],
       "support_tier": "experimental",
       "predicates": {
@@ -334,7 +357,8 @@
           "path",
           "in",
           "size",
-          "modified"
+          "modified",
+          "changed"
         ],
         "content": [
           "contains",
@@ -342,6 +366,7 @@
         ],
         "semantic": [
           "call",
+          "class",
           "comment",
           "def",
           "func",
@@ -353,7 +378,8 @@
       },
       "semantic_caveats": [
         "This profile is experimental; expect narrower predicate coverage and fewer regression fixtures."
-      ]
+      ],
+      "outline": "signatures"
     },
     {
       "id": "java",
@@ -372,7 +398,8 @@
           "path",
           "in",
           "size",
-          "modified"
+          "modified",
+          "changed"
         ],
         "content": [
           "contains",
@@ -387,16 +414,20 @@
           "func",
           "import",
           "interface",
+          "module",
           "str"
         ]
       },
-      "semantic_caveats": []
+      "semantic_caveats": [],
+      "outline": "signatures"
     },
     {
       "id": "js",
       "name": "JavaScript",
       "extensions": [
-        "js"
+        "js",
+        "mjs",
+        "cjs"
       ],
       "aliases": [
         "js"
@@ -409,7 +440,8 @@
           "path",
           "in",
           "size",
-          "modified"
+          "modified",
+          "changed"
         ],
         "content": [
           "contains",
@@ -427,7 +459,8 @@
           "str"
         ]
       },
-      "semantic_caveats": []
+      "semantic_caveats": [],
+      "outline": "signatures"
     },
     {
       "id": "lua",
@@ -446,7 +479,8 @@
           "path",
           "in",
           "size",
-          "modified"
+          "modified",
+          "changed"
         ],
         "content": [
           "contains",
@@ -461,18 +495,17 @@
           "str"
         ]
       },
-      "semantic_caveats": []
+      "semantic_caveats": [],
+      "outline": "signatures"
     },
     {
       "id": "ml",
       "name": "OCaml",
       "extensions": [
-        "ml",
-        "mli"
+        "ml"
       ],
       "aliases": [
-        "ml",
-        "mli"
+        "ml"
       ],
       "support_tier": "experimental",
       "predicates": {
@@ -482,7 +515,8 @@
           "path",
           "in",
           "size",
-          "modified"
+          "modified",
+          "changed"
         ],
         "content": [
           "contains",
@@ -490,6 +524,7 @@
         ],
         "semantic": [
           "call",
+          "class",
           "comment",
           "def",
           "func",
@@ -501,7 +536,48 @@
       },
       "semantic_caveats": [
         "This profile is experimental; expect narrower predicate coverage and fewer regression fixtures."
-      ]
+      ],
+      "outline": "signatures"
+    },
+    {
+      "id": "mli",
+      "name": "OCaml Interface",
+      "extensions": [
+        "mli"
+      ],
+      "aliases": [
+        "mli"
+      ],
+      "support_tier": "experimental",
+      "predicates": {
+        "metadata": [
+          "ext",
+          "name",
+          "path",
+          "in",
+          "size",
+          "modified",
+          "changed"
+        ],
+        "content": [
+          "contains",
+          "matches"
+        ],
+        "semantic": [
+          "class",
+          "comment",
+          "def",
+          "func",
+          "import",
+          "module",
+          "str",
+          "type"
+        ]
+      },
+      "semantic_caveats": [
+        "This profile is experimental; expect narrower predicate coverage and fewer regression fixtures."
+      ],
+      "outline": "signatures"
     },
     {
       "id": "php",
@@ -521,7 +597,8 @@
           "path",
           "in",
           "size",
-          "modified"
+          "modified",
+          "changed"
         ],
         "content": [
           "contains",
@@ -532,23 +609,30 @@
           "class",
           "comment",
           "def",
+          "enum",
           "func",
           "import",
           "interface",
+          "module",
           "str",
           "trait"
         ]
       },
-      "semantic_caveats": []
+      "semantic_caveats": [],
+      "outline": "signatures"
     },
     {
       "id": "py",
       "name": "Python",
       "extensions": [
-        "py"
+        "py",
+        "pyi",
+        "pyw"
       ],
       "aliases": [
-        "py"
+        "py",
+        "pyi",
+        "pyw"
       ],
       "support_tier": "stable",
       "predicates": {
@@ -558,7 +642,8 @@
           "path",
           "in",
           "size",
-          "modified"
+          "modified",
+          "changed"
         ],
         "content": [
           "contains",
@@ -571,10 +656,12 @@
           "def",
           "func",
           "import",
-          "str"
+          "str",
+          "type"
         ]
       },
-      "semantic_caveats": []
+      "semantic_caveats": [],
+      "outline": "signatures"
     },
     {
       "id": "jsx",
@@ -595,35 +682,51 @@
           "path",
           "in",
           "size",
-          "modified"
+          "modified",
+          "changed"
         ],
         "content": [
           "contains",
           "matches"
         ],
         "semantic": [
+          "call",
+          "class",
           "comment",
           "component",
           "customhook",
+          "def",
           "element",
+          "enum",
+          "func",
           "hook",
           "import",
+          "interface",
+          "module",
           "prop",
-          "str"
+          "str",
+          "type"
         ]
       },
       "semantic_caveats": [
         "React-specific predicates are only available on JSX/TSX profiles and remain more permissive than language-core predicates."
-      ]
+      ],
+      "outline": "signatures"
     },
     {
       "id": "rb",
       "name": "Ruby",
       "extensions": [
-        "rb"
+        "rb",
+        "rake",
+        "gemspec",
+        "ru"
       ],
       "aliases": [
-        "rb"
+        "gemspec",
+        "rake",
+        "rb",
+        "ru"
       ],
       "support_tier": "stable",
       "predicates": {
@@ -633,7 +736,8 @@
           "path",
           "in",
           "size",
-          "modified"
+          "modified",
+          "changed"
         ],
         "content": [
           "contains",
@@ -647,11 +751,11 @@
           "func",
           "import",
           "module",
-          "str",
-          "type"
+          "str"
         ]
       },
-      "semantic_caveats": []
+      "semantic_caveats": [],
+      "outline": "signatures"
     },
     {
       "id": "rs",
@@ -670,7 +774,8 @@
           "path",
           "in",
           "size",
-          "modified"
+          "modified",
+          "changed"
         ],
         "content": [
           "contains",
@@ -692,7 +797,8 @@
           "type"
         ]
       },
-      "semantic_caveats": []
+      "semantic_caveats": [],
+      "outline": "signatures"
     },
     {
       "id": "sql",
@@ -711,7 +817,8 @@
           "path",
           "in",
           "size",
-          "modified"
+          "modified",
+          "changed"
         ],
         "content": [
           "contains",
@@ -723,13 +830,15 @@
           "def",
           "func",
           "import",
-          "str"
+          "str",
+          "type"
         ]
       },
       "semantic_caveats": [
         "SQL dialect selection is heuristic unless overridden; enable strict mode to fail instead of falling back.",
         "Support tier is partial; some language constructs may not produce semantic captures yet."
-      ]
+      ],
+      "outline": "partial"
     },
     {
       "id": "sqlmysql",
@@ -748,7 +857,8 @@
           "path",
           "in",
           "size",
-          "modified"
+          "modified",
+          "changed"
         ],
         "content": [
           "contains",
@@ -760,12 +870,14 @@
           "def",
           "func",
           "import",
-          "str"
+          "str",
+          "type"
         ]
       },
       "semantic_caveats": [
         "SQL dialect selection is heuristic unless overridden; enable strict mode to fail instead of falling back."
-      ]
+      ],
+      "outline": "partial"
     },
     {
       "id": "sqlpg",
@@ -785,7 +897,8 @@
           "path",
           "in",
           "size",
-          "modified"
+          "modified",
+          "changed"
         ],
         "content": [
           "contains",
@@ -797,17 +910,17 @@
           "def",
           "func",
           "import",
-          "str"
+          "str",
+          "type"
         ]
       },
-      "semantic_caveats": []
+      "semantic_caveats": [],
+      "outline": "partial"
     },
     {
       "id": "sqlsqlite",
       "name": "SQL (SQLite)",
-      "extensions": [
-        "sqlite"
-      ],
+      "extensions": [],
       "aliases": [
         "sqlsqlite"
       ],
@@ -819,7 +932,8 @@
           "path",
           "in",
           "size",
-          "modified"
+          "modified",
+          "changed"
         ],
         "content": [
           "contains",
@@ -831,20 +945,24 @@
           "def",
           "func",
           "import",
-          "str"
+          "str",
+          "type"
         ]
       },
       "semantic_caveats": [
         "SQL dialect selection is heuristic unless overridden; enable strict mode to fail instead of falling back."
-      ]
+      ],
+      "outline": "partial"
     },
     {
       "id": "scala",
       "name": "Scala",
       "extensions": [
-        "scala"
+        "scala",
+        "sbt"
       ],
       "aliases": [
+        "sbt",
         "scala"
       ],
       "support_tier": "experimental",
@@ -855,7 +973,8 @@
           "path",
           "in",
           "size",
-          "modified"
+          "modified",
+          "changed"
         ],
         "content": [
           "contains",
@@ -866,6 +985,7 @@
           "class",
           "comment",
           "def",
+          "enum",
           "func",
           "import",
           "object",
@@ -876,7 +996,8 @@
       },
       "semantic_caveats": [
         "This profile is experimental; expect narrower predicate coverage and fewer regression fixtures."
-      ]
+      ],
+      "outline": "signatures"
     },
     {
       "id": "swift",
@@ -895,7 +1016,8 @@
           "path",
           "in",
           "size",
-          "modified"
+          "modified",
+          "changed"
         ],
         "content": [
           "contains",
@@ -906,21 +1028,27 @@
           "class",
           "comment",
           "def",
+          "enum",
           "func",
           "import",
           "protocol",
-          "str"
+          "str",
+          "struct",
+          "type"
         ]
       },
       "semantic_caveats": [
         "This profile is experimental; expect narrower predicate coverage and fewer regression fixtures."
-      ]
+      ],
+      "outline": "signatures"
     },
     {
       "id": "ts",
       "name": "TypeScript",
       "extensions": [
-        "ts"
+        "ts",
+        "mts",
+        "cts"
       ],
       "aliases": [
         "ts"
@@ -933,7 +1061,8 @@
           "path",
           "in",
           "size",
-          "modified"
+          "modified",
+          "changed"
         ],
         "content": [
           "contains",
@@ -950,11 +1079,13 @@
           "hook",
           "import",
           "interface",
+          "module",
           "str",
           "type"
         ]
       },
-      "semantic_caveats": []
+      "semantic_caveats": [],
+      "outline": "signatures"
     },
     {
       "id": "zig",
@@ -973,7 +1104,8 @@
           "path",
           "in",
           "size",
-          "modified"
+          "modified",
+          "changed"
         ],
         "content": [
           "contains",
@@ -991,7 +1123,8 @@
           "type"
         ]
       },
-      "semantic_caveats": []
+      "semantic_caveats": [],
+      "outline": "signatures"
     }
   ]
 }

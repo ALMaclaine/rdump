@@ -1,15 +1,34 @@
+//! Runs a few representative searches against this repository through the
+//! rdump MCP server (spawned as a child process) and prints the structured
+//! responses, with full file content truncated to a short preview.
+//!
+//! Run with `cargo run -p rdump-mcp --example try_repo` after building the server binary.
+
 use std::collections::HashMap;
-use std::error::Error;
+use std::io::Write;
 use std::path::PathBuf;
 
-use serde_json::{json, Value as JsonValue};
+use anyhow::Context;
+use serde_json::{Value as JsonValue, json};
 use turbomcp_client::Client;
 use turbomcp_transport::{ChildProcessConfig, ChildProcessTransport};
 
+// Dependencies used by other targets of this package (unused_crate_dependencies is forbidden).
+use rdump as _;
+use rdump_contracts as _;
+use rdump_mcp as _;
+use schemars as _;
+use serde as _;
+use tempfile as _;
+use turbomcp as _;
+use turbomcp_protocol as _;
+use turbomcp_server as _;
+
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn Error>> {
+async fn main() -> anyhow::Result<()> {
     let root = resolve_repo_root()?;
     let client = initialized_client().await?;
+    let mut out = std::io::stdout().lock();
 
     let cases = vec![
         SearchCase {
@@ -48,37 +67,37 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     for case in cases {
         let mut args = HashMap::new();
-        args.insert("query".to_string(), json!(case.query));
-        args.insert(
+        drop(args.insert("query".to_string(), json!(case.query)));
+        drop(args.insert(
             "root".to_string(),
             json!(root.to_string_lossy().to_string()),
-        );
-        args.insert("output".to_string(), json!(case.output));
-        args.insert("limits".to_string(), case.limits.clone());
+        ));
+        drop(args.insert("output".to_string(), json!(case.output)));
+        drop(args.insert("limits".to_string(), case.limits.clone()));
         if let Some(lines) = case.context_lines {
-            args.insert("context_lines".to_string(), json!(lines));
+            drop(args.insert("context_lines".to_string(), json!(lines)));
         }
 
         let result = client.call_tool("search", Some(args), None).await?;
         let structured = result
             .structured_content
-            .ok_or("missing structured content")?;
+            .context("missing structured content")?;
 
-        println!("\n== {} ==", case.label);
-        println!("Query: {}", case.query);
-        println!("Response:");
+        writeln!(out, "\n== {} ==", case.label)?;
+        writeln!(out, "Query: {}", case.query)?;
+        writeln!(out, "Response:")?;
         let displayed = if case.sanitize_content {
             sanitize_full_content(&structured, 400)
         } else {
             structured
         };
-        println!("{}", pretty_json(&displayed));
+        writeln!(out, "{}", pretty_json(&displayed))?;
     }
 
     Ok(())
 }
 
-async fn initialized_client() -> Result<Client<ChildProcessTransport>, Box<dyn Error>> {
+async fn initialized_client() -> anyhow::Result<Client<ChildProcessTransport>> {
     let bin = locate_server_binary()?;
     let config = ChildProcessConfig {
         command: bin,
@@ -94,7 +113,7 @@ async fn initialized_client() -> Result<Client<ChildProcessTransport>, Box<dyn E
     Ok(client)
 }
 
-fn locate_server_binary() -> Result<String, Box<dyn Error>> {
+fn locate_server_binary() -> anyhow::Result<String> {
     if let Ok(path) = std::env::var("CARGO_BIN_EXE_rdump-mcp") {
         return Ok(path);
     }
@@ -103,22 +122,22 @@ fn locate_server_binary() -> Result<String, Box<dyn Error>> {
     let target_dir = exe
         .parent()
         .and_then(|p| p.parent())
-        .ok_or("failed to resolve target dir")?;
+        .context("failed to resolve target dir")?;
     let mut bin_path = PathBuf::from(target_dir);
     bin_path.push("rdump-mcp");
     if cfg!(windows) {
-        bin_path.set_extension("exe");
+        let _has_extension = bin_path.set_extension("exe");
     }
     Ok(bin_path.to_string_lossy().to_string())
 }
 
-fn resolve_repo_root() -> Result<PathBuf, Box<dyn Error>> {
+fn resolve_repo_root() -> anyhow::Result<PathBuf> {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let root = manifest_dir
         .parent()
-        .ok_or("failed to resolve repo root")?
+        .context("failed to resolve repo root")?
         .parent()
-        .ok_or("failed to resolve repo root")?
+        .context("failed to resolve repo root")?
         .to_path_buf();
     Ok(root)
 }
@@ -151,13 +170,13 @@ fn sanitize_full_content(value: &JsonValue, preview_len: usize) -> JsonValue {
                 let preview = content.chars().take(preview_len).collect::<String>();
                 let obj = item.as_object_mut();
                 if let Some(obj) = obj {
-                    obj.insert("content_length".to_string(), json!(length));
-                    obj.insert("content_preview".to_string(), json!(preview));
-                    obj.insert(
+                    drop(obj.insert("content_length".to_string(), json!(length)));
+                    drop(obj.insert("content_preview".to_string(), json!(preview)));
+                    drop(obj.insert(
                         "content_preview_truncated".to_string(),
                         json!(length > preview_len),
-                    );
-                    obj.remove("content");
+                    ));
+                    drop(obj.remove("content"));
                 }
             }
         }

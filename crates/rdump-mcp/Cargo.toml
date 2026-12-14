@@ -1,25 +1,51 @@
 [package]
 name = "rdump-mcp"
-version = "0.1.3"
-edition = "2021"
+version = "0.2.0"
+edition.workspace = true
+rust-version.workspace = true
 
 description = "MCP server for rdump SDK"
-license = "MIT"
-repository = "https://github.com/almaclaine/rdump"
+license.workspace = true
+repository.workspace = true
+# Reads docs/generated outside the package (`cargo xtask package-contents`); runs in the
+# workspace's CI.
+exclude = ["tests/schema_snapshots.rs"]
+
+[features]
+# Forwards rdump's `tokenizer` feature, so `search` accepts `token_estimator: "o200k_base"`.
+# Off by default for the same reason as in rdump (binary size, build script).
+tokenizer = ["rdump/tokenizer"]
 
 [dependencies]
-rdump = { version = "0.1.11", path = "../rdump" }
-rdump-contracts = { version = "0.1.1", path = "../rdump-contracts" }
+rdump = { version = "=0.2.0", path = "../rdump", default-features = false }
+rdump-contracts = { version = "=0.2.0", path = "../rdump-contracts" }
 turbomcp = { version = "3.0.1", default-features = false, features = ["minimal"] }
 turbomcp-server = { version = "3.0.1", default-features = false, features = ["stdio"] }
-tokio = { version = "1.50", features = ["rt-multi-thread", "macros", "sync", "io-util", "process"] }
-serde = { version = "1.0", features = ["derive"] }
-schemars = "1.2"
-serde_json = "1.0"
+tokio = { version = "1.50", features = ["rt-multi-thread", "macros", "sync", "io-util", "process", "time"] }
+serde = { version = "1.0.228", features = ["derive"] }
+schemars = "1.2.1"
+serde_json = "1.0.149"
 
 [dev-dependencies]
-anyhow = "1"
+anyhow = "1.0.102"
 tempfile = "3.27.0"
 turbomcp-client = { version = "3.0.1", default-features = false, features = ["stdio"] }
 turbomcp-transport = { version = "3.0.1", default-features = false, features = ["stdio"] }
 turbomcp-protocol = { version = "3.0.1", default-features = false }
+
+[lints]
+workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+
+# `cargo binstall` downloads the release archive instead of compiling. Names follow the
+# release workflow (`$bin-$TAG-$TARGET.$ARCHIVE_EXT`, tag `v$VERSION`); checked by
+# `tests/binstall_metadata.rs`. Targets without an archive fall back to building.
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ target }{ archive-suffix }"
+bin-dir = "{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-fmt = "zip"

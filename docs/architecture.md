@@ -165,12 +165,12 @@ The storage seam is now explicit:
 | Parser | pest | 2.8.3 | RQL grammar |
 | Parallelism | rayon | 1.11.0 | Multi-core execution |
 | File Discovery | ignore | 0.4.25 | Directory traversal |
-| Code Parsing | tree-sitter | 0.25.10 | AST generation |
+| Code Parsing | tree-sitter | 0.27.2 | AST generation |
 | Highlighting | syntect | 5.3.0 | Syntax highlighting |
 | Regex | regex | 1.12.2 | Pattern matching |
 | Serialization | serde | 1.0.228 | Data serialization |
 | JSON | serde_json | 1.0.145 | JSON output |
-| Configuration | toml | 0.9.8 | Config parsing |
+| Configuration | toml | 1.0.6 | Config parsing |
 | Errors | anyhow | 1.0.100 | Error handling |
 | Lazy Init | once_cell | 1.20.0 | Thread-safe lazy statics |
 
@@ -178,28 +178,28 @@ The storage seam is now explicit:
 
 | Language | Version | Extensions |
 |----------|---------|------------|
-| Bash | 0.25.0 | .sh, .bash |
-| C | 0.24.1 | .c |
-| C# | 0.23.1 | .cs, .csx |
-| C++ | 0.23.4 | .cpp, .cc, .cxx, .hpp, .hh, .hxx |
+| Bash | 0.25.1 | .sh, .bash; `.bashrc`, `.bash_profile`, `.bash_login`, `.bash_logout`, `.profile`; extensionless `sh`/`bash`/`dash` shebangs |
+| C | 0.24.2 | .c, .h (a header that parses better as C++ uses C++) |
+| C# | 0.24.0 | .cs, .csx |
+| C++ | 0.23.4 | .cpp, .cc, .cxx, .c++, .hpp, .hh, .hxx, .h++, .ipp, .inl, .tpp, .tcc |
 | CSS | 0.25.0 | .css |
-| Elixir | 0.3.4 | .ex, .exs |
+| Elixir | 0.3.5 | .ex, .exs |
 | Go | 0.25.0 | .go |
-| Haskell | 0.23.1 | .hs, .lhs |
-| HTML | 0.23.2 | .html |
+| Haskell | 0.24.1 | .hs |
+| HTML | 0.23.2 | .html, .htm |
 | Java | 0.23.5 | .java |
-| JavaScript | 0.25.0 | .js |
-| Lua | 0.2.0 | .lua |
-| OCaml | 0.24.2 | .ml, .mli |
-| PHP | 0.24.2 | .php |
-| Python | 0.25.0 | .py |
-| React (JSX/TSX) | 0.25.0 | .jsx, .tsx |
-| Ruby | 0.23.1 | .rb |
-| Rust | 0.24.0 | .rs |
-| Scala | 0.24.0 | .scala |
-| SQL | 0.3.11 | .sql (generic, postgres, mysql, sqlite) |
-| Swift | 0.7.1 | .swift |
-| TypeScript | 0.23.2 | .ts |
+| JavaScript | 0.25.0 | .js, .mjs, .cjs |
+| Lua | 0.5.0 | .lua |
+| OCaml | 0.26.0 | .ml, .mli (interface grammar) |
+| PHP | 0.25.2 | .php, .phtml |
+| Python | 0.25.0 | .py, .pyi, .pyw |
+| React (JSX/TSX) | 0.23.2 (TSX grammar) | .jsx, .tsx |
+| Ruby | 0.23.1 | .rb, .rake, .gemspec, .ru |
+| Rust | 0.24.2 | .rs |
+| Scala | 0.26.14 | .scala, .sbt |
+| SQL | 0.3.13 | .sql (generic, dialect detected); .psql, .pgsql, .mysql |
+| Swift | 0.7.4 | .swift |
+| TypeScript | 0.23.2 | .ts, .mts, .cts |
 | Zig | 1.1.2 | .zig |
 
 ---

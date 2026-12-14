@@ -1,62 +1,87 @@
 [package]
 name = "rdump"
-version = "0.1.11"
-edition = "2021"
+version = "0.2.0"
+edition.workspace = true
+rust-version.workspace = true
 description = "A fast, expressive, and language-aware file search tool."
 authors = ["rdump contributors"]
-license = "MIT"
-repository = "https://github.com/almaclaine/rdump"
+license.workspace = true
+repository.workspace = true
 readme = "README.md"
 keywords = ["search", "cli", "file", "tool", "code-aware"]
 categories = ["command-line-utilities", "filesystem"]
+# Kept out of the published crate (`cargo xtask package-contents`): local agent settings, and
+# tests that read workspace files the package does not contain (docs/, the root README,
+# docs/generated snapshots, the fuzz corpus, the CI workflow, insane_test_bed). They run in the
+# workspace's CI.
+exclude = [
+    ".claude/",
+    "tests/advanced_logic.rs",
+    "tests/binstall_metadata.rs",
+    "tests/doc_drift.rs",
+    "tests/doc_queries_search.rs",
+    "tests/fuzz_seed_replay.rs",
+    "tests/generated_docs.rs",
+    "tests/help_drift.rs",
+    "tests/perf_budget_wiring.rs",
+    "tests/react_comprehensive_search.rs",
+    "tests/schema_snapshots.rs",
+    "tests/semantic_wildcard.rs",
+]
 
 [features]
 default = ["cli"]
 cli = ["dep:clap"]
 async = ["dep:tokio", "dep:tokio-stream", "dep:futures"]
+# Exact token counts with OpenAI's o200k_base BPE (`token_estimator: "o200k_base"`,
+# `--token-estimator o200k`). Off by default: it embeds a ~32 MB table, runs a build script
+# that serializes it, and adds about 35 MB to the binary. `bytes_div_4` needs nothing.
+tokenizer = ["dep:bpe-openai"]
 
 [dependencies]
-rdump-contracts = { version = "0.1.1", path = "../rdump-contracts" }
+rdump-contracts = { version = "=0.2.0", path = "../rdump-contracts" }
+bpe-openai = { version = "0.3.2", optional = true }
 clap = { version = "4.5.60", features = ["derive"], optional = true }
 anyhow = "1.0.102"
 ignore = "0.4.25"
-rayon = "1.11.0"
 regex = "1.12.3"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.149"
 pest = "2.8.6"
 pest_derive = "2.8.6"
-lazy_static = "1.5.0"
-tempfile = "3.27.0" # Version from dev-dependencies was newer, consolidated here.
 glob = "0.3.3"
 dirs = "6.0.0"
 toml = "1.0.6"
-chrono = { version = "0.4.44", features = ["serde"] }
-once_cell = "1.21.3" # Replaced lazy_static
-tree-sitter = "0.26.6"
-tree-sitter-c = "0.24.1"
+# Local time zone (`TZ`, `/etc/localtime`, the Windows time zone) for `modified:` dates and
+# `--format find` times. `tzdb-zoneinfo` reads the system tzdb; `tzdb-bundle-platform` bundles
+# one only where the platform has none (Windows, wasm).
+jiff = { version = "0.2.38", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
+tree-sitter = "0.27.2"
+tree-sitter-c = "0.24.2"
 tree-sitter-cpp = "0.23.4"
-tree-sitter-rust = "0.24.0"
+tree-sitter-rust = "0.24.2"
 tree-sitter-python = "0.25.0"
 tree-sitter-javascript = "0.25.0"
 tree-sitter-typescript = "0.23.2"
 tree-sitter-go = "0.25.0"
 tree-sitter-java = "0.23.5"
-tree-sitter-c-sharp = "0.23.1"
-tree-sitter-swift = "0.7.1"
-tree-sitter-php = "0.24.2"
+tree-sitter-c-sharp = "0.24.0"
+tree-sitter-swift = "0.7.4"
+tree-sitter-php = "0.25.2"
 tree-sitter-ruby = "0.23.1"
-tree-sitter-scala = "0.24.0"
+tree-sitter-scala = "0.26.14"
 tree-sitter-bash = "0.25.1"
 tree-sitter-html = "0.23.2"
 tree-sitter-css = "0.25.0"
 tree-sitter-lua = "0.5.0"
 tree-sitter-elixir = "0.3.5"
-tree-sitter-ocaml = "0.24.2"
+tree-sitter-ocaml = "0.26.0"
 tree-sitter-zig = "1.1.2"
-tree-sitter-haskell = "0.23.1"
-tree-sitter-sequel = "0.3.11"
-syntect = "5.3.0"
+tree-sitter-haskell = "0.24.1"
+tree-sitter-sequel = "0.3.13"
+# Rust-OE INPUT/deps: only embedded dumps are loaded; yaml-load and plist-load pull
+# unmaintained yaml-rust and vulnerable quick-xml (RUSTSEC-2026-0194/0195) and are unused.
+syntect = { version = "5.3.0", default-features = false, features = ["default-syntaxes", "default-themes", "regex-onig"] }
 dunce = "1.0.5"
 globset = "0.4.18"
 tokio = { version = "1.50.0", features = ["fs", "sync", "rt", "macros"], optional = true }
@@ -64,13 +89,23 @@ tokio-stream = { version = "0.1.18", optional = true }
 futures = { version = "0.3.32", optional = true }
 
 [dev-dependencies]
+rayon = "1.11.0"
 assert_cmd = "2.2.0"
 predicates = "3.1.4"
-tree-sitter-rust = "0.24.0"
+tree-sitter-rust = "0.24.2"
 filetime = "0.2"
 tempfile = "3.27"
 tokio = { version = "1.50.0", features = ["full"] }
 futures = "0.3.32"
+roxmltree = "0.21.2"
+
+[[test]]
+name = "async_api"
+required-features = ["async"]
+
+[[test]]
+name = "api_exports"
+required-features = ["cli"]
 
 [[example]]
 name = "async_search"
@@ -80,3 +115,20 @@ required-features = ["async"]
 name = "rdump"
 path = "src/main.rs"
 required-features = ["cli"]
+
+[lints]
+workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+
+# `cargo binstall` downloads the release archive instead of compiling. Names follow the
+# release workflow (`$bin-$TAG-$TARGET.$ARCHIVE_EXT`, tag `v$VERSION`); checked by
+# `tests/binstall_metadata.rs`. Targets without an archive fall back to building.
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ target }{ archive-suffix }"
+bin-dir = "{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-fmt = "zip"

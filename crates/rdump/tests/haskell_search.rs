@@ -1,3 +1,11 @@
+//! CLI integration tests for Haskell code-aware predicates (`def:`, `func:`, `call:`, ...).
+
+#[path = "support/isolated.rs"]
+#[allow(
+    dead_code,
+    reason = "each test crate uses a subset of the spawn helpers"
+)]
+mod isolated;
 use predicates::prelude::*;
 mod common;
 use common::{setup_custom_project, setup_fixture};
@@ -9,7 +17,7 @@ use common::{setup_custom_project, setup_fixture};
 #[test]
 fn test_def_predicate_haskell() {
     let dir = setup_fixture("haskell_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("def:greet")
@@ -21,7 +29,7 @@ fn test_def_predicate_haskell() {
 #[test]
 fn test_func_predicate_haskell() {
     let dir = setup_fixture("haskell_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:add")
@@ -33,7 +41,7 @@ fn test_func_predicate_haskell() {
 #[test]
 fn test_call_predicate_haskell() {
     let dir = setup_fixture("haskell_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("call:greet")
@@ -45,7 +53,7 @@ fn test_call_predicate_haskell() {
 #[test]
 fn test_str_predicate_haskell() {
     let dir = setup_fixture("haskell_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("str:Hello")
@@ -61,7 +69,7 @@ fn test_str_predicate_haskell() {
 #[test]
 fn test_haskell_func_and_call() {
     let dir = setup_fixture("haskell_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:greet & call:greet")
@@ -73,7 +81,7 @@ fn test_haskell_func_and_call() {
 #[test]
 fn test_haskell_or_operations() {
     let dir = setup_fixture("haskell_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:add | func:greet")
@@ -102,7 +110,7 @@ distance p1 p2 = sqrt ((x p2 - x p1)^2 + (y p2 - y p1)^2)
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:distance & ext:hs")
@@ -128,7 +136,7 @@ instance Printable Person where
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:toString & ext:hs")
@@ -158,7 +166,7 @@ calculate a b c = do
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:safeDivide & func:calculate")
@@ -185,7 +193,7 @@ fibonacci n = fibonacci (n - 1) + fibonacci (n - 2)
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:factorial | func:fibonacci")
@@ -217,7 +225,7 @@ myFold f acc (x:xs) = myFold f (f acc x) xs
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:myMap & func:myFilter")
@@ -246,7 +254,7 @@ primes n = [x | x <- [2..n], isPrime x]
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:evens | func:primes")
@@ -262,7 +270,7 @@ primes n = [x | x <- [2..n], isPrime x]
 #[test]
 fn test_haskell_format_paths() {
     let dir = setup_fixture("haskell_project");
-    let output = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let output = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=paths")
@@ -276,7 +284,7 @@ fn test_haskell_format_paths() {
 #[test]
 fn test_haskell_format_markdown() {
     let dir = setup_fixture("haskell_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=markdown")
@@ -293,7 +301,7 @@ fn test_haskell_format_markdown() {
 #[test]
 fn test_haskell_not_found() {
     let dir = setup_fixture("haskell_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:nonexistent & ext:hs")
@@ -305,7 +313,7 @@ fn test_haskell_not_found() {
 #[test]
 fn test_haskell_ext_filter() {
     let dir = setup_fixture("haskell_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:. & ext:hs")

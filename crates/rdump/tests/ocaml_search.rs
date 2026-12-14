@@ -1,3 +1,11 @@
+//! CLI integration tests for OCaml code-aware predicates.
+
+#[path = "support/isolated.rs"]
+#[allow(
+    dead_code,
+    reason = "each test crate uses a subset of the spawn helpers"
+)]
+mod isolated;
 use predicates::prelude::*;
 mod common;
 use common::{setup_custom_project, setup_fixture};
@@ -9,7 +17,7 @@ use common::{setup_custom_project, setup_fixture};
 #[test]
 fn test_def_predicate_ocaml() {
     let dir = setup_fixture("ocaml_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("def:greet")
@@ -21,7 +29,7 @@ fn test_def_predicate_ocaml() {
 #[test]
 fn test_func_predicate_ocaml() {
     let dir = setup_fixture("ocaml_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:add")
@@ -33,7 +41,7 @@ fn test_func_predicate_ocaml() {
 #[test]
 fn test_str_predicate_ocaml() {
     let dir = setup_fixture("ocaml_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("str:Hello")
@@ -49,7 +57,7 @@ fn test_str_predicate_ocaml() {
 #[test]
 fn test_ocaml_func_and_str() {
     let dir = setup_fixture("ocaml_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:greet & str:Hello")
@@ -61,7 +69,7 @@ fn test_ocaml_func_and_str() {
 #[test]
 fn test_ocaml_or_operations() {
     let dir = setup_fixture("ocaml_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:add | func:greet")
@@ -90,7 +98,7 @@ let origin = { x = 0.0; y = 0.0 }
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:distance & ext:ml")
@@ -120,7 +128,7 @@ end
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:push & func:pop")
@@ -147,7 +155,7 @@ let rec fibonacci n =
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:factorial | func:fibonacci")
@@ -175,7 +183,7 @@ let rec fold_left f acc = function
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:map & func:filter")
@@ -206,7 +214,7 @@ let calculate a b c =
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:safe_divide & func:calculate")
@@ -241,7 +249,7 @@ end
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:add & func:mem")
@@ -257,7 +265,7 @@ end
 #[test]
 fn test_ocaml_format_paths() {
     let dir = setup_fixture("ocaml_project");
-    let output = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let output = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=paths")
@@ -271,7 +279,7 @@ fn test_ocaml_format_paths() {
 #[test]
 fn test_ocaml_format_markdown() {
     let dir = setup_fixture("ocaml_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=markdown")
@@ -288,7 +296,7 @@ fn test_ocaml_format_markdown() {
 #[test]
 fn test_ocaml_not_found() {
     let dir = setup_fixture("ocaml_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:nonexistent & ext:ml")
@@ -300,11 +308,29 @@ fn test_ocaml_not_found() {
 #[test]
 fn test_ocaml_ext_filter() {
     let dir = setup_fixture("ocaml_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:. & ext:ml")
         .assert()
         .success()
         .stdout(predicate::str::contains(".rs").not());
+}
+
+/// `.mli` interfaces parse with the interface grammar (the implementation grammar failed on
+/// every `val`): a `val` of a function type is a function, and `def:` finds every `val`.
+#[test]
+fn test_ocaml_interface_vals() {
+    let dir = setup_custom_project(&[(
+        "stack.mli",
+        "type 'a t\nval empty : 'a t\nval push : 'a -> 'a t -> 'a t\n",
+    )]);
+    let _assert = isolated::rdump()
+        .current_dir(dir.path())
+        .arg("search")
+        .arg("--format=paths")
+        .arg("func:push & def:empty & !func:empty & type:t")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("stack.mli"));
 }

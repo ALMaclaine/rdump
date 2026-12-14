@@ -1,11 +1,27 @@
+//! Shared cross-language semantic test cases and the generated support matrix.
+//!
+//! The same case tables drive the language-behavior integration tests and
+//! `docs/generated/test-support-matrix.md`, so the documentation cannot drift from
+//! what is tested.
+
+use std::fmt::Write as _;
+
+/// One shared semantic-search test case.
 #[derive(Debug, Clone, Copy)]
 pub struct SupportMatrixCase {
+    /// Test suite the case belongs to (e.g. `js_ts_shared`).
     pub suite: &'static str,
+    /// Fixture directory searched by the case.
     pub fixture: &'static str,
+    /// Human-readable list of languages the case covers.
     pub language_scope: &'static str,
+    /// RQL query executed against the fixture.
     pub query: &'static str,
+    /// Substrings (paths or code) that must appear in the output.
     pub expected: &'static [&'static str],
+    /// Substrings (usually paths) that must not appear in the output.
     pub absent: &'static [&'static str],
+    /// True when the behavior deliberately applies to only some covered languages.
     pub intentionally_language_specific: bool,
 }
 
@@ -238,18 +254,26 @@ const REACT_SHARED_CASES: &[SupportMatrixCase] = &[
     },
 ];
 
+/// Shared JavaScript/TypeScript cases.
+#[must_use]
 pub fn js_ts_shared_cases() -> &'static [SupportMatrixCase] {
     JS_TS_SHARED_CASES
 }
 
+/// Shared Python cases.
+#[must_use]
 pub fn python_shared_cases() -> &'static [SupportMatrixCase] {
     PYTHON_SHARED_CASES
 }
 
+/// Shared React (JSX/TSX) cases.
+#[must_use]
 pub fn react_shared_cases() -> &'static [SupportMatrixCase] {
     REACT_SHARED_CASES
 }
 
+/// All shared cases: JS/TS, then Python, then React.
+#[must_use]
 pub fn all_support_matrix_cases() -> Vec<&'static SupportMatrixCase> {
     JS_TS_SHARED_CASES
         .iter()
@@ -258,14 +282,18 @@ pub fn all_support_matrix_cases() -> Vec<&'static SupportMatrixCase> {
         .collect()
 }
 
+/// Renders all shared cases as the Markdown table in `docs/generated/test-support-matrix.md`.
+#[must_use]
 pub fn render_support_matrix_markdown() -> String {
     let mut out = String::from(
         "# Semantic Support Matrix\n\nGenerated from the shared language-behavior tests that exercise cross-language semantic predicates.\n\n| Suite | Languages | Fixture | Query | Language-specific |\n| --- | --- | --- | --- | --- |\n",
     );
 
     for case in all_support_matrix_cases() {
-        out.push_str(&format!(
-            "| {} | {} | {} | `{}` | {} |\n",
+        // Writing to a String cannot fail.
+        let _infallible = writeln!(
+            out,
+            "| {} | {} | {} | `{}` | {} |",
             case.suite,
             case.language_scope,
             case.fixture,
@@ -275,7 +303,7 @@ pub fn render_support_matrix_markdown() -> String {
             } else {
                 "no"
             }
-        ));
+        );
     }
 
     out

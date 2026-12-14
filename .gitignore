@@ -16,3 +16,21 @@ crates/rdump/node_modules/
 # Other compiler-generated files
 *.d
 insane_test_bed/hooks/
+
+# Rust-OE transient publication state
+.rust-oe-operation.lock
+.rust-oe-transaction/
+
+# Partial outputs from scripts/regenerate-generated-docs.sh
+*.partial
+
+# cargo-fuzz build output and crash artifacts
+fuzz/target/
+fuzz/artifacts/
+fuzz/coverage/
+fuzz/corpus/*/*
+!fuzz/corpus/*/seed*
+!fuzz/corpus/*/regression-*
+
+# Test runs from the package directory must not recreate a committed config.
+/crates/rdump/.rdump/

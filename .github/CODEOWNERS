@@ -1,0 +1,22 @@
+# Review routing (Rust-OE standards section 10). On GitHub this only *requests* review;
+# make it required with a branch ruleset ("Require review from Code Owners").
+*                       @almaclaine
+# High-risk paths: untrusted-input boundaries, publication, supply chain, CI.
+/crates/rdump/src/parser.rs     @almaclaine
+/crates/rdump/src/rql.pest      @almaclaine
+/crates/rdump-mcp/src/stdio.rs  @almaclaine
+/crates/rdump-mcp/src/search.rs @almaclaine
+# Supply chain and build-time execution: lock files, deny/vet policy, proc-macro allow-list,
+# toolchain pin, cargo config (aliases can shadow tools), build automation, fuzz graph.
+/Cargo.lock             @almaclaine
+/deny.toml              @almaclaine
+/deny-dev.toml          @almaclaine
+/deny-fuzz.toml         @almaclaine
+/supply-chain/          @almaclaine
+/rust-toolchain.toml    @almaclaine
+/.cargo/                @almaclaine
+/xtask/                 @almaclaine
+/fuzz/                  @almaclaine
+# Release and publication.
+/scripts/               @almaclaine
+/.github/               @almaclaine

@@ -1,3 +1,141 @@
 [workspace]
-members = ["crates/rdump", "crates/rdump-contracts", "crates/rdump-mcp"]
-resolver = "2"
+members = ["crates/rdump", "crates/rdump-contracts", "crates/rdump-mcp", "xtask"]
+default-members = ["crates/rdump", "crates/rdump-contracts", "crates/rdump-mcp"]
+resolver = "3"
+
+# Rust-OE CI-001/standards §1: edition, MSRV, and license are declared once.
+# rust-version is tested on the pinned toolchain (rust-toolchain.toml) in CI.
+[workspace.package]
+edition = "2024"
+rust-version = "1.98.1"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/almaclaine/rdump"
+
+# Lint policy inherited from Rust-OE rust-template (see docs/rust-oe-decisions.md).
+[workspace.lints.rust]
+# Rust compiler lints
+# Existing template policy includes both correctness and convention lints.
+# `forbid` requires a manifest policy change; `deny` permits narrow exceptions.
+absolute_paths_not_starting_with_crate = "forbid"
+elided_lifetimes_in_paths = "forbid"
+explicit_outlives_requirements = "forbid"
+ffi_unwind_calls = "forbid"
+keyword_idents_2018 = "forbid"
+keyword_idents_2024 = "forbid"
+let_underscore_drop = "deny"
+macro_use_extern_crate = "forbid"
+meta_variable_misuse = "forbid"
+missing_abi = "forbid"
+missing_copy_implementations = "forbid"
+missing_debug_implementations = "forbid"
+missing_docs = "deny"
+missing_unsafe_on_extern = "forbid"
+non_ascii_idents = "forbid"
+redundant_lifetimes = "forbid"
+rust_2021_incompatible_closure_captures = "forbid"
+rust_2021_incompatible_or_patterns = "forbid"
+rust_2021_prefixes_incompatible_syntax = "forbid"
+rust_2021_prelude_collisions = "forbid"
+rust_2024_incompatible_pat = "forbid"
+single_use_lifetimes = "forbid"
+trivial_casts = "forbid"
+trivial_numeric_casts = "forbid"
+unit_bindings = "forbid"
+unnameable_types = "forbid"
+unreachable_pub = "forbid"
+unsafe_code = "forbid"
+unsafe_op_in_unsafe_fn = "forbid"
+unstable_features = "forbid"
+unused_crate_dependencies = "forbid"
+unused_extern_crates = "deny"
+unused_import_braces = "forbid"
+unused_lifetimes = "forbid"
+unused_macro_rules = "forbid"
+unused_qualifications = "deny"          # serde macros trigger this
+unused_results = "deny"
+variant_size_differences = "forbid"
+
+[workspace.lints.rustdoc]
+# Standards section 2: documentation links stay resolvable.
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "deny"
+invalid_html_tags = "deny"
+bare_urls = "deny"
+redundant_explicit_links = "deny"
+
+[workspace.lints.clippy]
+# ============================================================================
+# CLIPPY LINT GROUPS
+# ============================================================================
+
+# Groups at deny (not forbid) so individual lints and macros can override
+all = { level = "deny", priority = -1 }
+correctness = { level = "deny", priority = -1 }
+suspicious = { level = "deny", priority = -1 }
+style = { level = "deny", priority = -1 }
+complexity = { level = "deny", priority = -1 }
+perf = { level = "deny", priority = -1 }
+pedantic = { level = "allow", priority = -1 }   # too noisy - cherry-pick useful ones
+nursery = { level = "allow", priority = -1 }     # false positives - cherry-pick useful ones
+cargo = { level = "deny", priority = -1 }
+
+# ============================================================================
+# RESTRICTION LINTS - all allow-by-default, we leave them that way
+# ============================================================================
+# Restriction lints are opinionated style lints. Instead of enabling all 130+
+# and then fighting them, we only enable the ones that catch real bugs.
+
+# Catch real bugs
+error_impl_error = "deny"
+float_cmp_const = "deny"
+get_unwrap = "deny"
+infinite_loop = "deny"
+lossy_float_literal = "deny"
+map_err_ignore = "deny"
+mem_forget = "deny"
+mixed_read_write_in_expression = "deny"
+panic_in_result_fn = "deny"
+rc_mutex = "deny"
+shadow_unrelated = "deny"
+string_slice = "deny"
+suspicious_xor_used_as_pow = "deny"
+unwrap_in_result = "deny"
+
+# Agent guardrails - prevent common shortcuts
+allow_attributes_without_reason = "deny"  # justified allow/expect attributes need a reason
+as_conversions = "deny"                   # use From/TryFrom/into() instead of `as`
+clone_on_ref_ptr = "deny"                 # use Arc::clone() not .clone()
+format_push_string = "deny"              # use write!/push_str not format! in loops
+indexing_slicing = "deny"                 # use .get() and handle None (tests override)
+verbose_file_reads = "deny"              # use fs::read_to_string
+wildcard_enum_match_arm = "deny"         # handle all variants explicitly
+
+# Good discipline (tests override via clippy.toml)
+expect_used = "deny"
+missing_assert_message = "deny"
+panic = "deny"
+print_stderr = "deny"
+print_stdout = "deny"
+unwrap_used = "deny"
+
+# Don't commit debug/incomplete code
+dbg_macro = "deny"
+todo = "deny"
+undocumented_unsafe_blocks = "deny"
+unimplemented = "deny"
+
+# ============================================================================
+# GROUP OVERRIDES
+# ============================================================================
+
+# Cargo
+multiple_crate_versions = "allow"       # often unavoidable with dependencies
+cargo_common_metadata = "allow"
+
+# Style
+question_mark = "allow"
+single_match = "allow"
+needless_return = "allow"
+
+# Serde/macro compat
+useless_attribute = "allow"

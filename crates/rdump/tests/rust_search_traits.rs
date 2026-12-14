@@ -1,3 +1,11 @@
+//! CLI integration tests for Rust trait predicates.
+
+#[path = "support/isolated.rs"]
+#[allow(
+    dead_code,
+    reason = "each test crate uses a subset of the spawn helpers"
+)]
+mod isolated;
 use predicates::prelude::*;
 mod common;
 use common::setup_test_project;
@@ -5,7 +13,7 @@ use common::setup_test_project;
 #[test]
 fn test_trait_predicate() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("trait:Summary")
@@ -18,7 +26,7 @@ fn test_trait_predicate() {
 #[test]
 fn test_impl_predicate() {
     let dir = setup_test_project();
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("impl:NewsArticle")

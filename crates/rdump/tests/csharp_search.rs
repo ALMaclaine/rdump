@@ -1,3 +1,12 @@
+//! CLI semantic-predicate tests for C# sources.
+#![cfg(test)]
+
+#[path = "support/isolated.rs"]
+#[allow(
+    dead_code,
+    reason = "each test crate uses a subset of the spawn helpers"
+)]
+mod isolated;
 use predicates::prelude::*;
 mod common;
 use common::{setup_custom_project, setup_fixture};
@@ -9,7 +18,7 @@ use common::{setup_custom_project, setup_fixture};
 #[test]
 fn test_def_predicate_csharp() {
     let dir = setup_fixture("csharp_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("def:Greeter")
@@ -21,7 +30,7 @@ fn test_def_predicate_csharp() {
 #[test]
 fn test_func_predicate_csharp() {
     let dir = setup_fixture("csharp_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:Main")
@@ -33,7 +42,7 @@ fn test_func_predicate_csharp() {
 #[test]
 fn test_import_predicate_csharp() {
     let dir = setup_fixture("csharp_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("import:System")
@@ -45,7 +54,7 @@ fn test_import_predicate_csharp() {
 #[test]
 fn test_call_predicate_csharp() {
     let dir = setup_fixture("csharp_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("call:Greet")
@@ -57,7 +66,7 @@ fn test_call_predicate_csharp() {
 #[test]
 fn test_str_predicate_csharp() {
     let dir = setup_fixture("csharp_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("str:Hello")
@@ -73,7 +82,7 @@ fn test_str_predicate_csharp() {
 #[test]
 fn test_csharp_class_greeter() {
     let dir = setup_fixture("csharp_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("class:Greeter")
@@ -89,7 +98,7 @@ fn test_csharp_class_greeter() {
 #[test]
 fn test_csharp_class_and_func() {
     let dir = setup_fixture("csharp_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("class:Greeter & func:Greet")
@@ -101,7 +110,7 @@ fn test_csharp_class_and_func() {
 #[test]
 fn test_csharp_import_and_call() {
     let dir = setup_fixture("csharp_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("import:System & call:WriteLine")
@@ -113,7 +122,7 @@ fn test_csharp_import_and_call() {
 #[test]
 fn test_csharp_or_operations() {
     let dir = setup_fixture("csharp_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:Main | func:Greet")
@@ -129,7 +138,7 @@ fn test_csharp_or_operations() {
 #[test]
 fn test_csharp_format_paths() {
     let dir = setup_fixture("csharp_project");
-    let output = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let output = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=paths")
@@ -143,7 +152,7 @@ fn test_csharp_format_paths() {
 #[test]
 fn test_csharp_format_markdown() {
     let dir = setup_fixture("csharp_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=markdown")
@@ -176,7 +185,7 @@ public class ServiceImpl : IService {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("interface:IService & class:ServiceImpl")
@@ -201,7 +210,7 @@ public class AsyncService {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:FetchDataAsync & import:Threading")
@@ -231,7 +240,7 @@ public class Repository<T> {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("class:Repository & func:Add")
@@ -253,7 +262,7 @@ public class User {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("class:User")
@@ -278,7 +287,7 @@ public class QueryService {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("import:Linq & func:FilterEven")
@@ -306,7 +315,7 @@ public enum Priority {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("enum:Status | enum:Priority")
@@ -330,7 +339,7 @@ public static class StringUtils {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("class:StringUtils & func:Reverse")
@@ -346,7 +355,7 @@ public static class StringUtils {
 #[test]
 fn test_csharp_not_found() {
     let dir = setup_fixture("csharp_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("class:NonExistent & ext:cs")
@@ -358,7 +367,7 @@ fn test_csharp_not_found() {
 #[test]
 fn test_csharp_ext_filter() {
     let dir = setup_fixture("csharp_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:. & ext:cs")

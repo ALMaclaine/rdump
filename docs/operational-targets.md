@@ -5,6 +5,8 @@ These targets are the working SLO-style goals for `rdump`.
 ## Latency
 
 - First result latency for metadata-only queries: `<= 150 ms` on a warm local repository under 50k files.
+  **Not met** (seventh pass, measured): 2.9 s for 50k files, because discovery collects every
+  file before evaluation starts; meeting it needs streaming discovery.
 - First result latency for mixed metadata + semantic queries: `<= 500 ms` on a warm local repository under 50k files.
 - Total latency for default `summary` searches in medium repositories: `<= 2 s`.
 

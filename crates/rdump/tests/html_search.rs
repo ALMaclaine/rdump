@@ -1,3 +1,11 @@
+//! CLI integration tests for HTML code-aware predicates.
+
+#[path = "support/isolated.rs"]
+#[allow(
+    dead_code,
+    reason = "each test crate uses a subset of the spawn helpers"
+)]
+mod isolated;
 use predicates::prelude::*;
 mod common;
 use common::{setup_custom_project, setup_fixture};
@@ -9,7 +17,7 @@ use common::{setup_custom_project, setup_fixture};
 #[test]
 fn test_def_predicate_html() {
     let dir = setup_fixture("html_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("def:div")
@@ -21,7 +29,7 @@ fn test_def_predicate_html() {
 #[test]
 fn test_import_predicate_html() {
     let dir = setup_fixture("html_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("import:script")
@@ -33,7 +41,7 @@ fn test_import_predicate_html() {
 #[test]
 fn test_str_predicate_html() {
     let dir = setup_fixture("html_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("str:Hello")
@@ -49,7 +57,7 @@ fn test_str_predicate_html() {
 #[test]
 fn test_html_def_and_str() {
     let dir = setup_fixture("html_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("def:div & str:Hello")
@@ -61,7 +69,7 @@ fn test_html_def_and_str() {
 #[test]
 fn test_html_or_operations() {
     let dir = setup_fixture("html_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("def:div | def:span")
@@ -98,7 +106,7 @@ fn test_html_custom_form() {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("def:form & ext:html")
@@ -137,7 +145,7 @@ fn test_html_custom_table() {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("def:table & ext:html")
@@ -175,7 +183,7 @@ fn test_html_custom_semantic() {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("def:header | def:footer")
@@ -204,7 +212,7 @@ fn test_html_custom_meta() {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("def:meta & ext:html")
@@ -234,7 +242,7 @@ fn test_html_custom_script() {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("import:script & ext:html")
@@ -268,7 +276,7 @@ fn test_html_custom_list() {
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("def:ul | def:ol")
@@ -284,7 +292,7 @@ fn test_html_custom_list() {
 #[test]
 fn test_html_format_paths() {
     let dir = setup_fixture("html_project");
-    let output = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let output = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=paths")
@@ -298,7 +306,7 @@ fn test_html_format_paths() {
 #[test]
 fn test_html_format_markdown() {
     let dir = setup_fixture("html_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=markdown")
@@ -315,7 +323,7 @@ fn test_html_format_markdown() {
 #[test]
 fn test_html_not_found() {
     let dir = setup_fixture("html_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("def:nonexistent & ext:html")
@@ -327,7 +335,7 @@ fn test_html_not_found() {
 #[test]
 fn test_html_ext_filter() {
     let dir = setup_fixture("html_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("def:. & ext:html")

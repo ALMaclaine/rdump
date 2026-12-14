@@ -1,0 +1,9 @@
+[presets.rust]
+query = "ext:rs"
+description = "Rust sources"
+tags = ["lang"]
+examples = ["rdump search -p rust"]
+
+[presets.tests]
+includes = ["rust"]
+query = "path:tests"

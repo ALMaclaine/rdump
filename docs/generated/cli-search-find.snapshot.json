@@ -34,9 +34,11 @@
       "result_kind": "whole_file"
     }
   ],
+  "estimated_tokens": 0,
+  "token_estimator": "bytes_div_4",
   "root": "<FIXTURE_ROOT>",
   "schema_reference": "rdump://docs/sdk",
-  "schema_version": "rdump.v1",
+  "schema_version": "rdump.v2",
   "stats": {
     "candidate_files": 13,
     "diagnostics": 0,
@@ -75,6 +77,8 @@
     "semantic_budget_exhaustions": 0,
     "semantic_parse_failures": 0,
     "semantic_parse_failures_by_language": {},
+    "semantic_degraded_parses": 0,
+    "semantic_degraded_parses_by_language": {},
     "semaphore_wait_millis": 0,
     "suppressed_binary": 0,
     "suppressed_secret_like": 0,

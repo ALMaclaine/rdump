@@ -1,3 +1,11 @@
+//! CLI integration tests for Lua code-aware predicates.
+
+#[path = "support/isolated.rs"]
+#[allow(
+    dead_code,
+    reason = "each test crate uses a subset of the spawn helpers"
+)]
+mod isolated;
 use predicates::prelude::*;
 mod common;
 use common::{setup_custom_project, setup_fixture};
@@ -9,7 +17,7 @@ use common::{setup_custom_project, setup_fixture};
 #[test]
 fn test_def_predicate_lua() {
     let dir = setup_fixture("lua_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("def:add")
@@ -21,7 +29,7 @@ fn test_def_predicate_lua() {
 #[test]
 fn test_func_predicate_lua() {
     let dir = setup_fixture("lua_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:greet")
@@ -33,7 +41,7 @@ fn test_func_predicate_lua() {
 #[test]
 fn test_import_predicate_lua() {
     let dir = setup_fixture("lua_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("import:require")
@@ -45,7 +53,7 @@ fn test_import_predicate_lua() {
 #[test]
 fn test_call_predicate_lua() {
     let dir = setup_fixture("lua_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("call:greet")
@@ -57,7 +65,7 @@ fn test_call_predicate_lua() {
 #[test]
 fn test_str_predicate_lua() {
     let dir = setup_fixture("lua_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("str:Hello")
@@ -73,7 +81,7 @@ fn test_str_predicate_lua() {
 #[test]
 fn test_lua_func_and_call() {
     let dir = setup_fixture("lua_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:greet & call:greet")
@@ -85,7 +93,7 @@ fn test_lua_func_and_call() {
 #[test]
 fn test_lua_or_operations() {
     let dir = setup_fixture("lua_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:add | func:greet")
@@ -119,7 +127,7 @@ end
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:new & func:greet")
@@ -151,7 +159,7 @@ return M
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:split & func:join")
@@ -185,7 +193,7 @@ end
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:range | func:map")
@@ -217,7 +225,7 @@ end
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:producer & func:consumer")
@@ -248,7 +256,7 @@ end
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:new & ext:lua")
@@ -280,7 +288,7 @@ end
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:safe_divide & func:try_divide")
@@ -296,7 +304,7 @@ end
 #[test]
 fn test_lua_format_paths() {
     let dir = setup_fixture("lua_project");
-    let output = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let output = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=paths")
@@ -310,7 +318,7 @@ fn test_lua_format_paths() {
 #[test]
 fn test_lua_format_markdown() {
     let dir = setup_fixture("lua_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=markdown")
@@ -327,7 +335,7 @@ fn test_lua_format_markdown() {
 #[test]
 fn test_lua_not_found() {
     let dir = setup_fixture("lua_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:nonexistent & ext:lua")
@@ -339,7 +347,7 @@ fn test_lua_not_found() {
 #[test]
 fn test_lua_ext_filter() {
     let dir = setup_fixture("lua_project");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:. & ext:lua")

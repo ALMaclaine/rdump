@@ -1,11 +1,12 @@
-use once_cell::sync::Lazy;
-use rdump::{search, search_path_iter, search_paths, search_with_stats, SearchOptions};
+//! Integration tests for the `rdump` convenience search functions (`search`, `search_paths`, `search_with_stats`).
+#![cfg(test)]
+
+mod common;
+
+use rdump::{SearchOptions, search, search_path_iter, search_paths, search_with_stats};
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Mutex;
 use tempfile::tempdir;
-
-static ENV_MUTEX: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
 
 #[test]
 fn test_search_basic_extension() {
@@ -23,7 +24,14 @@ fn test_search_basic_extension() {
     .unwrap();
 
     assert_eq!(results.len(), 1);
-    assert!(results[0].path.to_string_lossy().ends_with(".rs"));
+    assert!(
+        results
+            .first()
+            .expect("results has an element at index 0")
+            .path
+            .to_string_lossy()
+            .ends_with(".rs")
+    );
 }
 
 #[test]
@@ -142,7 +150,12 @@ fn test_search_whole_file_match() {
     )
     .unwrap();
 
-    assert!(results[0].is_whole_file_match());
+    assert!(
+        results
+            .first()
+            .expect("results has an element at index 0")
+            .is_whole_file_match()
+    );
 }
 
 #[test]
@@ -160,46 +173,47 @@ fn test_search_with_matches() {
     )
     .unwrap();
 
-    assert!(!results[0].is_whole_file_match());
-    assert!(!results[0].matches.is_empty());
+    assert!(
+        !results
+            .first()
+            .expect("results has an element at index 0")
+            .is_whole_file_match()
+    );
+    assert!(
+        !results
+            .first()
+            .expect("results has an element at index 0")
+            .matches
+            .is_empty()
+    );
 }
 
 #[test]
 fn test_search_empty_query_with_preset() {
-    let _lock = ENV_MUTEX.lock().unwrap();
-    let dir = tempdir().unwrap();
-    let config_root = dir.path().join("config");
-    let preset_dir = config_root.join("rdump");
-    fs::create_dir_all(&preset_dir).unwrap();
-    fs::write(
-        preset_dir.join("config.toml"),
-        r#"
-            [presets]
-            rust = "ext:rs"
-        "#,
-    )
-    .unwrap();
+    common::run_in_child_with_env(
+        "test_search_empty_query_with_preset",
+        || common::setup_preset_project("[presets]\nrust = \"ext:rs\"\n"),
+        common::preset_config_env,
+        |root| {
+            let results = search(
+                "",
+                SearchOptions {
+                    root: root.join("code"),
+                    presets: vec!["rust".to_string()],
+                    ..Default::default()
+                },
+            )
+            .expect("search with rust preset");
 
-    let file = dir.path().join("code").join("main.rs");
-    fs::create_dir_all(file.parent().unwrap()).unwrap();
-    fs::write(&file, "fn main() {}").unwrap();
-
-    std::env::set_var("RDUMP_TEST_CONFIG_DIR", config_root.to_str().unwrap());
-
-    let results = search(
-        "",
-        SearchOptions {
-            root: file.parent().unwrap().to_path_buf(),
-            presets: vec!["rust".to_string()],
-            ..Default::default()
+            assert_eq!(results.len(), 1, "rust preset should match only main.rs");
+            let first = results.first().expect("one result");
+            assert_eq!(
+                first.path.file_name().and_then(|name| name.to_str()),
+                Some("main.rs"),
+                "preset search should match main.rs"
+            );
         },
-    )
-    .unwrap();
-
-    std::env::remove_var("RDUMP_TEST_CONFIG_DIR");
-
-    assert_eq!(results.len(), 1);
-    assert_eq!(results[0].path.file_name().unwrap(), "main.rs");
+    );
 }
 
 #[test]
@@ -237,7 +251,12 @@ fn test_search_paths_skips_content_materialization() {
     .unwrap();
 
     assert_eq!(paths.len(), 1);
-    assert!(paths[0].ends_with("main.rs"));
+    assert!(
+        paths
+            .first()
+            .expect("paths has an element at index 0")
+            .ends_with("main.rs")
+    );
 
     let mut iter = search_path_iter(
         "ext:rs",

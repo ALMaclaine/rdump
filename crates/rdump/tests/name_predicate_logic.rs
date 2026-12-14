@@ -1,3 +1,14 @@
+//! CLI integration test for boolean logic combined with the `name:` predicate.
+
+#[path = "support/isolated.rs"]
+#[allow(
+    dead_code,
+    reason = "each test crate uses a subset of the spawn helpers"
+)]
+mod isolated;
+#[path = "support/linked_deps.rs"]
+mod linked_deps;
+
 use predicates::prelude::*;
 use std::fs;
 use tempfile::tempdir;
@@ -16,14 +27,14 @@ fn test_exclude_spec_files_using_name_predicate() {
     .unwrap();
     fs::write(root.join("styles.css"), "body { color: red; }").unwrap();
 
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    cmd.current_dir(root);
+    let mut cmd = isolated::rdump();
+    let _cmd = cmd.current_dir(root);
 
     // The query should find .ts files but exclude .spec.ts files
-    cmd.arg("search")
-        .arg(r#"(ext:ts | ext:css) & !name:"*.spec.ts""#);
-
-    cmd.assert()
+    let _assert = cmd
+        .arg("search")
+        .arg(r#"(ext:ts | ext:css) & !name:"*.spec.ts""#)
+        .assert()
         .success()
         .stdout(predicate::str::contains("component.ts"))
         .stdout(predicate::str::contains("styles.css"))

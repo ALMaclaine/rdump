@@ -1,3 +1,6 @@
+//! Reference documentation served by the MCP `rql_reference`, `sdk_reference`,
+//! and `rdump://docs/*` resources.
+
 use crate::types::{
     ErrorMode, FieldDoc, FunctionDoc, Limits, OutputMode, RqlReference, SdkReference,
     SearchRequest, SearchResponse, TypeDoc,
@@ -7,6 +10,7 @@ use rdump::predicates::{
 };
 use rdump_contracts::{LimitValue, SearchStatus};
 
+/// Builds the structured RQL reference from the live predicate registry.
 pub fn build_rql_reference() -> RqlReference {
     let metadata_predicates = metadata_predicate_keys()
         .into_iter()
@@ -39,6 +43,9 @@ pub fn build_rql_reference() -> RqlReference {
             "Use backslashes inside quoted values when you need literal quote characters.",
             "Glob characters remain literal inside quoted predicate values unless the predicate itself is glob-aware.",
             "Unicode is preserved in quoted values; prefer exact quotes instead of shell escaping when possible.",
+            "Responses estimate tokens (`tokens_estimate` per item, `estimated_tokens` per page, estimator `bytes_div_4`); `limits.max_total_tokens` ends a page at that many estimated tokens and returns a `continuation_token` for the rest. `token_estimator: \"o200k_base\"` (in `search` and `pack`) counts exactly with the o200k_base BPE instead, in servers built with the `tokenizer` feature (`capability_metadata.token_estimators` lists what this server accepts).",
+            "The `pack` tool renders a search as one prompt-ready document (XML or Markdown summary, tree, documents, instructions), cut to `limits.max_results`, `max_total_bytes` (at most 4 MiB) and `max_total_tokens`, with each body cut to `max_bytes_per_file`; page with its `continuation_token`.",
+            "`output: outline` returns each file's definition signatures without bodies: the definitions that contain a match, or all of them for whole-file matches and with `outline_all: true`. `limits.max_matches_per_file` caps the definitions per file; `describe_language` reports each language's `outline` support.",
         ]
         .into_iter()
         .map(String::from)
@@ -58,6 +65,7 @@ pub fn build_rql_reference() -> RqlReference {
             "import:serde & contains:derive",
             "ext:tsx & component:Button & hook:useState",
             "modified:<2d & size:>10kb",
+            "changed:main & ext:rs",
             "contains:\"literal * glob\"",
             "name:'unicode_名前.py'",
             "matches:'^fn\\\\s+main'",
@@ -68,6 +76,7 @@ pub fn build_rql_reference() -> RqlReference {
     }
 }
 
+/// Builds the structured reference of the rdump SDK entry points and types.
 pub fn build_sdk_reference() -> SdkReference {
     let functions = vec![
         FunctionDoc {
@@ -105,6 +114,11 @@ pub fn build_sdk_reference() -> SdkReference {
                 .to_string(),
             description: "Collects matching paths without materializing SearchResult content."
                 .to_string(),
+        },
+        FunctionDoc {
+            name: "pack::render_pack".to_string(),
+            signature: "pack::render_pack(runtime: &SearchRuntime, request: &PackRequest, cancellation: Option<SearchCancellationToken>) -> Result<PackOutput>".to_string(),
+            description: "Searches and renders the results as one prompt-ready pack, cut to the request's limits; `summary.next_offset` continues it.".to_string(),
         },
         FunctionDoc {
             name: "explain_query".to_string(),
@@ -485,6 +499,7 @@ pub fn build_sdk_reference() -> SdkReference {
         "Use search_path_iter/search_paths when you only need matching file paths.",
         "Implement SearchBackend in external adapters when you need rdump to search a virtual workspace.",
         "Use explain_query to inspect preset expansion and evaluation stages before running a search.",
+        "Use pack::render_pack for one prompt-ready document (the library form of `--format pack`).",
         "RQL supports logical operators &, |, ! and parentheses.",
     ]
     .into_iter()
@@ -499,6 +514,7 @@ pub fn build_sdk_reference() -> SdkReference {
     }
 }
 
+/// Renders [`build_rql_reference`] as plain text for the `rdump://docs/rql` resource.
 pub fn format_rql_reference_text() -> String {
     let reference = build_rql_reference();
     let mut lines = Vec::new();
@@ -539,6 +555,7 @@ pub fn format_rql_reference_text() -> String {
     lines.join("\n")
 }
 
+/// Renders [`build_sdk_reference`] as plain text for the `rdump://docs/sdk` resource.
 pub fn format_sdk_reference_text() -> String {
     let reference = build_sdk_reference();
     let mut lines = Vec::new();
@@ -574,6 +591,8 @@ pub fn format_sdk_reference_text() -> String {
     lines.join("\n")
 }
 
+/// Renders sample request, tool-call, progress, and response payloads for the
+/// `rdump://docs/schema-examples` resource.
 pub fn format_schema_examples_text() -> String {
     let request = SearchRequest {
         query: "ext:rs & func:main".to_string(),
@@ -585,11 +604,12 @@ pub fn format_schema_examples_text() -> String {
             max_matches_per_file: LimitValue::Value(5),
             max_bytes_per_file: LimitValue::Unlimited,
             max_total_bytes: LimitValue::Value(50_000),
+            max_total_tokens: LimitValue::Value(12_000),
             max_match_bytes: LimitValue::Value(200),
             max_snippet_bytes: LimitValue::Value(2_000),
             max_errors: LimitValue::Value(5),
         }),
-        error_mode: ErrorMode::SkipErrors,
+        error_mode: Some(ErrorMode::SkipErrors),
         ..Default::default()
     };
 
@@ -604,6 +624,8 @@ pub fn format_schema_examples_text() -> String {
         output: OutputMode::Summary,
         error_mode: ErrorMode::SkipErrors,
         results: Vec::new(),
+        estimated_tokens: 0,
+        token_estimator: rdump::tokens::TOKEN_ESTIMATOR.to_string(),
         stats: rdump_contracts::SearchStats::default(),
         diagnostics: Vec::new(),
         errors: Vec::new(),
@@ -640,11 +662,18 @@ pub fn format_schema_examples_text() -> String {
 
     format!(
         "Sample SearchRequest:\n{}\n\nSample MCP tools/call:\n{}\n\nSample progress notification:\n{}\n\nSample SearchResponse:\n{}",
-        serde_json::to_string_pretty(&request).expect("request example should serialize"),
-        serde_json::to_string_pretty(&tool_call).expect("tool call example should serialize"),
-        serde_json::to_string_pretty(&progress).expect("progress example should serialize"),
-        serde_json::to_string_pretty(&response).expect("response example should serialize"),
+        pretty_example(&request),
+        pretty_example(&tool_call),
+        pretty_example(&progress),
+        pretty_example(&response),
     )
+}
+
+/// Pretty-prints an example payload; a serialization failure is rendered
+/// inline rather than panicking the resource handler.
+fn pretty_example<T: serde::Serialize>(value: &T) -> String {
+    serde_json::to_string_pretty(value)
+        .unwrap_or_else(|err| format!("<example failed to serialize: {err}>"))
 }
 
 #[cfg(test)]

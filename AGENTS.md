@@ -5347,3 +5347,10 @@ Choose a number (0-8) or 9 to proceed:
 ```
 
 <!-- END: BMAD-AGENTS -->
+
+<!-- rust-oe:start -->
+## Rust-OE guidance
+
+Read the [adopted guidance index](.rust-oe/INDEX.md) and load practices relevant to the task.
+Preserve project-owned decisions and exceptions; cite the applicable rule and adopted source revision.
+<!-- rust-oe:end -->

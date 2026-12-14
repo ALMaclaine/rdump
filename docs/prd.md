@@ -1477,7 +1477,7 @@ rdump "(ext:ts | ext:js) & size:>50kb" --format=find
 | `serde` | 1.0.203 | Serialization framework |
 | `serde_json` | 1.0.117 | JSON serialization |
 | `regex` | 1.10.4 | Regular expression support |
-| `chrono` | 0.4 | Date/time handling |
+| `jiff` | 0.2 | Date/time and time zones (replaced `chrono` in 0.2.0) |
 | `glob` | 0.3.1 | Glob pattern matching |
 | `globset` | 0.4.10 | Multiple glob pattern matching |
 | `anyhow` | 1.0.86 | Error handling |
@@ -2269,7 +2269,7 @@ so that **I can quickly narrow down search results without reading file contents
 #### Technical Notes
 
 - Use `glob` crate for pattern matching
-- Use `chrono` for time calculations
+- Use `jiff` for time calculations (it replaced `chrono` in 0.2.0)
 - Metadata predicates should not read file contents
 - Results should be cached in `FileContext` struct
 

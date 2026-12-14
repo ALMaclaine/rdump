@@ -1,5 +1,13 @@
+//! Ignored performance harness comparing cold and warm syntax-highlighted report rendering.
+//!
+//! Run with `cargo test -p rdump --test highlight_perf -- --ignored`; the warm-render budget
+//! comes from `RDUMP_PERF_HIGHLIGHT_WARM_MAX_MS`.
+
+#[path = "support/linked_deps.rs"]
+mod linked_deps;
+
 use rdump::{
-    formatter, Format, Match, SearchReport, SearchResult, SearchResultMetadata, SearchStats,
+    Format, Match, SearchReport, SearchResult, SearchResultMetadata, SearchStats, formatter,
 };
 use std::io::Write;
 use std::path::PathBuf;

@@ -1,14 +1,19 @@
+//! Integration tests for the `async` feature streaming search API.
+#![cfg(test)]
 #![cfg(feature = "async")]
 
-use anyhow::{anyhow, Result};
-use futures::{future, StreamExt};
+#[path = "support/linked_deps.rs"]
+mod linked_deps;
+
+use anyhow::{Result, anyhow};
+use futures::{StreamExt, future};
 use rdump::backend::{
     BackendFileType, BackendMetadata, BackendPathIdentity, DiscoveryReport, DiscoveryRequest,
     SearchBackend,
 };
 use rdump::{
-    search_all_async, search_all_async_with_runtime, search_async, search_async_with_runtime,
-    search_async_with_runtime_and_progress, SearchOptions, SearchRuntime,
+    SearchOptions, SearchRuntime, search_all_async, search_all_async_with_runtime, search_async,
+    search_async_with_runtime, search_async_with_runtime_and_progress,
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -16,10 +21,13 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use tempfile::tempdir;
 
+/// In-memory file table for [`FakeBackend`]: relative path to (bytes, metadata).
+type FakeFiles = BTreeMap<PathBuf, (Vec<u8>, BackendMetadata)>;
+
 #[derive(Debug)]
 struct FakeBackend {
     root: PathBuf,
-    files: BTreeMap<PathBuf, (Vec<u8>, BackendMetadata)>,
+    files: FakeFiles,
 }
 
 impl FakeBackend {
@@ -28,7 +36,7 @@ impl FakeBackend {
             .into_iter()
             .map(|(relative, bytes)| {
                 let metadata = BackendMetadata {
-                    size_bytes: bytes.len() as u64,
+                    size_bytes: u64::try_from(bytes.len()).expect("fixture size fits in u64"),
                     modified_unix_millis: Some(1_700_000_000_000),
                     readonly: false,
                     permissions_display: "-rw-r--r--".to_string(),
@@ -223,7 +231,7 @@ async fn test_search_async_drop_stream() {
         .unwrap();
 
         // Consume one item then drop stream; producer should stop without hanging.
-        let _ = stream.next().await;
+        drop(stream.next().await);
     }
 }
 
@@ -244,7 +252,7 @@ async fn test_search_async_concurrent_processing() {
             let mut s = search_async("ext:rs", opts.clone()).await.unwrap();
             let mut c = 0;
             while let Some(item) = s.next().await {
-                item.unwrap();
+                let _result = item.unwrap();
                 c += 1;
             }
             c
@@ -253,7 +261,7 @@ async fn test_search_async_concurrent_processing() {
             let mut s = search_async("func:main", opts.clone()).await.unwrap();
             let mut c = 0;
             while let Some(item) = s.next().await {
-                item.unwrap();
+                let _result = item.unwrap();
                 c += 1;
             }
             c
@@ -281,7 +289,13 @@ async fn test_search_all_async_collects() {
     .unwrap();
 
     assert_eq!(results.len(), 1);
-    assert!(results[0].path.ends_with("main.rs"));
+    assert!(
+        results
+            .first()
+            .expect("results has an element at index 0")
+            .path
+            .ends_with("main.rs")
+    );
 }
 
 #[tokio::test]
@@ -355,7 +369,13 @@ async fn test_search_all_async_with_runtime_collects() {
     .unwrap();
 
     assert_eq!(results.len(), 1);
-    assert!(results[0].path.ends_with("main.rs"));
+    assert!(
+        results
+            .first()
+            .expect("results has an element at index 0")
+            .path
+            .ends_with("main.rs")
+    );
 }
 
 #[tokio::test]
@@ -384,10 +404,24 @@ async fn test_search_all_async_with_custom_runtime_collects_virtual_results() {
     .unwrap();
 
     assert_eq!(results.len(), 1);
-    assert_eq!(results[0].path, PathBuf::from("notes.txt"));
-    assert!(results[0].content.contains("async backend"));
     assert_eq!(
-        results[0]
+        results
+            .first()
+            .expect("results has an element at index 0")
+            .path,
+        PathBuf::from("notes.txt")
+    );
+    assert!(
+        results
+            .first()
+            .expect("results has an element at index 0")
+            .content
+            .contains("async backend")
+    );
+    assert_eq!(
+        results
+            .first()
+            .expect("results has an element at index 0")
             .metadata
             .snapshot
             .as_ref()
@@ -404,7 +438,7 @@ async fn test_search_async_with_custom_runtime_emits_progress() {
         [(PathBuf::from("notes.txt"), b"hello progress\n".to_vec())],
     )));
     let events = Arc::new(Mutex::new(Vec::new()));
-    let captured = events.clone();
+    let captured = Arc::clone(&events);
 
     let mut stream = search_async_with_runtime_and_progress(
         runtime,
@@ -425,9 +459,11 @@ async fn test_search_async_with_custom_runtime_emits_progress() {
     assert!(stream.next().await.is_none());
 
     let events = events.lock().unwrap();
-    assert!(events
-        .iter()
-        .any(|event| matches!(event, rdump::contracts::ProgressEvent::Started { .. })));
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, rdump::contracts::ProgressEvent::Started { .. }))
+    );
     assert!(events.iter().any(|event| matches!(
         event,
         rdump::contracts::ProgressEvent::Phase { name, .. } if name == "materialize"
@@ -436,4 +472,34 @@ async fn test_search_async_with_custom_runtime_emits_progress() {
         event,
         rdump::contracts::ProgressEvent::Finished { returned_files, .. } if *returned_files == 1
     )));
+}
+
+/// Time the producer spends blocked on a full channel (consumer backpressure) is not search
+/// work, so a slow consumer must not exhaust the execution budget.
+#[tokio::test]
+async fn test_search_async_slow_consumer_does_not_spend_budget() {
+    let dir = tempdir().unwrap();
+    for index in 0..200 {
+        std::fs::write(dir.path().join(format!("f{index:03}.txt")), "needle\n").unwrap();
+    }
+
+    let mut stream = search_async(
+        "contains:needle",
+        SearchOptions {
+            root: dir.path().to_path_buf(),
+            execution_budget_ms: Some(500),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+
+    let mut count = 0;
+    while let Some(item) = stream.next().await {
+        let _result = item.unwrap();
+        count += 1;
+        // 200 items * 10 ms = 2 s of consumer time, well past the 500 ms budget.
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(count, 200);
 }

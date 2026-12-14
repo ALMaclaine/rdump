@@ -1,3 +1,11 @@
+//! CLI integration tests for SQL code-aware predicates and dialect handling.
+
+#[path = "support/isolated.rs"]
+#[allow(
+    dead_code,
+    reason = "each test crate uses a subset of the spawn helpers"
+)]
+mod isolated;
 use predicates::prelude::*;
 mod common;
 use common::{setup_custom_project, setup_fixture};
@@ -10,20 +18,22 @@ use common::{setup_custom_project, setup_fixture};
 fn test_sql_generic_def_and_import() {
     let dir = setup_fixture("sql_generic");
 
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    cmd.current_dir(dir.path());
-    cmd.arg("search").arg("def:users & ext:sql");
-
-    cmd.assert()
+    let mut cmd = isolated::rdump();
+    let _assert = cmd
+        .current_dir(dir.path())
+        .arg("search")
+        .arg("def:users & ext:sql")
+        .assert()
         .success()
         .stdout(predicate::str::contains("schema.sql"))
         .stdout(predicate::str::contains("CREATE TABLE users"))
         .stdout(predicate::str::contains("select count(*").not());
 
-    let mut import_cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    import_cmd.current_dir(dir.path());
-    import_cmd.arg("search").arg("import:users & ext:sql");
-    import_cmd
+    let mut import_cmd = isolated::rdump();
+    let _assert_2 = import_cmd
+        .current_dir(dir.path())
+        .arg("search")
+        .arg("import:users & ext:sql")
         .assert()
         .success()
         .stdout(predicate::str::contains("SELECT count(*) FROM users"));
@@ -33,18 +43,21 @@ fn test_sql_generic_def_and_import() {
 fn test_sql_postgres_function_and_call() {
     let dir = setup_fixture("sql_postgres");
 
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    cmd.current_dir(dir.path());
-    cmd.arg("search").arg("func:calculate_total & ext:sql");
-    cmd.assert()
+    let mut cmd = isolated::rdump();
+    let _assert = cmd
+        .current_dir(dir.path())
+        .arg("search")
+        .arg("func:calculate_total & ext:sql")
+        .assert()
         .success()
         .stdout(predicate::str::contains("calculate_total"))
         .stdout(predicate::str::contains("schema.sql"));
 
-    let mut call_cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    call_cmd.current_dir(dir.path());
-    call_cmd.arg("search").arg("call:calculate_total & ext:sql");
-    call_cmd
+    let mut call_cmd = isolated::rdump();
+    let _assert_2 = call_cmd
+        .current_dir(dir.path())
+        .arg("search")
+        .arg("call:calculate_total & ext:sql")
         .assert()
         .success()
         .stdout(predicate::str::contains("SELECT calculate_total"));
@@ -54,14 +67,14 @@ fn test_sql_postgres_function_and_call() {
 fn test_sql_mysql_dialect_flag_and_call() {
     let dir = setup_fixture("sql_mysql");
 
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    cmd.current_dir(dir.path());
-    cmd.arg("search")
+    let mut cmd = isolated::rdump();
+    let _assert = cmd
+        .current_dir(dir.path())
+        .arg("search")
         .arg("call:bump_count & ext:sql")
         .arg("--dialect")
-        .arg("mysql");
-
-    cmd.assert()
+        .arg("mysql")
+        .assert()
         .success()
         .stdout(predicate::str::contains("bump_count"))
         .stdout(predicate::str::contains("SELECT bump_count"));
@@ -71,35 +84,37 @@ fn test_sql_mysql_dialect_flag_and_call() {
 fn test_sql_strict_fails_on_wrong_dialect_instead_of_falling_back() {
     let dir = setup_fixture("sql_mysql");
 
-    let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    cmd.current_dir(dir.path());
-    cmd.arg("search")
+    let mut cmd = isolated::rdump();
+    let _assert = cmd
+        .current_dir(dir.path())
+        .arg("search")
         .arg("call:bump_count & ext:sql")
         .arg("--dialect")
         .arg("postgres")
-        .arg("--sql-strict");
-
-    cmd.assert()
+        .arg("--sql-strict")
+        .assert()
         .failure()
-        .stderr(predicate::str::contains("Strict SQL mode"));
+        .stderr(predicate::str::contains("strict SQL mode"));
 }
 
 #[test]
 fn test_sql_sqlite_comment_and_string() {
     let dir = setup_fixture("sql_sqlite");
 
-    let mut comment_cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    comment_cmd.current_dir(dir.path());
-    comment_cmd.arg("search").arg("comment:note & ext:sql");
-    comment_cmd
+    let mut comment_cmd = isolated::rdump();
+    let _assert = comment_cmd
+        .current_dir(dir.path())
+        .arg("search")
+        .arg("comment:note & ext:sql")
         .assert()
         .success()
         .stdout(predicate::str::contains("schema.sql"));
 
-    let mut str_cmd = assert_cmd::cargo::cargo_bin_cmd!("rdump");
-    str_cmd.current_dir(dir.path());
-    str_cmd.arg("search").arg("str:sqlite-user & ext:sql");
-    str_cmd
+    let mut str_cmd = isolated::rdump();
+    let _assert_2 = str_cmd
+        .current_dir(dir.path())
+        .arg("search")
+        .arg("str:sqlite-user & ext:sql")
         .assert()
         .success()
         .stdout(predicate::str::contains("sqlite-user"));
@@ -112,7 +127,7 @@ fn test_sql_sqlite_comment_and_string() {
 #[test]
 fn test_sql_def_and_func() {
     let dir = setup_fixture("sql_postgres");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("def:. & func:calculate_total")
@@ -124,7 +139,7 @@ fn test_sql_def_and_func() {
 #[test]
 fn test_sql_or_operations() {
     let dir = setup_fixture("sql_generic");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("def:users | import:users")
@@ -160,7 +175,7 @@ CREATE INDEX idx_orders_product ON orders(product_id);
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("def:products | def:orders")
@@ -200,7 +215,7 @@ $$ LANGUAGE plpgsql;
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:get_user_orders | func:update_inventory")
@@ -229,7 +244,7 @@ CREATE TRIGGER update_products_modtime
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("func:update_modified_column & ext:sql")
@@ -259,7 +274,7 @@ GROUP BY p.id, p.name;
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("def:active_users | def:product_sales")
@@ -293,7 +308,7 @@ ORDER BY month;
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("import:orders & ext:sql")
@@ -322,7 +337,7 @@ CHECK (email ~* '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$');
 "#,
     )]);
 
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("def:employees & ext:sql")
@@ -338,7 +353,7 @@ CHECK (email ~* '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$');
 #[test]
 fn test_sql_format_paths() {
     let dir = setup_fixture("sql_generic");
-    let output = assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let output = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=paths")
@@ -352,7 +367,7 @@ fn test_sql_format_paths() {
 #[test]
 fn test_sql_format_markdown() {
     let dir = setup_fixture("sql_generic");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("--format=markdown")
@@ -369,7 +384,7 @@ fn test_sql_format_markdown() {
 #[test]
 fn test_sql_not_found() {
     let dir = setup_fixture("sql_generic");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("def:nonexistent_table & ext:sql")
@@ -381,7 +396,7 @@ fn test_sql_not_found() {
 #[test]
 fn test_sql_ext_filter() {
     let dir = setup_fixture("sql_generic");
-    assert_cmd::cargo::cargo_bin_cmd!("rdump")
+    let _assert = isolated::rdump()
         .current_dir(dir.path())
         .arg("search")
         .arg("def:. & ext:sql")

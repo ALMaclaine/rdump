@@ -1,0 +1,43 @@
+[package]
+name = "rdump-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+description = "cargo-fuzz harnesses for rdump untrusted-input boundaries (Rust-OE FUZZ)"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+rdump = { path = "../crates/rdump", default-features = false }
+# Well-formedness oracle for prompt_output (same version as rdump's dev-dependency).
+roxmltree = "0.21.2"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# Not a member of the main workspace: built only by `cargo fuzz` on nightly.
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "rql_parse"
+path = "fuzz_targets/rql_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "preset_expansion"
+path = "fuzz_targets/preset_expansion.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "prompt_output"
+path = "fuzz_targets/prompt_output.rs"
+test = false
+doc = false
+bench = false

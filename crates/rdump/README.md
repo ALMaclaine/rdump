@@ -2,9 +2,9 @@
 
 **`rdump` is a next-generation, command-line tool for developers. It finds and processes files by combining filesystem metadata, content matching, and deep structural code analysis.**
 
-[![Build Status](https://img.shields.io/github/actions/workflow/status/user/repo/rust.yml?branch=main)](https://github.com/user/repo/actions)
+[![Build Status](https://img.shields.io/github/actions/workflow/status/almaclaine/rdump/rdump-mcp.yml?branch=main)](https://github.com/almaclaine/rdump/actions/workflows/rdump-mcp.yml)
 [![Crates.io](https://img.shields.io/crates/v/rdump.svg)](https://crates.io/crates/rdump)
-[![License](https://img.shields.io/crates/l/rdump.svg)](https://github.com/user/repo/blob/main/LICENSE)
+[![License](https://img.shields.io/crates/l/rdump.svg)](https://crates.io/crates/rdump)
 
 It's a developer's swiss-army knife for code discovery. It goes beyond the text-based search of tools like `grep` and `ripgrep` by using **tree-sitter** to parse your code into a syntax tree. This allows you to ask questions that are impossible for other tools to answer efficiently:
 
@@ -168,14 +168,11 @@ At its heart, `rdump` is a highly optimized pipeline. It starts with a massive s
         2.  A set of `.scm` files containing tree-sitter queries (e.g., `(function_definition name: (identifier) @func-name)`).
     -   This design means adding `func` support for a new language involves writing a one-line query in a text file, not writing complex Rust code to traverse a language-specific AST.
 
-#### 6. Parallelism & Performance: `rayon`
+#### 6. File Walk & Performance: `ignore`
 
--   **Library:** `rayon`
--   **Role:** `rayon` is the secret sauce for `rdump`'s performance on multi-core machines. While the evaluator processes a single query, the file search itself is a massively parallel problem. `rayon` provides incredibly simple, data-parallel iterators.
--   **Implementation Benefits:**
-    -   **Effortless Parallelism:** With `rayon`, converting a sequential iterator over files into a parallel one is often a one-line change (e.g., `files.iter()` becomes `files.par_iter()`). `rayon` handles thread pooling, work-stealing, and synchronization automatically.
-    -   **Fearless Concurrency:** Rust's ownership model and `rayon`'s design guarantee that this parallelism is memory-safe, preventing data races at compile time.
-    -   **Scalability:** This allows `rdump` to scale its performance linearly with the number of available CPU cores, making it exceptionally fast on modern hardware when searching large numbers of files.
+-   **Library:** `ignore` (the file walk)
+-   **Role:** A search is evaluated sequentially: one thread walks the tree with the `ignore` crate's `WalkBuilder` (which respects `.gitignore`, `.rdumpignore` and the other ignore files) and evaluates each candidate file in turn, cheapest predicates first, so expensive parsing only runs on files that survived the metadata checks.
+-   **Concurrency:** Separate searches can run at the same time. The async API and the MCP server run each search on its own blocking thread, bounded by `RDUMP_MAX_CONCURRENT_SEARCHES` (MCP: `RDUMP_MCP_MAX_CONCURRENT_SEARCHES`); a single search does not use more than one core.
 
 #### 7. The Formatter & Syntax Highlighting: `syntect`
 
@@ -183,8 +180,8 @@ At its heart, `rdump` is a highly optimized pipeline. It starts with a massive s
 -   **Role:** The formatter takes the final list of matched files and hunks and presents them to the user.
 -   **Implementation Benefits:**
     -   **Professional-Grade Highlighting:** `syntect` uses the same syntax and theme definitions as Sublime Text, providing robust, accurate, and beautiful highlighting for a vast number of languages.
-    -   **Lazy Loading:** The `SYNTAX_SET` and `THEME_SET` are wrapped in `once_cell::sync::Lazy` to ensure they are loaded from disk and parsed only once on the first use, making subsequent runs faster.
-    -   **Clean Separation:** The `Format` enum allows the `print_output` function to act as a clean dispatcher, routing to different printing functions (`print_highlighted_content`, `print_markdown_fenced_content`, etc.) based on the user's choice. This keeps the presentation logic clean and separated.
+    -   **Lazy Loading:** The syntax and theme sets are `std::sync::LazyLock` statics built from `syntect`'s embedded default dumps the first time output is highlighted, once per process; nothing is read from disk.
+    -   **Clean Separation:** The `Format` enum lets the formatter dispatch to one printing function per format (`cat`, `hunks`, `markdown`, `json`, ...), keeping presentation logic separate from search.
 
 ---
 
@@ -197,12 +194,12 @@ cargo install rdump
 ```
 
 ### From Pre-compiled Binaries
-Pre-compiled binaries for Linux, macOS, and Windows are available on the [**GitHub Releases**](https://github.com/user/repo/releases) page. Download the appropriate archive, extract the `rdump` executable, and place it in a directory on your system's `PATH`.
+Pre-compiled binaries for Linux, macOS, and Windows are available on the [**GitHub Releases**](https://github.com/almaclaine/rdump/releases) page. Download the appropriate archive, extract the `rdump` executable, and place it in a directory on your system's `PATH`.
 
 ### From Source
 To build `rdump` from source, you'll need `git` and the Rust toolchain.
 ```sh
-git clone https://github.com/user/repo.git
+git clone https://github.com/almaclaine/rdump.git
 cd rdump
 cargo build --release
 # The executable will be at ./target/release/rdump
@@ -217,32 +214,32 @@ cargo build --release
 
 -   **Find potential hardcoded secrets, ignoring test data:**
     ```sh
-    rdump "str:/[A-Za-z0-9_\\-]{20,}/ & !path:test"
+    rdump search "str:/[A-Za-z0-9_\\-]{20,}/ & !path:test"
     ```
 -   **Locate all disabled or skipped tests:**
     ```sh
-    rdump "(comment:ignore | comment:skip) & name:*test*"
+    rdump search "(comment:ignore | comment:skip) & name:*test*"
     ```
 -   **Find all raw SQL queries that are not in a `db` or `repository` package:**
     ```sh
-    rdump "str:/SELECT.*FROM/ & !(path:/db/ | path:/repository/)"
+    rdump search "str:/SELECT.*FROM/ & !(path:/db/ | path:/repository/)"
     ```
 
 ### Refactoring & Maintenance
 
 -   **Find all call sites of a function to analyze its usage before changing its signature:**
     ```sh
-    rdump "call:process_payment" --format hunks -C 3
+    rdump search "call:process_payment" --format hunks -C 3
     ```
 -   **Identify "god files" that might need to be broken up:**
     List Go files over 50KB.
     ```sh
-    rdump "ext:go & size:>50kb" --format find
+    rdump search "ext:go & size:>50kb" --format find
     ```
 -   **Clean up dead code:** Find functions that have no corresponding calls within the project.
     ```sh
     # This is a two-step process, but rdump helps find the candidates
-    rdump "ext:py & func:." --format json > funcs.json
+    rdump search "ext:py & func:." --format json > funcs.json
     # Then, a script could check which function names from funcs.json are never found with a `call:` query.
     ```
 
@@ -250,30 +247,30 @@ cargo build --release
 
 -   **Get a high-level overview of a new Rust project's data structures:**
     ```sh
-    rdump "ext:rs & (struct:. | enum:.) & !path:tests"
+    rdump search "ext:rs & (struct:. | enum:.) & !path:tests"
     ```
 -   **Trace a configuration variable from definition to use:**
     ```sh
-    rdump "contains:APP_PORT"
+    rdump search "contains:APP_PORT"
     ```
 -   **Understand a project's API surface:** List all functions defined in files under an `api/` directory.
     ```sh
-    rdump "path:src/api/ & func:."
+    rdump search "path:src/api/ & func:."
     ```
 
 ### DevOps & Automation
 
 -   **Find all Dockerfiles that don't pin to a specific image digest:**
     ```sh
-    rdump "name:Dockerfile & !contains:/@sha256:/"
+    rdump search "name:Dockerfile & !contains:/@sha256:/"
     ```
 -   **List all TOML configuration files larger than 1KB that have been changed in the last 2 days:**
     ```sh
-    rdump "ext:toml & size:>1kb & modified:<2d" --format find
+    rdump search "ext:toml & size:>1kb & modified:>2d" --format find
     ```
 -   **Pipe files to another command:** Delete all `.tmp` files older than a week.
     ```sh
-    rdump "ext:tmp & modified:>7d" --format paths | xargs rm -v
+    rdump search "ext:tmp & modified:<7d" --format paths | xargs rm -v
     ```
 
 ### Code Quality & Consistency
@@ -282,15 +279,15 @@ cargo build --release
     ```sh
     # This is an approximation, but effective.
     # It finds functions where the text content of the function node is over 1200 bytes.
-    rdump "func:. & size:>1200b"
+    rdump search "func:. & size:>1200b"
     ```
 -   **Enforce API conventions:** Find all `GET` endpoints that are missing a call to an authentication middleware.
     ```sh
-    rdump "ext:go & func:/^Get/ & !call:requireAuth"
+    rdump search "ext:go & func:/^Get/ & !call:requireAuth"
     ```
 -   **Find magic strings/numbers:** Locate string or number literals outside of variable declarations.
     ```sh
-    rdump "(str:. | contains:/ \d+;/) & !contains:/const / & !contains:/let / & !contains:/var /"
+    rdump search "(str:. | contains:/ \d+;/) & !contains:/const / & !contains:/let / & !contains:/var /"
     ```
 
 ---
@@ -335,7 +332,7 @@ These predicates operate on filesystem metadata and are extremely fast. **Always
 | `path`     | `path:src/api`              | Matches if the given substring appears anywhere in the full relative path of the file.                  |
 | `in`       | `in:"src/commands"`         | Matches all files that are descendants of the given directory.                                          |
 | `size`     | `size:>=10kb`               | Filters by file size. Operators: `>`, `<`, `>=`, `<=`, `=`. Units: `b`, `kb`, `mb`, `gb`.                 |
-| `modified` | `modified:<2d`               | Filters by last modification time relative to now. Units: `m` (minutes), `h` (hours), `d` (days), `w` (weeks), `y` (years). |
+| `modified` | `modified:>2d`               | Filters by last modification time relative to now: `>2d` means changed within the last 2 days, `<2d` older than that. Units: `m` (minutes), `h` (hours), `d` (days), `w` (weeks), `y` (years). |
 
 #### Content Predicates (Fast)
 
@@ -352,7 +349,7 @@ These are `rdump`'s most powerful feature. They parse the code with `tree-sitter
 
 | Key          | Example                     | Description                                                                                             |
 | :----------- | :-------------------------- | :------------------------------------------------------------------------------------------------------ |
-| `def`        | `def:User`                  | Finds a generic definition (e.g., a `class` in Python, a `struct` in Rust, a `type` in Go).             |
+| `def`        | `def:User`                  | Finds any definition of the name: function, class, struct, enum, type, module, ... (not `impl` blocks). |
 | `func`       | `func:get_user`             | Finds a function or method definition.                                                                  |
 | `import`     | `import:serde`              | Finds an import, `use`, or `require` statement.                                                         |
 | `call`       | `call:println`              | Finds a function or method call site.                                                                   |
@@ -366,28 +363,28 @@ These are `rdump`'s most powerful feature. They parse the code with `tree-sitter
 | `type`       | `type:UserID`               | Finds a `type` alias definition.                                                                        |
 | `impl`       | `impl:User`                 | Finds an `impl` block (Rust).                                                                           |
 | `macro`      | `macro:println`             | Finds a macro definition or invocation (Rust).                                                          |
-| `component`  | `component:Button`          | **React:** Finds a JSX element definition (e.g., `<Button ... />`).                                     |
+| `component`  | `component:Button`          | **React:** Finds a component definition: a capitalized function, `memo`/`forwardRef` wrapper, or `Component` class. |
 | `element`    | `element:div`               | **React:** Finds a specific JSX element by its tag name (e.g., `<div>`).                                |
-| `hook`       | `hook:useState`             | **React:** Finds a call to a standard React hook.                                                       |
-| `customhook` | `customhook:useAuth`        | **React:** Finds a call to a custom hook (a function starting with `use`).                              |
+| `hook`       | `hook:useState`             | **React:** Finds a hook call: `use(...)` or `useX(...)`, also through a member (`React.useState`).        |
+| `customhook` | `customhook:useAuth`        | **React:** Finds a custom hook *definition* (a function named `useX`).                                  |
 | `prop`       | `prop:onClick`              | **React:** Finds a JSX prop (attribute) being passed to a component.                                    |
 
 
 ### Advanced Querying Techniques
 
 -   **The "Match All" Wildcard:** Using a single dot `.` as a value for a predicate means "match any value". This is useful for checking for the existence of a node type.
-    -   `rdump "ext:rs & struct:."` &mdash; Find all Rust files that contain **any** struct definition.
-    -   `rdump "ext:py & !import:."` &mdash; Find all Python files that have **no** import statements.
+    -   `rdump search "ext:rs & struct:."` &mdash; Find all Rust files that contain **any** struct definition.
+    -   `rdump search "ext:py & !import:."` &mdash; Find all Python files that have **no** import statements.
 
 -   **Searching for Absence:** The `!` operator is very powerful when combined with the wildcard.
-    -   `rdump "ext:js & !func:."` &mdash; Find JavaScript files that contain no functions (e.g., pure data/config files).
+    -   `rdump search "ext:js & !func:."` &mdash; Find JavaScript files that contain no functions (e.g., pure data/config files).
 
 -   **Escaping Special Characters:** If you need to search for a literal quote, you can escape it.
-    -   `rdump "str:'hello \'world\''"` &mdash; Finds the literal string `'hello 'world''`.
+    -   `rdump search "str:'hello \'world\''"` &mdash; Finds the literal string `'hello 'world''`.
 
 -   **Negating Groups:** Find Rust files that are *not* in the `tests` or `benches` directory.
     ```sh
-    rdump "ext:rs & !(path:tests/ | path:benches/)"
+    rdump search "ext:rs & !(path:tests/ | path:benches/)"
     ```
 
 -   **Distinguishing Content Types:** `contains:"foo"` finds `foo` anywhere. `str:"foo"` finds `foo` **only inside a string literal**. This is much more precise.
@@ -395,12 +392,12 @@ These are `rdump`'s most powerful feature. They parse the code with `tree-sitter
 -   **Forcing Evaluation Order:** Use parentheses to ensure logical correctness for complex queries.
     ```sh
     # Find JS or TS files that either import React or define a 'Component' class
-    rdump "(ext:js | ext:ts) & (import:react | class:Component)"
+    rdump search "(ext:js | ext:ts) & (import:react | class:Component)"
     ```
 
 -   **Filtering OR Groups:** Because `&` binds tighter than `|`, wrap OR chains in parentheses before applying a shared filter.  
     ```sh
-    rdump "(in:src/frontend/**/* | in:src/backend/**/* ) & !ext:ico"
+    rdump search "(in:src/frontend/**/* | in:src/backend/**/* ) & !ext:ico"
     ```
 
 
@@ -410,7 +407,7 @@ These are `rdump`'s most powerful feature. They parse the code with `tree-sitter
 (Sections for `lang` and `preset` are omitted for brevity but would be here)
 
 ### `rdump search`
-The primary command. Can be omitted (`rdump "ext:rs"` is the same as `rdump search "ext:rs"`).
+The primary command. Can be omitted (`rdump search "ext:rs"` is the same as `rdump search "ext:rs"`).
 
 **Usage:** `rdump [OPTIONS] <QUERY>`
 
@@ -436,6 +433,9 @@ The primary command. Can be omitted (`rdump "ext:rs"` is the same as `rdump sear
 | `hunks` | **(Default)** Shows only the matching code blocks, with optional context. |
 | `markdown`| Wraps results in Markdown, useful for reports. |
 | `json` | Machine-readable JSON output with file paths and content. |
+| `xml` | `<documents>` with one `<document>` per file (path, language, match count, estimated tokens) and the text in CDATA, laid out for LLM prompts. Always well-formed: a file cannot close its own `<content>`, and characters XML 1.0 forbids become U+FFFD (counted in `replaced_chars`). |
+| `outline` | Definition signatures without bodies, one `L<start>-<end>  <kind>  <signature>` line per definition under a `File:` header: the definitions that contain a match (a `func:` match lists that function and the class or `impl` around it), or every definition for a whole-file match or with `--outline-all`. Support per language is shown by `rdump lang describe` (`signatures`, `partial`, or `none`). |
+| `pack` | One prompt-ready document: a summary (query, root, file count, bytes, estimated tokens of the whole pack, status and truncation), a tree of the matched files, one document per result, notes, and `--pack-instructions` text, as XML (`<pack>`, default; documents as in `xml`) or Markdown (`--pack-style markdown`; fences are longer than any backtick run in the text). `--pack-content full|snippets|outline` picks what each document holds; `--pack-tree none` drops the tree. `--pack-diff` adds each changed file's git diff. `--token-budget` covers the whole pack. |
 | `paths` | A simple, newline-separated list of matching file paths. Perfect for piping. |
 | `cat` | Concatenated content of all matching files. |
 | `find` | `ls -l`-style output with permissions, size, modified date, and path. |
@@ -447,8 +447,8 @@ The primary command. Can be omitted (`rdump "ext:rs"` is the same as `rdump sear
 ### The `config.toml` File
 `rdump` merges settings from a global and a local config file. Local settings override global ones.
 
-- **Global Config:** `~/.config/rdump/config.toml`
-- **Local Config:** `.rdump.toml` (in the current directory or any parent).
+- **Global config:** `rdump/config.toml` in the platform config directory (`~/.config/rdump/` on Linux, `~/Library/Application Support/rdump/` on macOS, `%APPDATA%\rdump\` on Windows; `rdump config path` prints it).
+- **Local config:** `.rdump.toml` at the search root only (parent directories are not searched). Config files must be regular files owned by you.
 
 ### The `.rdumpignore` System
 `rdump` respects `.gitignore` by default and provides its own `.rdumpignore` for more control.
@@ -477,17 +477,26 @@ Adding support for a new language is possible if there is a tree-sitter grammar 
 ## 11. Performance Benchmarks
 (Illustrative) `rdump` is designed for accuracy and expressiveness, but it's still fast. On a large codebase (e.g., the Linux kernel):
 - `ripgrep "some_string"`: ~0.1s
-- `rdump "contains:some_string"`: ~0.5s
-- `rdump "ext:c & func:some_func"`: ~2.0s
+- `rdump search "contains:some_string"`: ~0.5s
+- `rdump search "ext:c & func:some_func"`: ~2.0s
 
 `rdump` will never beat `ripgrep` on raw text search, but `ripgrep` can't do structural search at all.
 
 ---
 
 ## 12. Contributing
-Contributions are welcome! Please check the [GitHub Issues](https://github.com/user/repo/issues).
+Contributions are welcome! Please check the [GitHub Issues](https://github.com/almaclaine/rdump/issues).
 
 ---
 
 ## 13. License
-This project is licensed under the **MIT License**.
+This project is licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or <https://www.apache.org/licenses/LICENSE-2.0>)
+- MIT license ([LICENSE-MIT](LICENSE-MIT) or <https://opensource.org/licenses/MIT>)
+
+at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in
+this project by you, as defined in the Apache-2.0 license, shall be dual licensed as above,
+without any additional terms or conditions.
