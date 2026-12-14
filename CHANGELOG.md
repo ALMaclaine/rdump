@@ -310,6 +310,10 @@ every reported major change is listed here.
 - pin-project-lite 0.2.17 -> 0.2.19 (0.2.17 was yanked).
 - `url` 2.5.8 -> 2.5.9 for RUSTSEC-2026-0592 (stack overflow in `Url::origin()` on nested
   `blob:` URLs), reached through the MCP server's dependencies.
+- `serde_json` 1.0.150 -> 1.0.157 for RUSTSEC-2026-0649 (`RawValue` from a `Map` skipped JSON
+  validation), RUSTSEC-2026-0650 (stack overflow when parsing untrusted input) and
+  RUSTSEC-2026-0659 (non-UTF-8 error message for a `bool` map key). The MCP server parses
+  client JSON with it. It adds `foldhash` 0.2.0, which an imported Mozilla audit covers.
 
 ### Licensing
 

@@ -88,7 +88,7 @@ allow-build-scripts = [
     { name = "ref-cast", version = "=1.0.25" },
     { name = "rustversion", version = "=1.0.22" },
     { name = "serde_core", version = "=1.0.228" },
-    { name = "serde_json", version = "=1.0.150" },
+    { name = "serde_json", version = "=1.0.157" },
     { name = "serde", version = "=1.0.228" },
     { name = "thiserror", version = "=2.0.18" },
     { name = "tree-sitter-bash", version = "=0.25.1" },

@@ -76,8 +76,10 @@ jobs:
         with:
           toolchain: "1.98.1"
           components: clippy
+      # --no-fail-fast: report every platform-specific failure in one run, not only the first
+      # failing test binary.
       - name: Test workspace
-        run: cargo test --workspace --all-targets --all-features --locked
+        run: cargo test --workspace --all-targets --all-features --locked --no-fail-fast
       # Platform `cfg` branches are linted only where they compile: the required `test` lane
       # runs clippy on Linux, so Windows-only dead code and imports were never linted (CI-5).
       - name: Clippy (platform cfg branches)
