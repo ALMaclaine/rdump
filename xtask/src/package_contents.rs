@@ -215,13 +215,13 @@ mod tests {
     #[test]
     fn includes_must_resolve_inside_the_package() {
         let listed = files(&["src/lib.rs", "docs/guide.md", "tests/a.rs"]);
-        assert!(
+        assert_eq!(
             source_problems(
                 Path::new("src/lib.rs"),
                 r#"include_str!("../docs/guide.md")"#,
                 &listed
-            )
-            .is_empty()
+            ),
+            Vec::<String>::new()
         );
         assert_eq!(
             source_problems(
@@ -253,10 +253,17 @@ mod tests {
             source_problems(Path::new("tests/a.rs"), source, &listed).len(),
             1
         );
-        assert!(source_problems(Path::new("src/lib.rs"), source, &listed).is_empty());
-        assert!(source_problems(Path::new("examples/a.rs"), source, &listed).is_empty());
-        assert!(
-            source_problems(Path::new("tests/a.rs"), r#"dir.join("../x")"#, &listed).is_empty()
+        assert_eq!(
+            source_problems(Path::new("src/lib.rs"), source, &listed),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            source_problems(Path::new("examples/a.rs"), source, &listed),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            source_problems(Path::new("tests/a.rs"), r#"dir.join("../x")"#, &listed),
+            Vec::<String>::new()
         );
         let walk_up = r#"PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -267,7 +274,10 @@ mod tests {
             1
         );
         let inside = r#"PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data")"#;
-        assert!(source_problems(Path::new("tests/a.rs"), inside, &listed).is_empty());
+        assert_eq!(
+            source_problems(Path::new("tests/a.rs"), inside, &listed),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
@@ -289,7 +299,10 @@ mod tests {
             fs::write(crate_dir.join(name), name).unwrap();
         }
         let both = files(&["Cargo.toml", "LICENSE-MIT", "LICENSE-APACHE"]);
-        assert!(license_problems(&base, &crate_dir, &both).is_empty());
+        assert_eq!(
+            license_problems(&base, &crate_dir, &both),
+            Vec::<String>::new()
+        );
 
         let missing = license_problems(&base, &crate_dir, &files(&["LICENSE-MIT"]));
         assert_eq!(

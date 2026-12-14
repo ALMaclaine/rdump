@@ -133,6 +133,6 @@ mod tests {
 
     #[test]
     fn ignores_other_tables() {
-        assert!(alias_names("[build]\ndeny = 1\n").is_empty());
+        assert_eq!(alias_names("[build]\ndeny = 1\n"), Vec::<String>::new());
     }
 }
