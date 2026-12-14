@@ -142,9 +142,10 @@ fn test_negation_of_hunk_predicate_produces_boolean_match() {
     let _assert2 = cmd2
         .assert()
         .success()
+        // Result paths use `/` on every platform.
         .stdout(predicate::str::contains(format!(
             "File: {}",
-            root.join("code.rs").display()
+            root.join("code.rs").display().to_string().replace('\\', "/")
         )));
 }
 

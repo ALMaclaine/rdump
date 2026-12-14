@@ -51,8 +51,8 @@ fn test_def_with_ext_predicate_and_paths_format() {
         .arg("search")
         .arg("def:User & ext:rs")
         .arg("--format=paths");
-    // Normalize path for cross-platform compatibility
-    let expected_path_str = format!("src{}lib.rs", std::path::MAIN_SEPARATOR);
+    // Result paths use `/` on every platform.
+    let expected_path_str = "src/lib.rs";
 
     let _assert = cmd
         .assert()

@@ -13,9 +13,9 @@ use serde_json::Value as JsonValue;
 use std::path::PathBuf;
 
 fn normalize_snapshot(value: &mut JsonValue) {
-    if let Some(root) = value.get("root").and_then(|entry| entry.as_str()) {
-        let root = root.to_string();
-        normalize_paths(value, &root);
+    if value.get("root").is_some_and(JsonValue::is_string) {
+        let portable_root = fixture_root().display().to_string().replace('\\', "/");
+        normalize_paths(value, &portable_root);
     }
 
     if let Some(page_size) = value.get_mut("page_size") {
@@ -43,6 +43,8 @@ fn normalize_snapshot(value: &mut JsonValue) {
     normalize_permissions(value);
 }
 
+/// Replaces the fixture root with `<FIXTURE_ROOT>`. Compared in `/` form: on Windows the
+/// display paths use `/` while `resolved_path` and the `--root` argument keep `\`.
 fn normalize_paths(value: &mut JsonValue, root: &str) {
     match value {
         JsonValue::Object(map) => {
@@ -55,12 +57,13 @@ fn normalize_paths(value: &mut JsonValue, root: &str) {
                 normalize_paths(entry, root);
             }
         },
-        JsonValue::String(text)
-            if text.starts_with('/') && text.contains(root.trim_start_matches("./")) =>
-        {
-            *text = text.replace(&fixture_root().display().to_string(), "<FIXTURE_ROOT>");
+        JsonValue::String(text) => {
+            let portable = text.replace('\\', "/");
+            if portable.contains(root) {
+                *text = portable.replace(root, "<FIXTURE_ROOT>");
+            }
         },
-        JsonValue::String(_) | JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) => {},
+        JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) => {},
     }
 }
 
