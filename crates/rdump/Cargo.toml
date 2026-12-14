@@ -50,7 +50,7 @@ serde_json = "1.0.149"
 pest = "2.8.6"
 pest_derive = "2.8.6"
 glob = "0.3.3"
-dirs = "6.0.0"
+dirs = "7.0.0"
 toml = "1.0.6"
 # Local time zone (`TZ`, `/etc/localtime`, the Windows time zone) for `modified:` dates and
 # `--format find` times. `tzdb-zoneinfo` reads the system tzdb; `tzdb-bundle-platform` bundles
