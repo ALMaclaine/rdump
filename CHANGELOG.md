@@ -314,6 +314,10 @@ every reported major change is listed here.
   validation), RUSTSEC-2026-0650 (stack overflow when parsing untrusted input) and
   RUSTSEC-2026-0659 (non-UTF-8 error message for a `bool` map key). The MCP server parses
   client JSON with it. It adds `foldhash` 0.2.0, which an imported Mozilla audit covers.
+- Lockfile security updates from GitHub's Dependabot alerts: `rand` 0.9.2 -> 0.9.3
+  (GHSA-cq8v-f236-94qc; reached through the MCP server's `turbomcp`), and `quinn-proto`
+  0.11.14 -> 0.11.15 (GHSA-4w2j-m93h-cj5j) and `rkyv` 0.8.15 -> 0.8.16 (GHSA-vfvv-c25p-m7mm),
+  which are locked but not built in any configuration. Each moves to the lowest fixed version.
 
 ### Licensing
 

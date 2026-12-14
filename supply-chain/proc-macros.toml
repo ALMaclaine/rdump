@@ -20,7 +20,7 @@
 "pest_derive@2.8.6" = "RQL grammar parser generation (rdump parser.rs)"
 "ptr_meta_derive@0.3.1" = "rkyv pointer metadata derives, via turbomcp"
 "ref-cast-impl@1.0.25" = "schemars reference casting"
-"rkyv_derive@0.8.15" = "zero-copy serialization derives, via turbomcp"
+"rkyv_derive@0.8.16" = "zero-copy serialization derives, via turbomcp"
 "rustversion@1.0.22" = "compiler-version cfg attributes, via several dependencies"
 "schemars_derive@1.2.1" = "JSON Schema derives for rdump-contracts"
 "serde_derive@1.0.228" = "serde derives for every contract and config type"

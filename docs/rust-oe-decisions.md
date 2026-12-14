@@ -706,7 +706,7 @@ Decisions recorded in this pass:
 
 | Gap | Rule | Owner decision needed |
 | --- | --- | --- |
-| 193 cargo-vet exemptions are unaudited (179 from adoption, dev-only `roxmltree` for the XML tests, 5 for the optional `tokenizer` feature, 7 for jiff and portable-atomic, `form_urlencoded` 1.2.3 required by the `url` security fix); publisher trust expires 2027-11-14 | DEPS | review/replace with audits or imports; decide when `vet` becomes required |
+| 195 cargo-vet exemptions are unaudited (179 from adoption, dev-only `roxmltree` for the XML tests, 5 for the optional `tokenizer` feature, 7 for jiff and portable-atomic, `form_urlencoded` 1.2.3 required by the `url` security fix, `rand` 0.9.3 for GHSA-cq8v-f236-94qc, and `hashbrown` 0.17.2 pulled into the lockfile by the `rkyv` fix; the `quinn-proto` and `rkyv` exemptions moved to their fixed versions); publisher trust expires 2027-11-14 | DEPS | review/replace with audits or imports; decide when `vet` becomes required |
 | Windows test lane informational; macOS/Windows/`/dev/full` tests not run in CI yet | CI-6 | promote after the first green runs |
 | MCP root confinement is opt-in and lexical (canonical prefix), not race-free | INPUT-5 | set `RDUMP_MCP_ALLOWED_ROOTS` in deployments; OS sandboxing if stronger isolation is needed |
 | Full `rust-oe check` not in GitHub CI (rust-oe-cli is on the private Kellnr registry); CI runs the offline `guidance-lock` subset, which cannot see upstream changes or recompute the config fingerprint | TOOLS | run `cargo xtask guidance` locally before release |
