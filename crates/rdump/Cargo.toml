@@ -55,7 +55,7 @@ toml = "1.0.6"
 # Local time zone (`TZ`, `/etc/localtime`, the Windows time zone) for `modified:` dates and
 # `--format find` times. `tzdb-zoneinfo` reads the system tzdb; `tzdb-bundle-platform` bundles
 # one only where the platform has none (Windows, wasm).
-jiff = { version = "0.2.38", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
+jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 tree-sitter = "0.27.2"
 tree-sitter-c = "0.24.2"
 tree-sitter-cpp = "0.23.4"
