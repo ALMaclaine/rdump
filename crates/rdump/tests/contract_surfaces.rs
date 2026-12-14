@@ -61,6 +61,11 @@ impl FakeBackend {
     }
 }
 
+/// Virtual identities are `/`-joined on every platform; `Path::join` would insert `\` on Windows.
+fn virtual_path(root: &Path, relative: &Path) -> PathBuf {
+    PathBuf::from(format!("{}/{}", root.display(), relative.display()))
+}
+
 impl SearchBackend for FakeBackend {
     fn normalize_root(&self, root: &Path) -> Result<PathBuf> {
         if root == self.root {
@@ -81,7 +86,7 @@ impl SearchBackend for FakeBackend {
             .cloned()
             .map(|relative| BackendPathIdentity {
                 display_path: relative.clone(),
-                resolved_path: self.root.join(&relative),
+                resolved_path: virtual_path(&self.root, &relative),
                 root_relative_path: Some(relative),
                 resolution: PathResolution::Canonical,
             })
@@ -105,7 +110,7 @@ impl SearchBackend for FakeBackend {
         let relative = self.relative_key(path)?;
         Ok(BackendPathIdentity {
             display_path: relative.clone(),
-            resolved_path: self.root.join(&relative),
+            resolved_path: virtual_path(&self.root, &relative),
             root_relative_path: Some(relative),
             resolution: PathResolution::Canonical,
         })

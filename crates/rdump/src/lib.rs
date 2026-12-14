@@ -1700,6 +1700,8 @@ Exit status:
     feature = "cli",
     command(
         version,
+        // Fixed so help reads `rdump` on Windows too, not `rdump.exe` from argv[0].
+        bin_name = "rdump",
         about = "A fast, expressive, code-aware tool to find and dump file contents.",
         after_help = CLI_EXIT_STATUS_HELP
     )

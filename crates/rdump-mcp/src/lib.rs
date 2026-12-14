@@ -1825,6 +1825,11 @@ mod tests {
     /// Virtual file bytes and metadata keyed by root-relative path.
     type FakeFiles = BTreeMap<PathBuf, (Vec<u8>, BackendMetadata)>;
 
+    /// Virtual identities are `/`-joined on every platform; `Path::join` would insert `\` on Windows.
+    fn virtual_path(root: &Path, relative: &Path) -> PathBuf {
+        PathBuf::from(format!("{}/{}", root.display(), relative.display()))
+    }
+
     #[derive(Debug)]
     struct FakeBackend {
         root: PathBuf,
@@ -1883,7 +1888,7 @@ mod tests {
                 .cloned()
                 .map(|relative| BackendPathIdentity {
                     display_path: relative.clone(),
-                    resolved_path: self.root.join(&relative),
+                    resolved_path: virtual_path(&self.root, &relative),
                     root_relative_path: Some(relative),
                     resolution: rdump::PathResolution::Canonical,
                 })
@@ -1907,7 +1912,7 @@ mod tests {
             let relative = self.relative_key(path)?;
             Ok(BackendPathIdentity {
                 display_path: relative.clone(),
-                resolved_path: self.root.join(&relative),
+                resolved_path: virtual_path(&self.root, &relative),
                 root_relative_path: Some(relative),
                 resolution: rdump::PathResolution::Canonical,
             })

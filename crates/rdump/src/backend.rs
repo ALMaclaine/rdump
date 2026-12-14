@@ -144,6 +144,22 @@ impl BackendMetadata {
     }
 }
 
+/// Writes a display path with `/` separators on Windows, so text, JSON and MCP output name a
+/// file the same way on every platform (and the same way as the git diff headers next to it).
+/// Windows file APIs accept `/`. Verbatim `\\?\` paths keep their `\`, because that prefix
+/// turns off separator parsing. On Unix `\` is an ordinary file-name byte and is left alone.
+pub(crate) fn portable_display_path(path: PathBuf) -> PathBuf {
+    if !cfg!(windows) {
+        return path;
+    }
+    match path.to_str() {
+        Some(text) if text.contains('\\') && !text.starts_with(r"\\?\") => {
+            PathBuf::from(text.replace('\\', "/"))
+        },
+        _ => path,
+    }
+}
+
 /// Stable path identity returned by a search backend.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackendPathIdentity {
@@ -620,14 +636,14 @@ impl SearchBackend for RealFsSearchBackend {
         if let Ok(relative) = resolved_path.strip_prefix(root) {
             let relative = relative.to_path_buf();
             Ok(BackendPathIdentity {
-                display_path: display_root.join(&relative),
+                display_path: portable_display_path(display_root.join(&relative)),
                 resolved_path,
                 root_relative_path: Some(relative),
                 resolution: PathResolution::Canonical,
             })
         } else {
             Ok(BackendPathIdentity {
-                display_path: resolved_path.clone(),
+                display_path: portable_display_path(resolved_path.clone()),
                 resolved_path,
                 root_relative_path: None,
                 resolution: PathResolution::Fallback,
@@ -1193,6 +1209,28 @@ impl RootIgnorePatterns {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn display_paths_use_forward_slashes_on_windows() {
+        assert_eq!(
+            portable_display_path(PathBuf::from(r".\src\main.rs")),
+            PathBuf::from("./src/main.rs")
+        );
+        assert_eq!(
+            portable_display_path(PathBuf::from(r"C:\work\a.rs")),
+            PathBuf::from("C:/work/a.rs")
+        );
+        let verbatim = PathBuf::from(r"\\?\C:\work\a.rs");
+        assert_eq!(portable_display_path(verbatim.clone()), verbatim);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_backslash_in_a_unix_file_name_is_kept() {
+        let path = PathBuf::from(r"./dir/a\b.rs");
+        assert_eq!(portable_display_path(path.clone()), path);
+    }
 
     #[test]
     fn ignore_files_over_the_limit_are_treated_as_absent() {

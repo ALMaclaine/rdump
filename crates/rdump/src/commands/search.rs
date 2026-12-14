@@ -1112,14 +1112,15 @@ fn apply_cli_path_display(
     identity: &crate::FileIdentity,
     mode: crate::PathDisplayModeFlag,
 ) -> PathBuf {
-    match mode {
+    let path = match mode {
         crate::PathDisplayModeFlag::Relative => identity.display_path.clone(),
         crate::PathDisplayModeFlag::Absolute => identity.resolved_path.clone(),
         crate::PathDisplayModeFlag::RootRelative => identity
             .root_relative_path
             .clone()
             .unwrap_or_else(|| identity.display_path.clone()),
-    }
+    };
+    crate::backend::portable_display_path(path)
 }
 
 fn normalize_line_endings(text: &str) -> String {

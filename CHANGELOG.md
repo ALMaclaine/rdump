@@ -324,6 +324,13 @@ every reported major change is listed here.
 
 ### Behavior changes
 
+- Windows: result paths use `/` separators in every output format, JSON contract and MCP
+  result (`./src/main.rs`, not `.\src\main.rs`), so output is the same on every platform and
+  matches the git diff headers beside it. `--path-display absolute` prints `C:/work/a.rs`; the
+  `resolved_path` metadata field keeps the native form. `path:` now matches `/`-separated
+  patterns on Windows as documented (`path:src/utils` previously never matched there), and an
+  absolute `path:` pattern may carry a `\\?\` prefix. Help text says `rdump`, not `rdump.exe`.
+  This is the first release whose test suite runs on Windows CI.
 - Fewer files are withheld as secret-like (`[content unavailable: secret_like]`). Naming a
   secret no longer counts: `private_key`, `secret_key`, `aws_secret_access_key`,
   `aws_access_key_id` and `Authorization: Bearer` now need a credential-shaped value on the

@@ -1315,16 +1315,17 @@ fn render_contract_path(
     identity: &crate::FileIdentity,
     path_display: Option<PathDisplayMode>,
 ) -> String {
-    match path_display.unwrap_or(PathDisplayMode::Relative) {
-        PathDisplayMode::Relative => identity.display_path.display().to_string(),
-        PathDisplayMode::Absolute => identity.resolved_path.display().to_string(),
+    let path = match path_display.unwrap_or(PathDisplayMode::Relative) {
+        PathDisplayMode::Relative => identity.display_path.clone(),
+        PathDisplayMode::Absolute => identity.resolved_path.clone(),
         PathDisplayMode::RootRelative => identity
             .root_relative_path
-            .as_ref()
-            .unwrap_or(&identity.display_path)
-            .display()
-            .to_string(),
-    }
+            .clone()
+            .unwrap_or_else(|| identity.display_path.clone()),
+    };
+    crate::backend::portable_display_path(path)
+        .display()
+        .to_string()
 }
 
 fn apply_line_endings(text: &str, mode: LineEndingMode) -> String {
@@ -1675,10 +1676,11 @@ fn map_file_identity(identity: &crate::FileIdentity) -> ContractFileIdentity {
     ContractFileIdentity {
         display_path: identity.display_path.display().to_string(),
         resolved_path: identity.resolved_path.display().to_string(),
-        root_relative_path: identity
-            .root_relative_path
-            .as_ref()
-            .map(|path| path.display().to_string()),
+        root_relative_path: identity.root_relative_path.as_ref().map(|path| {
+            crate::backend::portable_display_path(path.clone())
+                .display()
+                .to_string()
+        }),
         resolution: match identity.resolution {
             crate::PathResolution::Canonical => rdump_contracts::PathResolution::Canonical,
             crate::PathResolution::Fallback => rdump_contracts::PathResolution::Fallback,
