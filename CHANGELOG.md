@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.2.0]
 
 ### Compatibility classification (Rust-OE CI-7)
 

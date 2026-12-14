@@ -1,6 +1,6 @@
 [package]
 name = "rdump"
-version = "0.1.11"
+version = "0.2.0"
 edition.workspace = true
 rust-version.workspace = true
 description = "A fast, expressive, and language-aware file search tool."
@@ -39,7 +39,7 @@ async = ["dep:tokio", "dep:tokio-stream", "dep:futures"]
 tokenizer = ["dep:bpe-openai"]
 
 [dependencies]
-rdump-contracts = { version = "=0.1.1", path = "../rdump-contracts" }
+rdump-contracts = { version = "=0.2.0", path = "../rdump-contracts" }
 bpe-openai = { version = "0.3.2", optional = true }
 clap = { version = "4.5.60", features = ["derive"], optional = true }
 anyhow = "1.0.102"

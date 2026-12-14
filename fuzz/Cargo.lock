@@ -534,7 +534,7 @@ checksum = "69cdb34c158ceb288df11e18b4bd39de994f6657d83847bdffdbd7f346754b0f"
 
 [[package]]
 name = "rdump"
-version = "0.1.11"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "dirs",
@@ -578,7 +578,7 @@ dependencies = [
 
 [[package]]
 name = "rdump-contracts"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "schemars",
  "serde",
